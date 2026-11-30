@@ -937,6 +937,22 @@ def collect_trade_chart_tables(
             table = _append_sell_dates_column(table, sell_dates)
         tables.append({"name": name, "code": code, "table": table})
 
+    # 红利低波底仓（如 H30269）：与 backtest_all 的 INDICES 分支保持一致，
+    # 使其进入图表下拉；仅接受含估值列的面板，避免未来配置扩展引入非红利指数时绘图异常。
+    for item in INDICES:
+        code = item["code"]
+        dividend_panel = panels.dividend_panel(code)
+        if "total_return_close" not in dividend_panel.columns:
+            continue
+        buy_fn = lambda r, c=code: is_buy_signal_row(r, c)  # noqa: E731
+        _maybe_add(
+            dividend_panel,
+            code,
+            item["name"],
+            buy_fn,
+            price_col="total_return_close",
+        )
+
     for item in CN_BROAD_BACKTEST_INDICES:
         code = item["code"]
         panel = panels.cn_broad_panel(code)
