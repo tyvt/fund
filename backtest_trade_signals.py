@@ -19,6 +19,7 @@ from backtest_buy_signals import (
 from cn_broad_signal import evaluate_cn_broad_buy
 from config import (
     BACKTEST_RISK_FREE_RATE,
+    INDICES,
     CYB_BUY_MAX_ABOVE_LOW_PCT,
     CYB_BUY_PEG_HIST_MAX,
     CYB_INDEX,
@@ -36,6 +37,7 @@ from config import (
 )
 from buy_amount_config import resolve_simulate_amount
 from cyb_signal import evaluate_cyb_signal
+from dividend_data import is_buy_signal_row
 from sell_trailing import simulate_trades_trailing
 
 BACKTEST_DIR = BACKTEST_OUTPUT_DIR
@@ -504,6 +506,65 @@ def backtest_all(
     _preload_ranking_panels(panels)
 
     results = []
+
+    # 红利低波底仓：按买入信号定投，不设卖点（config/dividend.py 口径）。
+    for item in INDICES:
+        panel = panels.dividend_panel(item["code"])
+        code = item["code"]
+        amt = get_backtest_buy_amount(code, amounts)
+        buy_fn = lambda r, c=code: is_buy_signal_row(r, c)  # noqa: E731
+        excluded = _skip_or_excluded_trade(
+            amt,
+            amounts,
+            code,
+            panel,
+            start_date,
+            end_date,
+            buy_fn,
+            item["name"],
+            date_col="date",
+        )
+        if excluded is not None:
+            results.extend(excluded)
+            continue
+        sim_amt = _resolve_trade_amount(
+            code, amt, amounts, panel, start_date, end_date, buy_fn
+        )
+        sell_on = False
+        stats = _run_index_trades(
+            panel,
+            code,
+            start_date,
+            end_date,
+            sim_amt,
+            buy_fn,
+            None,
+            sell_on,
+            valuation_price_col="total_return_close",
+        )
+        if stats:
+            ret = stats.get("buy_only_return_pct")
+            metrics = _attach_risk_metrics(
+                panel,
+                start_date,
+                end_date,
+                amt,
+                buy_fn,
+                None,
+                sell_on,
+                ret,
+                valuation_price_col="total_return_close",
+            )
+            metrics.pop("trading_days", None)
+            stats.update(metrics)
+            results.append(
+                TradeResult(
+                    code=code,
+                    name=item["name"],
+                    has_sell=sell_on,
+                    **_trade_result_fields(stats),
+                )
+            )
 
     def _backtest_cn_broad(item):
         panel = panels.cn_broad_panel(item["code"])

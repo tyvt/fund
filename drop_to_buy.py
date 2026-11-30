@@ -8,6 +8,8 @@ from config import (
     CYB_BUY_TREND_SLOPE_LOOKBACK_DAYS,
     CYB_PERCENTILE_MIN_DAYS,
     CYB_PERCENTILE_WINDOW,
+    DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
+    DIVIDEND_SPREAD_PERCENTILE_WINDOW,
     get_cn_broad_signal_config,
 )
 from market_data import compute_percentile
@@ -183,6 +185,70 @@ def format_sell_trigger_line(
     elif not price_floors:
         parts.append("估值仍偏高，大跌后仍可能维持卖出信号")
     return "；".join(parts)
+
+
+def dividend_drop_to_buy(index_code, bond_history=None, panel=None):
+    from config import get_dividend_signal_config
+    from dividend_data import build_signal_history, is_buy_signal
+
+    if panel is None:
+        panel = build_signal_history(index_code, bond_history=bond_history)
+    if panel is None or panel.empty:
+        return None
+
+    idx = len(panel) - 1
+    row = panel.iloc[-1]
+    if row["pe"] is None or row["dividend_yield"] is None or row["bond_yield"] is None:
+        return None
+
+    cfg = get_dividend_signal_config(index_code)
+    lookback = cfg.get("buy_low_lookback_days", 60)
+    high_lookback = cfg.get("buy_high_lookback_days", 252)
+    max_above_low = cfg.get("buy_max_above_low_pct")
+    min_drawdown = cfg.get("buy_min_drawdown_from_high_pct")
+
+    def check_factor(factor):
+        if factor <= 0:
+            return False
+        pe = row["pe"] * factor
+        div = row["dividend_yield"] / factor
+        spread = div - row["bond_yield"]
+        pe_pct = rolling_percentile(
+            panel["pe"],
+            idx,
+            pe,
+            DIVIDEND_SPREAD_PERCENTILE_WINDOW,
+            DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
+        )
+        spread_pct = rolling_percentile(
+            panel["spread"],
+            idx,
+            spread,
+            DIVIDEND_SPREAD_PERCENTILE_WINDOW,
+            DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
+        )
+        pct_above_low = None
+        pct_below_high = None
+        if max_above_low is not None or min_drawdown is not None:
+            new_close = row["close"] * factor
+            if max_above_low is not None:
+                pct_above_low = pct_above_low_for_simulated_close(
+                    panel, idx, new_close, lookback
+                )
+            if min_drawdown is not None:
+                pct_below_high = pct_below_high_for_simulated_close(
+                    panel, idx, new_close, high_lookback
+                )
+        return is_buy_signal(
+            spread,
+            spread_pct,
+            pe_pct,
+            index_code,
+            pct_above_low=pct_above_low,
+            pct_below_high=pct_below_high,
+        )
+
+    return _estimate_buy_trigger(check_factor)
 
 
 def cn_broad_drop_to_buy(snapshot):

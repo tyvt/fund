@@ -6,12 +6,13 @@ from config.env import (
     _env_float_any,
     _build_annual_investment_budget_by_year,
 )
-from config.indices import CN_BROAD_INDICES
+from config.indices import CN_BROAD_INDICES, INDICES
 
 # --- 回测/实盘单次买入金额（元）---
 # 默认各指数统一基准 100；实际买入 = 基准 × 当日涨跌系数（见 buy_amount_change.py）
 CN_BROAD_BUY_AMOUNT = _env_float("CN_BROAD_BUY_AMOUNT", 50)
 BACKTEST_OTHER_BUY_AMOUNT = _env_float("BACKTEST_OTHER_BUY_AMOUNT", 50)
+DIVIDEND_BUY_AMOUNT = _env_float("DIVIDEND_BUY_AMOUNT", 100)
 
 # --- 投入预算：剩余可用额度（实盘展示用；默认不缩放回测单笔金额）---
 REMAINING_INVESTMENT_BUDGET = _env_float_any(
@@ -44,6 +45,7 @@ BUY_AMOUNT_BASE_BY_CODE = {
     "NDX": _env_float("NDX_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
     "399006": _env_float("399006_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
     "000688": _env_float("000688_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
+    "H30269": _env_float("H30269_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
 }
 
 
@@ -96,6 +98,8 @@ def get_backtest_buy_amount(index_code, amounts=None):
             return float(by_code[index_code])
         if amounts.get("unified"):
             return float(amounts["cn_broad"])
+        if index_code in {i["code"] for i in INDICES}:
+            return float(amounts.get("dividend", DIVIDEND_BUY_AMOUNT))
         if index_code in {i["code"] for i in CN_BROAD_INDICES}:
             return float(amounts.get("cn_broad", CN_BROAD_BUY_AMOUNT))
         return float(amounts.get("other", BACKTEST_OTHER_BUY_AMOUNT))

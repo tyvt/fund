@@ -133,9 +133,23 @@ class BacktestPanels:
 
     def __init__(self):
         self.bond_history = get_gov_bond_yield_history()
+        self._dividend = {}
         self._cn_broad = {}
         self._cyb = None
         self._us = {}
+
+    def dividend_panel(self, index_code):
+        if index_code not in self._dividend:
+            from config.dividend import DIVIDEND_SIGNAL_HISTORY_START
+            from dividend_data import build_signal_history
+
+            start = get_index_base_date(index_code) or DIVIDEND_SIGNAL_HISTORY_START
+            self._dividend[index_code] = build_signal_history(
+                index_code,
+                start_date=start,
+                bond_history=self.bond_history,
+            )
+        return self._dividend[index_code]
 
     def cn_broad_panel(self, index_code):
         if index_code not in self._cn_broad:
