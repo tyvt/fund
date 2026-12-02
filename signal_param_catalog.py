@@ -160,6 +160,45 @@ def build_signal_param_catalog() -> list[SignalParam]:
         ),
     ])
 
+    div_buy_922 = config.get_dividend_signal_config("000922")
+    params.extend([
+        _dividend(
+            "000922", "buy_spread_min", "BUY_SPREAD_MIN",
+            div_buy_922["buy_spread_min"],
+            side="buy", label="000922 绝对利差买",
+            sweep=_sweep(div_buy_922["buy_spread_min"], (-0.006, 0, 0.006)),
+            higher_is_looser=True,
+        ),
+        _dividend(
+            "000922", "buy_spread_percentile_min", "BUY_SPREAD_PERCENTILE_MIN",
+            div_buy_922["buy_spread_percentile_min"],
+            side="buy", label="000922 利差分位买",
+            sweep=_sweep(div_buy_922["buy_spread_percentile_min"], (-8, 0, 8)),
+            higher_is_looser=True,
+        ),
+        _dividend(
+            "000922", "buy_pe_percentile_max", "BUY_PE_PERCENTILE_MAX",
+            div_buy_922["buy_pe_percentile_max"],
+            side="buy", label="000922 PE分位买",
+            sweep=_sweep(div_buy_922["buy_pe_percentile_max"], (-6, 0, 6)),
+            higher_is_looser=True,
+        ),
+        _dividend(
+            "000922", "buy_max_above_low_pct", "BUY_MAX_ABOVE_LOW_PCT",
+            div_buy_922["buy_max_above_low_pct"],
+            side="buy", label="000922 距低点涨幅买",
+            sweep=_sweep(div_buy_922["buy_max_above_low_pct"], (-0.02, 0, 0.02)),
+            higher_is_looser=True,
+        ),
+        _dividend(
+            "000922", "buy_min_drawdown_from_high_pct", "BUY_MIN_DRAWDOWN_FROM_HIGH_PCT",
+            div_buy_922["buy_min_drawdown_from_high_pct"],
+            side="buy", label="000922 距高点回撤买",
+            sweep=_sweep(div_buy_922["buy_min_drawdown_from_high_pct"], (-0.04, 0, 0.04)),
+            higher_is_looser=False,
+        ),
+    ])
+
     for code in ("000688",):
         cfg = _load_cn_defaults(code)
         params.extend([

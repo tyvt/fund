@@ -2,11 +2,13 @@
 
 INDICES = [
     {"code": "H30269", "name": "中证红利低波动"},
+    {"code": "000922", "name": "中证红利"},
 ]
 
 # 红利价格指数 → 中证全收益指数（分红再投资，同源 csindex-home/perf API）
 DIVIDEND_TOTAL_RETURN_INDEX = {
     "H30269": "H20269",
+    "000922": "H00922",
 }
 
 

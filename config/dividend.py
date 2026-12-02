@@ -128,6 +128,13 @@ _DIVIDEND_PER_INDEX_DEFAULTS = {
         "buy_max_above_low_pct": 0.06,
         "buy_min_drawdown_from_high_pct": 0.10,
     },
+    # 000922：首期复用 H30269 四项，待单独回测微调
+    "000922": {
+        "buy_spread_percentile_min": 40,
+        "buy_pe_percentile_max": 74,
+        "buy_max_above_low_pct": 0.06,
+        "buy_min_drawdown_from_high_pct": 0.10,
+    },
 }
 
 
