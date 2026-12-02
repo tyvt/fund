@@ -5,8 +5,23 @@ from backtest_html import (
     DAILY_ADVICE_START,
     _advice_change_and_amount,
     _write_block,
+    build_advice_by_code,
     render_daily_advice_block,
 )
+
+
+def test_build_advice_by_code_parses_realtime():
+    section = {
+        "code": "399006",
+        "name": "创业板指",
+        "signal_short": "买入",
+        "text": "\n实时 2,292.20 -1.20% 093000",
+    }
+    by = build_advice_by_code([section])
+    assert "399006" in by
+    assert by["399006"]["signal"] == "买入"
+    assert by["399006"]["tencentSymbol"] == "sz399006"
+    assert by["399006"]["amount"] == 56
 
 
 def test_advice_amount_and_multiplier():

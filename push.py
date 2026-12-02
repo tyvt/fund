@@ -23,7 +23,11 @@ def refresh_panel(modules=None):
     if (
         DAILY_ADVICE_START not in content
         or DAILY_ADVICE_END not in content
-        or "advice-card" not in content
+        or (
+            "advice-card" not in content
+            and "advice-card-host" not in content
+            and "DAILY_ADVICE_BY_CODE" not in content
+        )
         or "生成失败" in content
     ):
         raise RuntimeError(

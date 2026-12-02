@@ -36,6 +36,7 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-amount strong { color: #16a34a; font-size: 1rem; }
   #daily-advice .advice-reason { padding: 2px 12px 10px; font-size: 0.8rem; color: #555; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
+  #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
 """
 
 
@@ -55,6 +56,57 @@ _REASON_SIGNALS = {
     "观望": "条件未完全达标，暂观望",
     "暂不买": "条件未达标，暂不买入",
 }
+_REALTIME_PRICE_RE = re.compile(r"实时\s+([\d,]+\.?\d*)")
+
+
+def advice_sidecar_path(html_path) -> Path:
+    p = Path(html_path)
+    return p.parent / f"{p.stem}_advice.json"
+
+
+def build_advice_by_code(sections) -> dict:
+    from realtime_quote import tencent_symbol_for_index
+
+    by_code = {}
+    for s in sections or []:
+        code = str(s.get("code") or "").strip()
+        if not code:
+            continue
+        text = str(s.get("text") or "")
+        signal = str(s.get("signal_short") or "")
+        change_pct, mult, amount = _advice_change_and_amount(s)
+        reason = _REASON_SIGNALS.get(signal, "按信号与仓位自行决策")
+        pm = _REALTIME_PRICE_RE.search(text)
+        price_display = pm.group(1) if pm else "—"
+        name = str(s.get("name") or "")
+        by_code[code] = {
+            "code": code,
+            "name": name,
+            "title": " ".join(x for x in (code, name) if x),
+            "signal": signal,
+            "signalClass": _advice_signal_class(signal),
+            "changePct": change_pct,
+            "mult": mult,
+            "amount": amount,
+            "reason": reason,
+            "priceDisplay": price_display,
+            "tencentSymbol": tencent_symbol_for_index(code),
+        }
+    return by_code
+
+
+def write_advice_sidecar(html_path, by_code, generated_at=None) -> Path:
+    generated_at = generated_at or datetime.now()
+    sidecar = advice_sidecar_path(html_path)
+    payload = {
+        "generatedAt": generated_at.strftime("%Y-%m-%d %H:%M:%S"),
+        "byCode": by_code,
+    }
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return sidecar
 
 
 def _advice_change_and_amount(section):
@@ -74,36 +126,38 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
     """渲染可嵌入回测 HTML 的当日建议区块（极简卡片：名称/信号/金额倍率/一句话理由）。"""
     generated_at = generated_at or datetime.now()
     ts = generated_at.strftime("%Y-%m-%d %H:%M:%S")
+    script = ""
     if error is not None:
         inner = f'<p class="advice-empty">生成失败：{escape(str(error))}</p>'
     elif sections:
-        cards = []
-        for s in sections:
-            code = str(s.get("code") or "")
-            name = str(s.get("name") or "")
-            signal = str(s.get("signal_short") or "")
-            change_pct, mult, amount = _advice_change_and_amount(s)
-            reason = _REASON_SIGNALS.get(signal, "按信号与仓位自行决策")
-            change_text = (
-                f"当日 {change_pct * 100:+.2f}%" if change_pct is not None else "当日涨跌 —"
-            )
-            title = " ".join(x for x in (code, name) if x) or "指数"
-            cards.append(
-                f'<article class="advice-card {_advice_signal_class(signal)}">'
-                f'<div class="advice-head"><span class="advice-title">{escape(title)}</span>'
-                f'<span class="advice-badge">{escape(signal)}</span></div>'
-                f'<div class="advice-amount">基准 {BUY_AMOUNT_DEFAULT:g} 元 × {mult:.2f}（{escape(change_text)}，越跌越买） '
-                f'= <strong>{amount} 元</strong></div>'
-                f'<div class="advice-reason">{escape(reason)}</div></article>'
-            )
-        inner = f'<div class="advice-grid">{"".join(cards)}</div>'
+        by_code = build_advice_by_code(sections)
+        advice_json = json.dumps(by_code, ensure_ascii=False)
+        inner = (
+            '<div id="advice-card-host"></div>'
+            '<p id="advice-live-line" class="advice-live">盘中价格加载中…</p>'
+        )
+        script = (
+            f"<script>"
+            f"const DAILY_ADVICE_BY_CODE = {advice_json};"
+            f"const ADVICE_SIDECAR_SUFFIX = \"_advice.json\";"
+            f"</script>"
+        )
     else:
+        script = ""
         inner = '<p class="advice-empty">当日建议待刷新（运行 push.py 更新本区块）。</p>'
     return (
         f"{DAILY_ADVICE_START}\n"
-        f'<section id="daily-advice"><h2>当日买卖建议</h2>'
-        f'<p class="advice-meta">生成时间：{escape(ts)} · 单次基准 {BUY_AMOUNT_DEFAULT:g} 元 × 越跌越买倍率</p>'
-        f"{inner}</section>\n{DAILY_ADVICE_END}"
+        f"{script}"
+        f'<section id="daily-advice"><h2>当日买卖建议（与工具栏指数联动）</h2>'
+        f'<p class="advice-meta"><span id="advice-generated-at">生成时间：{escape(ts)}</span>'
+        f" · 单次基准 {BUY_AMOUNT_DEFAULT:g} 元 × 越跌越买倍率 · 约 60s 刷新行情</p>"
+        f"{inner}</section>"
+        + (
+            '<script>if (typeof window.syncAdviceCard === "function") window.syncAdviceCard();</script>'
+            if sections and not error
+            else ""
+        )
+        + f"\n{DAILY_ADVICE_END}"
     )
 
 
@@ -125,6 +179,10 @@ def refresh_daily_advice(path, modules=None, *, generate=None):
     try:
         _, sections = generate(modules)
         block = render_daily_advice_block(sections)
+        write_advice_sidecar(
+            target,
+            build_advice_by_code(sections),
+        )
     except Exception as exc:  # noqa: BLE001 - 定时任务需可观测失败
         block = render_daily_advice_block([], error=exc)
         _write_block(target, block, strict=False)
@@ -779,12 +837,132 @@ def render_backtest_html(
       }}, true);
     }}
 
+    const BUY_AMOUNT_BASE = {BUY_AMOUNT_DEFAULT:g};
+    const adviceHost = document.getElementById('advice-card-host');
+    const adviceLive = document.getElementById('advice-live-line');
+    const adviceGenAt = document.getElementById('advice-generated-at');
+
+    function formatAmountLine(data) {{
+      const pct = data.changePct;
+      const changeText = pct != null ? `当日 ${{pct * 100 >= 0 ? '+' : ''}}${{(pct * 100).toFixed(2)}}%` : '当日涨跌 —';
+      const mult = data.mult != null ? data.mult : 1;
+      const amount = data.amount != null ? data.amount : Math.round(BUY_AMOUNT_BASE * mult);
+      return `基准 ${{BUY_AMOUNT_BASE}} 元 × ${{mult.toFixed(2)}}（${{changeText}}，越跌越买） = <strong>${{amount}} 元</strong>`;
+    }}
+
+    function renderAdviceCard(data) {{
+      if (!adviceHost) return;
+      if (!data) {{
+        adviceHost.innerHTML = '<p class="advice-empty">当前指数暂无建议数据</p>';
+        if (adviceLive) adviceLive.textContent = '';
+        return;
+      }}
+      const title = escapeHtml(data.title || data.code || '指数');
+      const signal = escapeHtml(data.signal || '—');
+      const reason = escapeHtml(data.reason || '');
+      const sigClass = data.signalClass || 'sig-hold';
+      adviceHost.innerHTML =
+        `<article class="advice-card ${{sigClass}}">`
+        + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
+        + `<span class="advice-badge">${{signal}}</span></div>`
+        + `<div class="advice-amount">${{formatAmountLine(data)}}</div>`
+        + `<div class="advice-reason">${{reason}}</div></article>`;
+    }}
+
+    function escapeHtml(s) {{
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }}
+
+    function syncAdviceCard() {{
+      if (typeof DAILY_ADVICE_BY_CODE === 'undefined') return;
+      const code = indexSelect.value;
+      renderAdviceCard(DAILY_ADVICE_BY_CODE[code]);
+      liveRefresh();
+    }}
+
+    function parseTencentLine(text) {{
+      const m = String(text).match(/v_[^=]+="([^"]*)"/);
+      if (!m) return null;
+      const fields = m[1].split('~');
+      if (fields.length < 5) return null;
+      const price = parseFloat(fields[3]);
+      const prev = parseFloat(fields[4]);
+      if (!price || price <= 0) return null;
+      let pct = null;
+      if (prev && prev > 0) pct = (price - prev) / prev;
+      return {{ price, pct, time: fields[30] || '' }};
+    }}
+
+    function liveRefresh() {{
+      if (typeof DAILY_ADVICE_BY_CODE === 'undefined' || !adviceLive) return;
+      const code = indexSelect.value;
+      const data = DAILY_ADVICE_BY_CODE[code];
+      if (!data || !data.tencentSymbol) {{
+        adviceLive.textContent = '该指数暂无盘中行情源';
+        return;
+      }}
+      const sym = data.tencentSymbol;
+      const prev = document.getElementById('tencent-quote-loader');
+      if (prev) prev.remove();
+      const s = document.createElement('script');
+      s.id = 'tencent-quote-loader';
+      s.src = 'https://qt.gtimg.cn/q=' + sym + '&_=' + Date.now();
+      s.onload = () => {{
+        try {{
+          const key = 'v_' + sym;
+          const raw = typeof window[key] !== 'undefined' ? window[key] : null;
+          let parsed = null;
+          if (typeof raw === 'string') parsed = parseTencentLine('v_' + sym + '="' + raw + '"');
+          if (!parsed) {{
+            adviceLive.textContent = '行情暂不可用';
+            return;
+          }}
+          data.changePct = parsed.pct;
+          if (parsed.pct != null) {{
+            const mult = Math.max(0.5, Math.min(2, 1 - parsed.pct * 10));
+            data.mult = Math.round(mult * 100) / 100;
+            data.amount = Math.round(BUY_AMOUNT_BASE * data.mult);
+          }}
+          const pctStr = parsed.pct != null ? (parsed.pct * 100).toFixed(2) + '%' : '—';
+          adviceLive.textContent = `盘中 ${{parsed.price.toLocaleString('zh-CN', {{maximumFractionDigits: 2}})}}（${{pctStr}}）` + (parsed.time ? ` · ${{parsed.time}}` : '');
+          renderAdviceCard(data);
+        }} finally {{ s.remove(); }}
+      }};
+      s.onerror = () => {{ adviceLive.textContent = '行情请求失败'; s.remove(); }};
+      document.body.appendChild(s);
+    }}
+
+    function refreshAdviceSidecar() {{
+      if (typeof ADVICE_SIDECAR_SUFFIX === 'undefined' || typeof DAILY_ADVICE_BY_CODE === 'undefined') return;
+      const stem = (location.pathname.split('/').pop() || 'trade_inception_present.html').replace(/\.html?$/i, '');
+      const url = stem + ADVICE_SIDECAR_SUFFIX;
+      fetch(url + '?_=' + Date.now())
+        .then((r) => (r.ok ? r.json() : null))
+        .then((body) => {{
+          if (!body || !body.byCode) return;
+          Object.assign(DAILY_ADVICE_BY_CODE, body.byCode);
+          if (body.generatedAt && adviceGenAt) {{
+            adviceGenAt.textContent = '生成时间：' + body.generatedAt;
+          }}
+          syncAdviceCard();
+        }})
+        .catch(() => {{}});
+    }}
+
+    window.syncAdviceCard = syncAdviceCard;
+    if (typeof DAILY_ADVICE_BY_CODE !== 'undefined') {{
+      syncAdviceCard();
+      setInterval(liveRefresh, 60000);
+      setInterval(refreshAdviceSidecar, 120000);
+    }}
+
     indexSelect.addEventListener('change', () => {{
       const series = ALL_DATA[indexSelect.value];
       if (periodSelect.value !== 'custom') {{
         applyPeriod(periodSelect.value, series);
       }}
       render();
+      syncAdviceCard();
     }});
     granularitySelect.addEventListener('change', render);
     periodSelect.addEventListener('change', () => {{
