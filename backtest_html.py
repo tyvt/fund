@@ -10,7 +10,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from config import BUY_AMOUNT_DEFAULT
+from config import (
+    BUY_AMOUNT_CHANGE_MAX_MULT,
+    BUY_AMOUNT_CHANGE_MIN_MULT,
+    BUY_AMOUNT_CHANGE_SENSITIVITY,
+    BUY_AMOUNT_DEFAULT,
+)
 
 DAILY_ADVICE_START = "<!--DAILY_ADVICE_START-->"
 DAILY_ADVICE_END = "<!--DAILY_ADVICE_END-->"
@@ -838,6 +843,14 @@ def render_backtest_html(
     }}
 
     const BUY_AMOUNT_BASE = {BUY_AMOUNT_DEFAULT:g};
+    const CHANGE_SENSITIVITY = {BUY_AMOUNT_CHANGE_SENSITIVITY:g};
+    const CHANGE_MIN_MULT = {BUY_AMOUNT_CHANGE_MIN_MULT:g};
+    const CHANGE_MAX_MULT = {BUY_AMOUNT_CHANGE_MAX_MULT:g};
+    function changeMultiplierFromPct(pct) {{
+      if (pct == null || Number.isNaN(pct)) return 1;
+      const raw = 1 - CHANGE_SENSITIVITY * pct;
+      return Math.max(CHANGE_MIN_MULT, Math.min(CHANGE_MAX_MULT, raw));
+    }}
     const adviceHost = document.getElementById('advice-card-host');
     const adviceLive = document.getElementById('advice-live-line');
     const adviceGenAt = document.getElementById('advice-generated-at');
@@ -919,7 +932,7 @@ def render_backtest_html(
           }}
           data.changePct = parsed.pct;
           if (parsed.pct != null) {{
-            const mult = Math.max(0.5, Math.min(2, 1 - parsed.pct * 10));
+            const mult = changeMultiplierFromPct(parsed.pct);
             data.mult = Math.round(mult * 100) / 100;
             data.amount = Math.round(BUY_AMOUNT_BASE * data.mult);
           }}
