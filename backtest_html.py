@@ -153,7 +153,7 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
     return (
         f"{DAILY_ADVICE_START}\n"
         f"{script}"
-        f'<section id="daily-advice"><h2>当日买卖建议（与工具栏指数联动）</h2>'
+        f'<section id="daily-advice"><h2>当日买卖建议</h2>'
         f'<p class="advice-meta"><span id="advice-generated-at">生成时间：{escape(ts)}</span>'
         f" · 单次基准 {BUY_AMOUNT_DEFAULT:g} 元 × 越跌越买倍率 · 交易时段每 5s 刷新行情</p>"
         f"{inner}</section>"
@@ -646,11 +646,9 @@ def render_backtest_html(
     }}
 
     function updatePageHeader(series, code, start, end, period, stats) {{
-      const rangeText = describeRange(start, end, period);
-      const periodText = period === 'custom' ? rangeText : periodLabel(period);
-      pageTitleEl.textContent = PAGE_TITLE + ' · ' + series.name + '（' + code + '）· ' + periodText;
+      pageTitleEl.textContent = PAGE_TITLE;
       document.title = pageTitleEl.textContent;
-      pageMetaEl.textContent = PAGE_SUBTITLE + ' · ' + rangeText + ' · ' + buildStatsText(stats);
+      pageMetaEl.textContent = PAGE_SUBTITLE;
     }}
 
     function periodKey(dateStr, granularity) {{
@@ -856,11 +854,9 @@ def render_backtest_html(
     const adviceGenAt = document.getElementById('advice-generated-at');
 
     function formatAmountLine(data) {{
-      const pct = data.changePct;
-      const changeText = pct != null ? `当日 ${{pct * 100 >= 0 ? '+' : ''}}${{(pct * 100).toFixed(2)}}%` : '当日涨跌 —';
       const mult = data.mult != null ? data.mult : 1;
       const amount = data.amount != null ? data.amount : Math.round(BUY_AMOUNT_BASE * mult);
-      return `基准 ${{BUY_AMOUNT_BASE}} 元 × ${{mult.toFixed(2)}}（${{changeText}}，越跌越买） = <strong>${{amount}} 元</strong>`;
+      return `基准 ${{BUY_AMOUNT_BASE}} 元 × ${{mult.toFixed(2)}} = <strong>${{amount}} 元</strong>`;
     }}
 
     function renderAdviceCard(data) {{
