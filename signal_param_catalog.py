@@ -199,7 +199,7 @@ def build_signal_param_catalog() -> list[SignalParam]:
         ),
     ])
 
-    for code in ("000688",):
+    for code in ("000688", "000300", "000905", "000852"):
         cfg = _load_cn_defaults(code)
         params.extend([
             _cn_broad(

@@ -61,7 +61,7 @@ flowchart LR
 | `csindex_perf` | 收盘价、滚动 PE、成交额 | `https://www.csindex.com.cn/csindex-home/perf/index-perf` | 日频 | `market_data.get_index_perf_history` |
 | `csindex_closeweight` | 成分股权重（预留） | `…/closeweight/{code}closeweight.xls` | 调仓日 | 未直接调用 |
 
-**覆盖指数示例**：H30269、000688 等。
+**覆盖指数示例**：H30269、000688、000300、000905、000852 等。
 
 **环境变量**：`CSINDEX_INDICATOR_BASE_URL`、`INDEX_PERF_URL`
 

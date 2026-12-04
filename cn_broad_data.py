@@ -6,7 +6,10 @@ import pandas as pd
 
 from config import (
     get_cn_broad_signal_config,
+    HS300_INDEX,
     KC50_INDEX,
+    ZZ500_INDEX,
+    ZZ1000_INDEX,
 )
 from market_data import (
     asof_datetime,
@@ -22,6 +25,9 @@ from signal_format import merge_history_meta
 
 CN_BROAD_INDEX_BY_CODE = {
     KC50_INDEX["code"]: KC50_INDEX,
+    HS300_INDEX["code"]: HS300_INDEX,
+    ZZ500_INDEX["code"]: ZZ500_INDEX,
+    ZZ1000_INDEX["code"]: ZZ1000_INDEX,
 }
 
 
