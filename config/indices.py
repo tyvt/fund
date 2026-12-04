@@ -5,11 +5,6 @@ INDICES = [
     {"code": "000922", "name": "中证红利"},
 ]
 
-# 仅作图展示、不参与买卖信号/回测统计/建议卡片的指数（用户想先看走势）
-CHART_ONLY_INDICES = [
-    {"code": "399986", "name": "中证银行"},
-]
-
 # 红利价格指数 → 中证全收益指数（分红再投资，同源 csindex-home/perf API）
 DIVIDEND_TOTAL_RETURN_INDEX = {
     "H30269": "H20269",
