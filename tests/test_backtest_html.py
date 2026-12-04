@@ -225,3 +225,54 @@ def test_parse_tencent_line_time_format(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "OK" in proc.stdout
+
+
+def test_advice_card_merges_status_line():
+    """观望/卖出/数据不全等非买入信号不显示金额行；单行含信号与理由。"""
+    html = _rendered_html()
+    assert "advice-status" in html
+    assert "advice-badge" not in html
+    assert "advice-amount" not in html
+    assert "advice-reason" not in html
+    assert "BUY_INTENT_SIGNALS" in html
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node 不可用")
+def test_advice_status_detail_by_signal(tmp_path):
+    """买入类显示金额合并行，其余显示去重的理由，且观望不出现金额。"""
+    html = _rendered_html()
+    fn = _extract_status_detail(html)
+    js = (
+        "const BUY_AMOUNT_BASE = 50;\n"
+        "const BUY_INTENT_SIGNALS = new Set(['买入', '强买入', '可买']);\n"
+        "function escapeHtml(s) { return String(s); }\n"
+        "function formatAmountLine(d) { return '基准 ' + BUY_AMOUNT_BASE + ' 元 × ' + d.mult.toFixed(2) + ' = <strong>' + d.amount + ' 元</strong>'; }\n"
+        + fn + "\n"
+        + "const cases = " + json.dumps([
+            {"signal": "买入", "reason": "条件达标，可考虑分批买入", "mult": 0.99, "amount": 50, "want": "基准"},
+            {"signal": "强买入", "reason": "多项条件强达标，可考虑分批买入", "mult": 0.9, "amount": 45, "want": "基准"},
+            {"signal": "可买", "reason": "条件达标，可考虑分批买入", "mult": 0.95, "amount": 48, "want": "基准"},
+            {"signal": "观望", "reason": "条件未完全达标，暂观望", "mult": 0.99, "amount": 50, "want": "条件未完全达标"},
+            {"signal": "波段卖出", "reason": "按信号与仓位自行决策", "mult": 1, "amount": 50, "want": "按信号与仓位自行决策"},
+        ]) + ";\n"
+        + "for (const c of cases) {\n"
+        + "  const got = statusDetail(c, c.signal);\n"
+        + "  if (!got.includes(c.want)) { console.error('got ' + got + ' want ' + c.want); process.exit(1); }\n"
+        + "  if (c.signal === '观望' && got.includes('基准')) { console.error('观望不应含金额'); process.exit(1); }\n"
+        + "}\n"
+        + "console.log('OK');\n"
+    )
+    script = tmp_path / "check_status.js"
+    script.write_text(js, encoding="utf-8")
+    proc = subprocess.run(
+        [shutil.which("node"), str(script)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "OK" in proc.stdout
+
+
+def _extract_status_detail(html):
+    m = re.search(r"function statusDetail\(data, signal\) \{.*?\n    \}", html, re.S)
+    assert m, "未找到 statusDetail 函数"
+    return m.group(0)

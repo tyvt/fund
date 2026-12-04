@@ -33,13 +33,9 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
     border-bottom: 1px solid #eef0f2; flex-wrap: wrap; }
   #daily-advice .advice-title { font-weight: 600; font-size: 0.9rem; }
-  #daily-advice .advice-badge { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: #eef0f2; }
-  #daily-advice .sig-buy .advice-badge { background: #dcfce7; color: #166534; }
-  #daily-advice .sig-sell .advice-badge { background: #fee2e2; color: #991b1b; }
   #daily-advice .advice-score { margin-left: auto; font-size: 0.75rem; color: #666; }
-  #daily-advice .advice-amount { padding: 10px 12px 4px; font-size: 0.85rem; }
-  #daily-advice .advice-amount strong { color: #16a34a; font-size: 1rem; }
-  #daily-advice .advice-reason { padding: 2px 12px 10px; font-size: 0.8rem; color: #555; }
+  #daily-advice .advice-status { padding: 10px 12px; font-size: 0.85rem; color: #333; }
+  #daily-advice .advice-status strong { color: #16a34a; font-size: 0.95rem; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
 """
@@ -853,10 +849,20 @@ def render_backtest_html(
     const adviceLive = document.getElementById('advice-live-line');
     const adviceGenAt = document.getElementById('advice-generated-at');
 
+    const BUY_INTENT_SIGNALS = new Set(['买入', '强买入', '可买']);
     function formatAmountLine(data) {{
-      const mult = data.mult != null ? data.mult : 1;
-      const amount = data.amount != null ? data.amount : Math.round(BUY_AMOUNT_BASE * mult);
+      const mult = (data.mult != null && Number.isFinite(Number(data.mult))) ? Number(data.mult) : 1;
+      const amount = (data.amount != null && Number.isFinite(Number(data.amount))) ? Number(data.amount) : Math.round(BUY_AMOUNT_BASE * mult);
       return `基准 ${{BUY_AMOUNT_BASE}} 元 × ${{mult.toFixed(2)}} = <strong>${{amount}} 元</strong>`;
+    }}
+
+    function statusDetail(data, signal) {{
+      if (BUY_INTENT_SIGNALS.has(data.signal)) return formatAmountLine(data);
+      // 去掉理由尾句里与信号重复的措辞（如「条件未完全达标，暂观望」→「条件未完全达标」）
+      let r = escapeHtml(data.reason || '');
+      const tail = r.lastIndexOf('，');
+      if (tail >= 0 && r.slice(tail + 1).includes(signal)) r = r.slice(0, tail);
+      return r;
     }}
 
     function renderAdviceCard(data) {{
@@ -868,14 +874,12 @@ def render_backtest_html(
       }}
       const title = escapeHtml(data.title || data.code || '指数');
       const signal = escapeHtml(data.signal || '—');
-      const reason = escapeHtml(data.reason || '');
       const sigClass = data.signalClass || 'sig-hold';
+      const detail = statusDetail(data, signal);
       adviceHost.innerHTML =
         `<article class="advice-card ${{sigClass}}">`
-        + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
-        + `<span class="advice-badge">${{signal}}</span></div>`
-        + `<div class="advice-amount">${{formatAmountLine(data)}}</div>`
-        + `<div class="advice-reason">${{reason}}</div></article>`;
+        + `<div class="advice-head"><span class="advice-title">${{title}}</span></div>`
+        + `<div class="advice-status">${{signal}} · ${{detail}}</div></article>`;
     }}
 
     function escapeHtml(s) {{
