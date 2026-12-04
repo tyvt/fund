@@ -1,11 +1,22 @@
 """backtest_html 当日建议区块与刷新逻辑单测。"""
 
+import calendar
+import json
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime, timezone
+
+import pytest
+
 from backtest_html import (
     DAILY_ADVICE_END,
     DAILY_ADVICE_START,
     _advice_change_and_amount,
     _write_block,
     build_advice_by_code,
+    render_backtest_html,
     render_daily_advice_block,
 )
 
@@ -96,3 +107,121 @@ def test_nested_content_preserved(tmp_path):
     out = path.read_text(encoding="utf-8")
     assert "带嵌套" in out
     assert "const ALL_DATA" in out
+
+
+def _rendered_html():
+    """渲染一份含最小 table 与 advice section 的 HTML（不落盘）。"""
+    sections = [{
+        "code": "000300", "name": "沪深300", "signal_short": "观望",
+        "text": "实时 4,000.00 +0.10% 100000", "tencentSymbol": "sh000300",
+    }]
+    return render_backtest_html(
+        "test", [{"code": "000300", "name": "沪深300", "table": None}],
+        daily_sections=sections,
+    )
+
+
+def test_refresh_interval_and_label():
+    html = _rendered_html()
+    assert "setInterval(liveRefresh, 5000)" in html
+    assert "setInterval(liveRefresh, 60000)" not in html
+    assert "交易时段每 5s 刷新行情" in html
+    assert "约 60s 刷新行情" not in html
+    assert "isRefreshing" in html
+    assert "isTradingTime" in html
+
+
+def _extract_is_trading_time(html):
+    m = re.search(r"function isTradingTime\(now\) \{.*?\n    \}", html, re.S)
+    assert m, "未找到 isTradingTime 函数"
+    return m.group(0)
+
+
+def _utc_ms(y, mo, d, h, mi):
+    return calendar.timegm(datetime(y, mo, d, h, mi, tzinfo=timezone.utc).timetuple()) * 1000
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node 不可用")
+def test_is_trading_time_boundaries(tmp_path):
+    html = _rendered_html()
+    fn = _extract_is_trading_time(html)
+    # (label, UTC 时刻, 期望)：北京时间 = UTC+8；周一至周五 9:30-11:30 / 13:00-15:00
+    cases = [
+        ("周一 09:29 开盘前", _utc_ms(2026, 12, 7, 1, 29), False),
+        ("周一 09:30 开盘", _utc_ms(2026, 12, 7, 1, 30), True),
+        ("周一 11:30 上午收盘", _utc_ms(2026, 12, 7, 3, 30), True),
+        ("周一 11:31 午休", _utc_ms(2026, 12, 7, 3, 31), False),
+        ("周一 12:59 午休", _utc_ms(2026, 12, 7, 4, 59), False),
+        ("周一 13:00 下午开盘", _utc_ms(2026, 12, 7, 5, 0), True),
+        ("周一 15:00 收盘", _utc_ms(2026, 12, 7, 7, 0), True),
+        ("周一 15:01 收盘后", _utc_ms(2026, 12, 7, 7, 1), False),
+        ("周六 10:00", _utc_ms(2026, 12, 5, 2, 0), False),
+        ("周日 10:00", _utc_ms(2026, 12, 6, 2, 0), False),
+    ]
+    js = (
+        "const RealDate = Date;\n"
+        + fn + "\n"
+        + "const cases = " + json.dumps([
+            {"label": c[0], "ms": c[1], "expect": c[2]} for c in cases
+        ]) + ";\n"
+        + "for (const c of cases) {\n"
+        + "  const got = isTradingTime(new RealDate(c.ms));\n"
+        + "  if (got !== c.expect) { console.error(c.label + ' got ' + got + ' want ' + c.expect); process.exit(1); }\n"
+        + "}\n"
+        + "console.log('OK');\n"
+    )
+    script = tmp_path / "check.js"
+    script.write_text(js, encoding="utf-8")
+    env = os.environ.copy()
+    env["TZ"] = "Asia/Shanghai"
+    proc = subprocess.run(
+        [shutil.which("node"), str(script)],
+        capture_output=True, text=True, timeout=30, env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "OK" in proc.stdout
+
+
+def _extract_parse_tencent_line(html):
+    m = re.search(r"function parseTencentLine\(text\) \{.*?\n    \}", html, re.S)
+    assert m, "未找到 parseTencentLine 函数"
+    return m.group(0)
+
+
+def _tencent_quote_text(ts):
+    fields = [""] * 31
+    fields[1] = "沪深300"
+    fields[3] = "4000.00"
+    fields[4] = "3996.00"
+    fields[30] = ts
+    return 'v_sh000300="' + "~".join(fields) + '"'
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node 不可用")
+def test_parse_tencent_line_time_format(tmp_path):
+    fn = _extract_parse_tencent_line(_rendered_html())
+    cases = [
+        {"text": _tencent_quote_text("20261204135236"), "expect": "2026-12-04 13:52:36"},
+        {"text": _tencent_quote_text(""), "expect": ""},
+        {"text": _tencent_quote_text("093000"), "expect": "093000"},
+        {"text": _tencent_quote_text("20261204135236000"), "expect": "20261204135236000"},
+        {"text": _tencent_quote_text("abcd12efghijkl"), "expect": "abcd12efghijkl"},
+    ]
+    js = (
+        fn + "\n"
+        + "const cases = " + json.dumps(cases) + ";\n"
+        + "for (const c of cases) {\n"
+        + "  const p = parseTencentLine(c.text);\n"
+        + "  if (!p) { console.error('parse failed: ' + c.text); process.exit(1); }\n"
+        + "  if (p.time !== c.expect) { console.error('got ' + p.time + ' want ' + c.expect); process.exit(1); }\n"
+        + "}\n"
+        + "console.log('OK');\n"
+    )
+    script = tmp_path / "check_time.js"
+    script.write_text(js, encoding="utf-8")
+    proc = subprocess.run(
+        [shutil.which("node"), str(script)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "OK" in proc.stdout

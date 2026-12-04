@@ -155,7 +155,7 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
         f"{script}"
         f'<section id="daily-advice"><h2>当日买卖建议（与工具栏指数联动）</h2>'
         f'<p class="advice-meta"><span id="advice-generated-at">生成时间：{escape(ts)}</span>'
-        f" · 单次基准 {BUY_AMOUNT_DEFAULT:g} 元 × 越跌越买倍率 · 约 60s 刷新行情</p>"
+        f" · 单次基准 {BUY_AMOUNT_DEFAULT:g} 元 × 越跌越买倍率 · 交易时段每 5s 刷新行情</p>"
         f"{inner}</section>"
         + (
             '<script>if (typeof window.syncAdviceCard === "function") window.syncAdviceCard();</script>'
@@ -903,23 +903,52 @@ def render_backtest_html(
       if (!price || price <= 0) return null;
       let pct = null;
       if (prev && prev > 0) pct = (price - prev) / prev;
-      return {{ price, pct, time: fields[30] || '' }};
+      const rawTime = fields[30] || '';
+      const mt = /^(\\d{{4}})(\\d{{2}})(\\d{{2}})(\\d{{2}})(\\d{{2}})(\\d{{2}})$/.exec(rawTime);
+      const fmtTime = mt ? mt[1] + '-' + mt[2] + '-' + mt[3] + ' ' + mt[4] + ':' + mt[5] + ':' + mt[6] : rawTime;
+      return {{ price, pct, time: fmtTime }};
     }}
+
+    function isTradingTime(now) {{
+      const d = now || new Date();
+      // 北京时间(UTC+8)：用偏移换算，避免依赖查看者所在时区
+      const bj = new Date(d.getTime() + (d.getTimezoneOffset() + 480) * 60000);
+      const day = bj.getDay();
+      if (day === 0 || day === 6) return false;
+      const mins = bj.getHours() * 60 + bj.getMinutes();
+      return (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900);
+    }}
+
+    let isRefreshing = false;
 
     function liveRefresh() {{
       if (typeof DAILY_ADVICE_BY_CODE === 'undefined' || !adviceLive) return;
+      if (!isTradingTime()) {{
+        adviceLive.textContent = '非交易时段，暂停刷新';
+        return;
+      }}
+      if (isRefreshing) return;
       const code = indexSelect.value;
       const data = DAILY_ADVICE_BY_CODE[code];
       if (!data || !data.tencentSymbol) {{
         adviceLive.textContent = '该指数暂无盘中行情源';
         return;
       }}
+      isRefreshing = true;
       const sym = data.tencentSymbol;
       const prev = document.getElementById('tencent-quote-loader');
       if (prev) prev.remove();
       const s = document.createElement('script');
       s.id = 'tencent-quote-loader';
       s.src = 'https://qt.gtimg.cn/q=' + sym + '&_=' + Date.now();
+      let timer = null;
+      const finish = () => {{
+        if (timer !== null) {{ clearTimeout(timer); timer = null; }}
+        isRefreshing = false;
+        s.remove();
+      }};
+      // 超时兜底：既不 onload 也不 onerror 时复位，避免 5s 轮询长期被跳过
+      timer = setTimeout(() => {{ adviceLive.textContent = '行情请求超时'; finish(); }}, 4500);
       s.onload = () => {{
         try {{
           const key = 'v_' + sym;
@@ -939,9 +968,9 @@ def render_backtest_html(
           const pctStr = parsed.pct != null ? (parsed.pct * 100).toFixed(2) + '%' : '—';
           adviceLive.textContent = `盘中 ${{parsed.price.toLocaleString('zh-CN', {{maximumFractionDigits: 2}})}}（${{pctStr}}）` + (parsed.time ? ` · ${{parsed.time}}` : '');
           renderAdviceCard(data);
-        }} finally {{ s.remove(); }}
+        }} finally {{ finish(); }}
       }};
-      s.onerror = () => {{ adviceLive.textContent = '行情请求失败'; s.remove(); }};
+      s.onerror = () => {{ adviceLive.textContent = '行情请求失败'; finish(); }};
       document.body.appendChild(s);
     }}
 
@@ -965,7 +994,7 @@ def render_backtest_html(
     window.syncAdviceCard = syncAdviceCard;
     if (typeof DAILY_ADVICE_BY_CODE !== 'undefined') {{
       syncAdviceCard();
-      setInterval(liveRefresh, 60000);
+      setInterval(liveRefresh, 5000);
       setInterval(refreshAdviceSidecar, 120000);
     }}
 
