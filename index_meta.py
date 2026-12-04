@@ -8,6 +8,8 @@ from config import (
     INDICES,
     NDX_INDEX,
     NDX_MARKET_DATA_START,
+    SPX_INDEX,
+    SPX_MARKET_DATA_START,
     get_dividend_total_return_code,
 )
 
@@ -21,6 +23,7 @@ INDEX_BASE_DATES: dict[str, str] = {
     "000688": "20200723",
     "399006": "20100601",
     "NDX": NDX_MARKET_DATA_START.replace("-", ""),
+    "SPX": SPX_MARKET_DATA_START.replace("-", ""),
 }
 
 
@@ -74,4 +77,5 @@ def iter_tracked_index_labels() -> list[tuple[str, str]]:
     labels.extend((i["code"], i["name"]) for i in CN_BROAD_INDICES)
     labels.append((CYB_INDEX["code"], CYB_INDEX["name"]))
     labels.append((NDX_INDEX["code"], NDX_INDEX["name"]))
+    labels.append((SPX_INDEX["code"], SPX_INDEX["name"]))
     return labels

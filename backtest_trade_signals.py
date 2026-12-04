@@ -169,6 +169,8 @@ def _cyb_trailing_cfg():
 def _us_trailing_cfg(key):
     if not us_index_sell_enabled(key):
         return None
+    if key.lower() == "spx":
+        min_gain = 0.0
     return dict(_UNIFIED_SELL_TRAILING)
 
 

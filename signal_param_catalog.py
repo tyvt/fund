@@ -286,7 +286,7 @@ def build_signal_param_catalog() -> list[SignalParam]:
         ),
     ])
 
-    for us_key in ("ndx",):
+    for us_key in ("ndx", "spx"):
         prefix = us_key.upper()
         sell_cfg = config.get_us_index_sell_config(us_key)
         params.extend([

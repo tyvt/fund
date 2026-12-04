@@ -25,6 +25,7 @@ def us_index_sell_enabled(key=None):
 
 
 def get_us_index_sell_config(key):
+    """美股指数移动止盈与估值卖点参数（key: ndx / spx）。"""
     """美股指数移动止盈参数（key: ndx）。A 方案：仅单一粗移动止盈。"""
     prefix = key.upper()
     return {

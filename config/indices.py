@@ -25,11 +25,13 @@ KC50_INDEX = {"code": "000688", "name": "科创50"}
 CYB_INDEX = {"code": "399006", "name": "创业板指"}
 NDX_INDEX = {"code": "NDX", "name": "纳斯达克100"}
 NDX_MARKET_DATA_START = "2010-01-01"
+SPX_INDEX = {"code": "SPX", "name": "标普500"}
+SPX_MARKET_DATA_START = "2013-01-01"
 
 CN_BROAD_INDICES = [
     KC50_INDEX,
 ]
-US_INDEX_KEYS = ("ndx",)
+US_INDEX_KEYS = ("ndx", "spx")
 
 HEADERS = {
     "User-Agent": (

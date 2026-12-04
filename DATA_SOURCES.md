@@ -79,7 +79,7 @@ flowchart LR
 
 ---
 
-## 三、美股指数（NDX）
+## 三、美股指数（NDX / SPX）
 
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
@@ -88,7 +88,7 @@ flowchart LR
 | `sina_us_ndx` | 纳指 100 日 K | `…/staticdata/us/.NDX` | 日频 | 交叉校验 / 近期补齐 |
 | `nasdaq_qqq_summary` | QQQ 股息率代理 NDX | `https://api.nasdaq.com/api/quote/QQQ/summary?assetclass=etf` | 日频 | 辅助展示 |
 
-**环境变量**：`NDX_FORWARD_PE_URL`、`FRED_CSV_BASE_URL`
+**环境变量**：`NDX_FORWARD_PE_URL`、`SPX_FORWARD_PE_URL`、`FRED_CSV_BASE_URL`
 
 **本地缓存**：`cache/us/*_forward_pe.json`、`*_price_*.csv`
 
@@ -131,7 +131,7 @@ flowchart LR
 
 | ID | 数据 | 地址 | 用途 |
 |----|------|------|------|
-| `tencent_quote` | 指数 / 个股实时价 | `https://qt.gtimg.cn/q={代码}`（批量逗号分隔） | `realtime_quote`（H30269、399006、NDX 等） |
+| `tencent_quote` | 指数 / 个股实时价 | `https://qt.gtimg.cn/q={代码}`（批量逗号分隔） | `realtime_quote`（H30269、399006、NDX、SPX 等） |
 
 **环境变量**：`TENCENT_QUOTE_URL`
 

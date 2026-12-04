@@ -46,6 +46,9 @@ FRED_CSV_BASE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 FRED_NASDAQ100_SERIES = "NASDAQ100"
 """纳斯达克 100 价格指数日频序列（1986 年起）"""
 
+FRED_SP500_SERIES = "SP500"
+"""标普 500 价格指数日频序列"""
+
 FRED_US10Y_SERIES = "DGS10"
 """美国 10 年期国债收益率日频序列（1962 年起，百分比数值）"""
 
@@ -57,6 +60,11 @@ HISTORY_OF_MARKET_NDX_FORWARD_PE_URL = (
     "https://historyofmarket.com/api/ndx/forward-pe.json"
 )
 """纳斯达克 100 市值加权 TTM PE（日频）+ Bloomberg 一致预期 Forward PE（月频，2001 年起）"""
+
+HISTORY_OF_MARKET_SPX_FORWARD_PE_URL = (
+    "https://historyofmarket.com/api/sp500/forward-pe.json"
+)
+"""标普 500 市值加权 TTM PE（日频）+ Bloomberg 一致预期 Forward PE（月频）"""
 
 NASDAQ_ETF_SUMMARY_URL = (
     "https://api.nasdaq.com/api/quote/{symbol}/summary?assetclass=etf"
@@ -243,6 +251,28 @@ DATA_SOURCES = [
         "notes": "Forward PE 为 12 个月一致预期；TTM PE 自 2025 年中起日频积累。",
     },
     {
+        "id": "hom_spx_forward_pe",
+        "name": "标普 500 TTM / Forward PE",
+        "url": HISTORY_OF_MARKET_SPX_FORWARD_PE_URL,
+        "provider": "History of Market（TTM 成分加权 + Bloomberg BEst Forward PE）",
+        "frequency": "TTM 日频 / Forward 月频",
+        "fields": "trailing_pe、forward_pe、历史序列",
+        "used_by": ["us_index_data.fetch_pe_payload（spx）", "us_index_signal"],
+        "env_override": "SPX_FORWARD_PE_URL",
+        "notes": "与 NDX 同源；Forward PE 为 12 个月一致预期。",
+    },
+    {
+        "id": "fred_sp500",
+        "name": "标普 500 价格指数",
+        "url": fred_csv_url(FRED_SP500_SERIES),
+        "provider": "美联储圣路易斯分行 FRED",
+        "frequency": "日频",
+        "fields": "SP500 收盘价",
+        "used_by": ["us_index_data.fetch_price_history（spx）", "美股宽基回测"],
+        "env_override": "FRED_CSV_BASE_URL",
+        "notes": "与 akshare 新浪 .INX 拼接；价格指数不含分红再投资。",
+    },
+    {
         "id": "nasdaq_qqq_summary",
         "name": "QQQ ETF 摘要",
         "url": NASDAQ_ETF_SUMMARY_URL.format(symbol="QQQ"),
@@ -254,6 +284,17 @@ DATA_SOURCES = [
         "notes": "以 QQQ 股息率近似 NDX；成长指数分红参考价值有限，仅作辅助展示。",
     },
     {
+        "id": "nasdaq_spy_summary",
+        "name": "SPY ETF 摘要",
+        "url": NASDAQ_ETF_SUMMARY_URL.format(symbol="SPY"),
+        "provider": "Nasdaq.com API",
+        "frequency": "日频",
+        "fields": "股息率（Yield）",
+        "used_by": ["us_index_data.fetch_dividend_yield_proxy（spx）"],
+        "env_override": "SPX_DIVIDEND_PROXY_SYMBOL",
+        "notes": "以 SPY 股息率近似 SPX；仅作辅助展示。",
+    },
+    {
         "id": "fred_nasdaq100",
         "name": "纳斯达克 100 价格指数",
         "url": fred_csv_url(FRED_NASDAQ100_SERIES),
@@ -263,6 +304,30 @@ DATA_SOURCES = [
         "used_by": ["美股宽基回测（纳斯达克 100，基日 1985-01-31）", "us_index_data.fetch_price_history"],
         "env_override": "FRED_CSV_BASE_URL / FRED_NASDAQ100_SERIES",
         "notes": "价格指数，不含分红再投资；FRED 首条数据为 1986-01-02。",
+    },
+    {
+        "id": "shiller_sp",
+        "name": "S&P Composite 月频价格",
+        "url": SHILLER_IE_DATA_URL,
+        "provider": "Yale / Robert Shiller",
+        "frequency": "月频",
+        "fields": "S&P Composite 收盘价（与标普 500 自 1957 年起高度一致）",
+        "used_by": ["美股宽基回测（标普 500，1957–2003 段）"],
+        "env_override": "SHILLER_IE_DATA_URL",
+        "notes": "月频数据；与新浪日频拼接用于标普 500 长期回测。",
+    },
+    {
+        "id": "sina_us_inx",
+        "name": "标普 500 指数（新浪）",
+        "url": sina_us_index_url(".INX"),
+        "provider": "新浪财经",
+        "frequency": "日频",
+        "fields": "标普 500 收盘价",
+        "used_by": [
+            "美股宽基回测（标普 500，2004–今 段）",
+        ],
+        "akshare": "ak.index_us_stock_sina(symbol='.INX')",
+        "notes": "经 akshare 封装；2004-01-02 起有完整日频。",
     },
     {
         "id": "sina_us_ndx",

@@ -15,6 +15,7 @@ ALL_BUY_INDEX_CODES = (
     "000688",
     "399006",
     "NDX",
+    "SPX",
 )
 
 

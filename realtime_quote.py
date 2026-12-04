@@ -18,6 +18,7 @@ TENCENT_SYMBOL_BY_INDEX: dict[str, str] = {
     "000688": "sh000688",
     "399006": "sz399006",
     "NDX": "usNDX",
+    "SPX": "usINX",
 }
 
 _INDEX_BY_TENCENT = {v: k for k, v in TENCENT_SYMBOL_BY_INDEX.items()}

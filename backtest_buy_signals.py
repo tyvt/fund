@@ -23,6 +23,7 @@ from config import (
     NDX_INDEX,
     BACKTEST_OUTPUT_DIR,
     BACKTEST_PRESENT_LABEL,
+    SPX_INDEX,
     US_INDEX_KEYS,
     format_backtest_amount_note,
     get_backtest_buy_amount,
@@ -621,9 +622,10 @@ def backtest_cn_broad(
     ]
 
 
-US_INDEX_META = {"ndx": NDX_INDEX}
+US_INDEX_META = {"ndx": NDX_INDEX, "spx": SPX_INDEX}
 US_INDEX_NOTES = {
     "ndx": "日频（10Y日更，Forward PE按月对齐）；QDII 限购下建议小额跟投",
+    "spx": "日频（10Y日更，Forward PE按季对齐）；QDII 限购下建议小额跟投",
 }
 
 
@@ -1232,7 +1234,7 @@ def _format_backtest_summary_markdown(rows, date_range, amounts=None):
 
     footnotes = [
         "",
-        "买入次/样本/占比：按交易日计次；纳指 10Y 与价格日更，Forward PE 按月/按季对齐。",
+        "买入次/样本/占比：按交易日计次；纳指/标普 10Y 与价格日更，Forward PE 按月/按季对齐。",
         "年内高/低为价格指数收盘极值；买入均价为信号日收盘价算术平均（无买入为 —）；纳指美元计价。",
     ]
     if amounts is not None:

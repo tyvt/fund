@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
 
     _log("=" * 50)
     _log(f"开始每日任务（dry_run={args.dry_run}）")
+    from config import US_INDEX_KEYS
+    _log(f"跟踪美股指数：{','.join(k.upper() for k in US_INDEX_KEYS)}")
 
     try:
         before = _max_trade_date()

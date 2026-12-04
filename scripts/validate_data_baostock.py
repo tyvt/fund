@@ -568,7 +568,7 @@ def main(argv=None) -> int:
 
     print("\n## 7. 美股 Forward PE 多源比对\n")
 
-    for key in ("ndx",):
+    for key in ("spx", "ndx"):
 
         r = compare_us_forward_pe_sources(key)
 
