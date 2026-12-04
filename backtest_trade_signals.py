@@ -19,6 +19,7 @@ from backtest_buy_signals import (
 from cn_broad_signal import evaluate_cn_broad_buy
 from config import (
     BACKTEST_RISK_FREE_RATE,
+    CHART_ONLY_INDICES,
     INDICES,
     CYB_BUY_MAX_ABOVE_LOW_PCT,
     CYB_BUY_PEG_HIST_MAX,
@@ -1005,6 +1006,32 @@ def collect_trade_chart_tables(
             us_buy,
             sell_dates_fn=_us_sell_dates if us_index_sell_enabled(key) else None,
         )
+
+    # 纯展示指数（如中证银行 399986）：只出价格曲线，不跑买卖信号/金额门槛。
+    # buy 列留空 → _table_to_series 中 buys 全为 False，前端不打买卖点。
+    from market_data import get_index_perf_history
+
+    for item in CHART_ONLY_INDICES:
+        code = item["code"]
+        try:
+            perf = get_index_perf_history(code, start_date, end_date)
+        except Exception as exc:
+            print(f" 纯展示指数 {code} 取数失败，跳过: {exc}")
+            continue
+        if perf is None or perf.empty or "close" not in perf.columns:
+            print(f" 纯展示指数 {code} 无行情数据，跳过")
+            continue
+        dates = pd.to_datetime(perf["date"], errors="coerce")
+        close = pd.to_numeric(perf["close"], errors="coerce")
+        ok = dates.notna() & close.notna()
+        chart_table = pd.DataFrame({
+            "date": dates[ok].dt.strftime("%Y-%m-%d"),
+            "close": close[ok],
+            "buy": "",
+        }).sort_values("date").reset_index(drop=True)
+        if chart_table.empty:
+            continue
+        tables.append({"name": item["name"], "code": code, "table": chart_table})
 
     return tables
 
