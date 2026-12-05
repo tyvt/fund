@@ -42,7 +42,6 @@ def resolve_expected_growth(key: str, snapshot):
 
 def evaluate_signal(key: str, snapshot):
     forward_pct = snapshot.get("forward_pe_percentile")
-    rate_pct = snapshot.get("us10y_percentile")
     rate_slope = snapshot.get("us10y_slope")
     year_range = snapshot.get("year_range_position")
     near_low = is_near_year_low(year_range, _cfg(key, "BUY_NEAR_YEAR_LOW_RANGE_PCT"))
@@ -55,11 +54,6 @@ def evaluate_signal(key: str, snapshot):
     pe_label = "Forward PE 分位"
     pe_pct = forward_pct
     display_threshold = pe_threshold
-
-    rate_max = _cfg(key, "BUY_RATE_PERCENTILE_MAX")
-    if near_low:
-        rate_max = min(100.0, rate_max + _cfg(key, "BUY_NEAR_YEAR_LOW_RATE_RELAX"))
-    rate_ok = rate_pct is not None and rate_pct <= rate_max
 
     slope_max = _cfg(key, "BUY_RATE_MAX_SLOPE")
     slope_lookback = _cfg(key, "BUY_RATE_SLOPE_LOOKBACK_DAYS")
@@ -74,13 +68,6 @@ def evaluate_signal(key: str, snapshot):
             f"{pct_text(pe_pct)}（需≤{display_threshold:.0f}%）",
             "市盈率处于近10年偏高位",
             applicable=pe_pct is not None,
-        ),
-        make_criterion(
-            "10Y 利率分位",
-            rate_ok,
-            f"{pct_text(rate_pct)}（需≤{rate_max:.0f}%）",
-            "无风险利率偏高，压制估值",
-            applicable=rate_pct is not None,
         ),
         make_criterion(
             f"10Y 利率{slope_lookback}日升幅",
@@ -107,7 +94,6 @@ def evaluate_signal(key: str, snapshot):
 
     is_buy = (
         pe_ok
-        and rate_ok
         and slope_ok
         and year_range_ok(year_range, _cfg(key, "BUY_MAX_YEAR_RANGE_PCT"))
     )
