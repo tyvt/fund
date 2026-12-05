@@ -15,6 +15,7 @@ from data_cache import offline_mode_enabled
 TENCENT_SYMBOL_BY_INDEX: dict[str, str] = {
     "H30269": "csH30269",
     "000922": "sh000922",
+    "930955": "cs930955",
     "000688": "sh000688",
     "399006": "sz399006",
     "NDX": "usNDX",
