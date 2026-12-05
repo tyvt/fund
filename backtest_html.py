@@ -33,9 +33,20 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
     border-bottom: 1px solid #eef0f2; flex-wrap: wrap; }
   #daily-advice .advice-title { font-weight: 600; font-size: 0.9rem; }
+  #daily-advice .advice-signal { margin-left: auto; font-size: 0.78rem; font-weight: 600;
+    padding: 2px 8px; border-radius: 10px; background: #f0f0f2; color: #555; }
+  #daily-advice .sig-buy .advice-signal { background: #dcfce7; color: #16a34a; }
+  #daily-advice .sig-sell .advice-signal { background: #fee2e2; color: #dc2626; }
   #daily-advice .advice-score { margin-left: auto; font-size: 0.75rem; color: #666; }
-  #daily-advice .advice-status { padding: 10px 12px; font-size: 0.85rem; color: #333; }
-  #daily-advice .advice-status strong { color: #16a34a; font-size: 0.95rem; }
+  #daily-advice .advice-conditions { list-style: none; margin: 0; padding: 4px 12px 10px; }
+  #daily-advice .cond-row { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0;
+    border-bottom: 1px dashed #eef0f2; font-size: 0.82rem; line-height: 1.4; }
+  #daily-advice .cond-row:last-child { border-bottom: none; }
+  #daily-advice .cond-mark { font-weight: 700; flex: 0 0 auto; }
+  #daily-advice .cond-ok .cond-mark { color: #16a34a; }
+  #daily-advice .cond-fail .cond-mark { color: #dc2626; }
+  #daily-advice .cond-name { flex: 0 0 auto; color: #333; font-weight: 600; }
+  #daily-advice .cond-detail { color: #666; word-break: break-all; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
 """
@@ -58,6 +69,28 @@ _REASON_SIGNALS = {
     "暂不买": "条件未达标，暂不买入",
 }
 _REALTIME_PRICE_RE = re.compile(r"实时\s+([\d,]+\.?\d*)")
+_CONDITION_LINE_RE = re.compile(r"^\s*([✓✗])\s+(.+)$")
+
+
+def _parse_conditions(text):
+    """从 section 文本解析逐条判定：'✓/✗ 名称: 当前读数（含阈值）'。"""
+    conditions = []
+    for line in str(text or "").splitlines():
+        m = _CONDITION_LINE_RE.match(line)
+        if not m:
+            continue
+        mark, rest = m.group(1), m.group(2).strip()
+        name, sep, detail = rest.partition(":")
+        if not sep:
+            name, sep, detail = rest.partition("：")
+        if not sep:
+            name, detail = rest, ""
+        conditions.append({
+            "name": name.strip(),
+            "passed": mark == "✓",
+            "detail": detail.strip(),
+        })
+    return conditions
 
 
 def advice_sidecar_path(html_path) -> Path:
@@ -91,6 +124,7 @@ def build_advice_by_code(sections) -> dict:
             "amount": amount,
             "reason": reason,
             "priceDisplay": price_display,
+            "conditions": _parse_conditions(text),
             "tencentSymbol": tencent_symbol_for_index(code),
         }
     return by_code
@@ -124,9 +158,7 @@ def _advice_change_and_amount(section):
 
 
 def render_daily_advice_block(sections=None, generated_at=None, error=None) -> str:
-    """渲染可嵌入回测 HTML 的当日建议区块（极简卡片：名称/信号/金额倍率/一句话理由）。"""
-    generated_at = generated_at or datetime.now()
-    ts = generated_at.strftime("%Y-%m-%d %H:%M:%S")
+    """渲染可嵌入回测 HTML 的当日建议区块（卡片：名称/信号/逐条买卖条件与读数）。"""
     script = ""
     if error is not None:
         inner = f'<p class="advice-empty">生成失败：{escape(str(error))}</p>'
@@ -149,10 +181,7 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
     return (
         f"{DAILY_ADVICE_START}\n"
         f"{script}"
-        f'<section id="daily-advice"><h2>当日买卖建议</h2>'
-        f'<p class="advice-meta"><span id="advice-generated-at">生成时间：{escape(ts)}</span>'
-        f" · 单次基准 {BUY_AMOUNT_DEFAULT:g} 元 × 越跌越买倍率 · 交易时段每 5s 刷新行情</p>"
-        f"{inner}</section>"
+        f'<section id="daily-advice">{inner}</section>'
         + (
             '<script>if (typeof window.syncAdviceCard === "function") window.syncAdviceCard();</script>'
             if sections and not error
@@ -407,8 +436,6 @@ def render_backtest_html(
   </style>
 </head>
 <body>
-  <h1 id="pageTitle">{escape(page_title)}</h1>
-  <p class="meta" id="pageMeta">{escape(page_subtitle)}</p>
   {advice_block}
   <div class="toolbar">
     <label>指数
@@ -441,8 +468,6 @@ def render_backtest_html(
   <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴可选年/月/日聚合；可拖拽下方滑块缩放，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
-    const PAGE_TITLE = {json.dumps(page_title, ensure_ascii=False)};
-    const PAGE_SUBTITLE = {json.dumps(page_subtitle, ensure_ascii=False)};
     const DEFAULT_CODE = {json.dumps(default_code)};
     const DEFAULT_START = {json.dumps(default_filter_start)};
     const DEFAULT_END = {json.dumps(default_filter_end)};
@@ -451,8 +476,6 @@ def render_backtest_html(
 
     const chartEl = document.getElementById('chart');
     const chart = echarts.init(chartEl);
-    const pageTitleEl = document.getElementById('pageTitle');
-    const pageMetaEl = document.getElementById('pageMeta');
     const indexSelect = document.getElementById('indexSelect');
     const granularitySelect = document.getElementById('granularitySelect');
     const periodSelect = document.getElementById('periodSelect');
@@ -641,12 +664,6 @@ def render_backtest_html(
       return parts.join(' · ');
     }}
 
-    function updatePageHeader(series, code, start, end, period, stats) {{
-      pageTitleEl.textContent = PAGE_TITLE;
-      document.title = pageTitleEl.textContent;
-      pageMetaEl.textContent = PAGE_SUBTITLE;
-    }}
-
     function periodKey(dateStr, granularity) {{
       const parts = dateStr.split('-');
       if (granularity === 'year') return parts[0];
@@ -773,8 +790,6 @@ def render_backtest_html(
       const unit = chartData.unit;
       const statsText = buildStatsText(stats);
 
-      updatePageHeader(series, code, start, end, period, stats);
-
       chart.setOption({{
         title: {{
           text: series.name + ' (' + code + ')',
@@ -847,23 +862,6 @@ def render_backtest_html(
     }}
     const adviceHost = document.getElementById('advice-card-host');
     const adviceLive = document.getElementById('advice-live-line');
-    const adviceGenAt = document.getElementById('advice-generated-at');
-
-    const BUY_INTENT_SIGNALS = new Set(['买入', '强买入', '可买']);
-    function formatAmountLine(data) {{
-      const mult = (data.mult != null && Number.isFinite(Number(data.mult))) ? Number(data.mult) : 1;
-      const amount = (data.amount != null && Number.isFinite(Number(data.amount))) ? Number(data.amount) : Math.round(BUY_AMOUNT_BASE * mult);
-      return `基准 ${{BUY_AMOUNT_BASE}} 元 × ${{mult.toFixed(2)}} = <strong>${{amount}} 元</strong>`;
-    }}
-
-    function statusDetail(data, signal) {{
-      if (BUY_INTENT_SIGNALS.has(data.signal)) return formatAmountLine(data);
-      // 去掉理由尾句里与信号重复的措辞（如「条件未完全达标，暂观望」→「条件未完全达标」）
-      let r = escapeHtml(data.reason || '');
-      const tail = r.lastIndexOf('，');
-      if (tail >= 0 && r.slice(tail + 1).includes(signal)) r = r.slice(0, tail);
-      return r;
-    }}
 
     function renderAdviceCard(data) {{
       if (!adviceHost) return;
@@ -875,11 +873,26 @@ def render_backtest_html(
       const title = escapeHtml(data.title || data.code || '指数');
       const signal = escapeHtml(data.signal || '—');
       const sigClass = data.signalClass || 'sig-hold';
-      const detail = statusDetail(data, signal);
+      const conds = Array.isArray(data.conditions) ? data.conditions : [];
+      const condHtml = conds.map((c) => {{
+        const ok = !!c.passed;
+        const mark = ok ? '✓' : '✗';
+        const name = escapeHtml(c.name || '');
+        const detail = escapeHtml(c.detail || '');
+        return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
+          + `<span class="cond-mark">${{mark}}</span>`
+          + `<span class="cond-name">${{name}}</span>`
+          + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
+          + `</li>`;
+      }}).join('');
+      const condBlock = condHtml
+        ? `<ul class="advice-conditions">${{condHtml}}</ul>`
+        : '<p class="advice-empty">暂无条件明细</p>';
       adviceHost.innerHTML =
         `<article class="advice-card ${{sigClass}}">`
-        + `<div class="advice-head"><span class="advice-title">${{title}}</span></div>`
-        + `<div class="advice-status">${{signal}} · ${{detail}}</div></article>`;
+        + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
+        + `<span class="advice-signal">${{signal}}</span></div>`
+        + condBlock + `</article>`;
     }}
 
     function escapeHtml(s) {{
@@ -983,9 +996,6 @@ def render_backtest_html(
         .then((body) => {{
           if (!body || !body.byCode) return;
           Object.assign(DAILY_ADVICE_BY_CODE, body.byCode);
-          if (body.generatedAt && adviceGenAt) {{
-            adviceGenAt.textContent = '生成时间：' + body.generatedAt;
-          }}
           syncAdviceCard();
         }})
         .catch(() => {{}});
