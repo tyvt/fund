@@ -43,7 +43,6 @@ ROE_VOLATILITY_YEARS = 8
 FACTOR_NAMES = (
     "dividend_yield",
     "volatility_60d",
-    "beta_300",
     "roe",
     "debt_ratio",
     "roe_volatility",
@@ -68,15 +67,6 @@ def _default_factor_metadata() -> dict[str, dict[str, object]]:
             "description": "最近60个有效交易日对数收益率的样本标准差乘以sqrt(252)",
             "version": "v1",
             "depends_on": ["stock_daily"],
-            "schedule": "daily",
-        },
-        "beta_300": {
-            "name": "beta_300",
-            "display_name": "沪深300 Beta",
-            "category": "risk",
-            "description": "最近252个共同交易日个股与沪深300对数收益率的协方差 / 沪深300收益率方差",
-            "version": "v1",
-            "depends_on": ["stock_daily", "index_daily"],
             "schedule": "daily",
         },
         "roe": {
@@ -190,7 +180,6 @@ def _required_paths(factor_name: str) -> list[Path]:
     extras = {
         "dividend_yield": [DIVIDEND_PATH],
         "volatility_60d": [],
-        "beta_300": [PARQUET_ROOT / "index_daily"],
         "roe": [RISK_CSV_PATH, INDUSTRY_CSV_PATH],
         "debt_ratio": [RISK_CSV_PATH, INDUSTRY_CSV_PATH],
         "roe_volatility": [RISK_CSV_PATH],
@@ -307,91 +296,6 @@ SELECT
     CASE WHEN observation_count = 60 THEN daily_std * sqrt(252.0) ELSE NULL END::DOUBLE AS value
 FROM windowed
 WHERE trade_date BETWEEN DATE '{start.isoformat()}' AND DATE '{end.isoformat()}'
-"""
-    con.execute(sql)
-
-
-def _create_beta_300(
-    con: duckdb.DuckDBPyConnection, symbols: Sequence[str], start: date, end: date
-) -> None:
-    sql = f"""
-CREATE OR REPLACE TEMP TABLE factor_result AS
-WITH
-{_daily_cte(symbols, end, 'close')},
-stock_lagged AS (
-    SELECT
-        trade_date,
-        symbol,
-        close,
-        lag(close) OVER (PARTITION BY symbol ORDER BY trade_date) AS previous_close
-    FROM daily
-),
-stock_returns AS (
-    SELECT
-        trade_date,
-        symbol,
-        CASE
-            WHEN close > 0 AND previous_close > 0 THEN ln(close / previous_close)
-            ELSE NULL
-        END::DOUBLE AS stock_ret
-    FROM stock_lagged
-),
-market_daily AS (
-    SELECT try_cast(trade_date AS DATE) AS trade_date, max(close) AS close
-    FROM read_parquet('{_sql_path(INDEX_DAILY_GLOB)}', hive_partitioning=true)
-    WHERE symbol = '000300'
-      AND try_cast(trade_date AS DATE) <= DATE '{end.isoformat()}'
-    GROUP BY trade_date
-),
-market_lagged AS (
-    SELECT
-        trade_date,
-        close,
-        lag(close) OVER (ORDER BY trade_date) AS previous_close
-    FROM market_daily
-),
-market_returns AS (
-    SELECT
-        trade_date,
-        CASE
-            WHEN close > 0 AND previous_close > 0 THEN ln(close / previous_close)
-            ELSE NULL
-        END::DOUBLE AS market_ret
-    FROM market_lagged
-),
-paired AS (
-    SELECT s.trade_date, s.symbol, s.stock_ret, m.market_ret
-    FROM stock_returns s
-    JOIN market_returns m USING (trade_date)
-    WHERE s.stock_ret IS NOT NULL AND m.market_ret IS NOT NULL
-),
-rolling AS (
-    SELECT
-        trade_date,
-        symbol,
-        count(*) OVER factor_window AS observation_count,
-        covar_samp(stock_ret, market_ret) OVER factor_window AS covariance,
-        var_samp(market_ret) OVER factor_window AS market_variance
-    FROM paired
-    WINDOW factor_window AS (
-        PARTITION BY symbol ORDER BY trade_date ROWS BETWEEN 251 PRECEDING AND CURRENT ROW
-    )
-),
-betas AS (
-    SELECT
-        trade_date,
-        symbol,
-        CASE
-            WHEN observation_count = 252 AND market_variance > 0
-            THEN covariance / market_variance
-            ELSE NULL
-        END::DOUBLE AS value
-    FROM rolling
-)
-SELECT d.trade_date, d.symbol, b.value
-FROM daily d
-LEFT JOIN betas b USING (trade_date, symbol)
-WHERE d.trade_date BETWEEN DATE '{start.isoformat()}' AND DATE '{end.isoformat()}'
 """
     con.execute(sql)
 
@@ -574,8 +478,6 @@ def create_factor_result(
         _create_dividend_yield(con, symbols, start, end)
     elif factor_name == "volatility_60d":
         _create_volatility_60d(con, symbols, start, end)
-    elif factor_name == "beta_300":
-        _create_beta_300(con, symbols, start, end)
     elif factor_name == "roe":
         _create_financial_factor(con, symbols, start, end, "roe_pct")
     elif factor_name == "debt_ratio":

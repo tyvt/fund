@@ -2,14 +2,11 @@
 
 本项目基于估值分位、股债利差、价格位置等指标，对 **5 只指数**（宽基 2 + 创业板 1 + 美股 2）生成买入/观望/卖出信号，支持本地报告、微信定时推送和回测。这里的“定投”是估值与价格条件驱动的分批投入，不是固定日期无条件扣款。
 
-## 覆盖指数（7 只）
+## 覆盖指数（3 只）
 
 | 模块 | 代码 | 名称 | 策略类型（实盘报告） |
 |------|------|------|------|
 | 宽基 | 000688 | 科创50 | 买入 + 分批移动止盈 |
-| 宽基 | 000300 | 沪深300 | 买入 + 移动止盈 |
-| 宽基 | 000905 | 中证500 | 买入 + 移动止盈 |
-| 宽基 | 000852 | 中证1000 | 买入 + 移动止盈 |
 | 创业板 | 399006 | 创业板指 | 买入 + 卖出（估值分位 + 移动止盈，回测口径） |
 | 美股 | NDX | 纳斯达克100 | 仅买入 |
 | 美股 | SPX | 标普500 | 仅买入 |
@@ -220,7 +217,7 @@ data/parquet/factors/snapshots/
     └── factors.parquet
 ```
 
-每个文件包含 `symbol`、`dividend_yield`、`volatility_60d`、`beta_300`、`roe`、`debt_ratio`、`roe_volatility`；因子空值原样保留。生成物位于 `.gitignore` 已忽略的 `data/` 下。
+每个文件包含 `symbol`、`dividend_yield`、`volatility_60d`、`roe`、`debt_ratio`、`roe_volatility`；因子空值原样保留。生成物位于 `.gitignore` 已忽略的 `data/` 下。
 
 ```bash
 # 首次全量构建
@@ -432,7 +429,7 @@ python backtest_trade_signals.py
 
 | 模块 | 数据层 | 信号/报告层 | 覆盖指数 |
 |------|--------|-------------|----------|
-| A股宽基 | `cn_broad_data.py` | `cn_broad_signal.py` | 000688、000300、000905、000852 |
+| A股宽基 | `cn_broad_data.py` | `cn_broad_signal.py` | 000688 |
 | 创业板 | `cyb_data.py` | `cyb_signal.py` | 399006 |
 | 美股 | `us_index_data.py` | `us_index_signal.py` | NDX、SPX |
 
@@ -757,7 +754,7 @@ data/parquet/
 ├── trade_calendar/
 ├── stock_daily/year=YYYY/      # 不复权日 K、估值、涨跌停
 ├── stock_daily_qfq/year=YYYY/  # 前复权 close
-├── index_daily/year=YYYY/      # 000001、000300
+├── index_daily/year=YYYY/      # 000001、000688
 ├── stock_dividend/
 ├── stock_split/
 ├── stock_suspended/
@@ -767,7 +764,7 @@ data/parquet/
 ```
 
 - `stock_daily` 以 StockDB 的 OHLCV、估值和 `is_st` 为主，使用 RQAlpha 补充涨跌停以及仅 bundle 存在的交易日；每个 `(trade_date, symbol)` 应只有一行。
-- 股票 `symbol` 始终是 6 位代码，不使用 `.XSHG/.XSHE` 后缀。`index_daily` 的 `000001`、`000300` 是上交所指数，导出时必须使用显式 `INDEX_ORDER_BOOK_IDS`，不能套用股票代码映射。
+- 股票 `symbol` 始终是 6 位代码，不使用 `.XSHG/.XSHE` 后缀。`index_daily` 的 `000001`、`000688` 是上交所指数，导出时必须使用显式 `INDEX_ORDER_BOOK_IDS`，不能套用股票代码映射。
 - `--scope all` 包含 StockDB 分类 `0/1/3/5/6/9`；`--scope a_share` 仅包含 `0/3/6/9`。ETF、LOF、REIT 可归档到日 K，但不保证 RQAlpha 可交易。
 - Hive 分区格式为 `{domain}/year=YYYY/part_NNNN.parquet`；每批默认约 500 个代码。
 

@@ -109,41 +109,6 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
             {"gain_pct": 0.80, "fraction_of_initial": 1 / 3},
         ],
     ),
-    # 沪深300：历史阈值（604266c^:config.py）
-    "000300": _cn_broad_index_defaults(
-        buy_spread_percentile_min=65,
-        buy_max_above_low_pct=0.05,
-        buy_min_drawdown_from_high_pct=0.16,
-        buy_max_year_range_pct=0.36,
-        buy_mid_range_max_above_low_pct=0.04,
-        buy_trend_min_ma_slope_pct=-0.010,
-        buy_trend_downtrend_max_range_pct=0.05,
-        sell_trailing_drawdown_pct=0.06,
-        sell_min_unrealized_gain_pct=0.60,
-        sell_trailing_min_hold_days=90,
-    ),
-    # 中证500：历史阈值（604266c^:config.py）
-    "000905": _cn_broad_index_defaults(
-        buy_spread_percentile_min=68,
-        buy_max_above_low_pct=0.05,
-        buy_min_drawdown_from_high_pct=0.16,
-        buy_max_year_range_pct=0.36,
-        buy_mid_range_max_above_low_pct=0.04,
-        sell_trailing_drawdown_pct=0.105,
-        sell_min_unrealized_gain_pct=0.50,
-        sell_trailing_min_hold_days=60,
-    ),
-    # 中证1000：历史阈值（604266c^:config.py，最严）
-    "000852": _cn_broad_index_defaults(
-        buy_spread_percentile_min=70,
-        buy_max_above_low_pct=0.05,
-        buy_min_drawdown_from_high_pct=0.16,
-        buy_max_year_range_pct=0.34,
-        buy_mid_range_max_above_low_pct=0.04,
-        sell_trailing_drawdown_pct=0.10,
-        sell_min_unrealized_gain_pct=0.40,
-        sell_trailing_min_hold_days=60,
-    ),
 }
 
 

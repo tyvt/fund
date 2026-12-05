@@ -25,18 +25,6 @@ factors:
     last_diagnosed: '2026-08-26T04:32:44+00:00'
     diagnosis_status: PASS
     diagnosis_data_version: 816577c6c8d903eb
-  beta_300:
-    name: beta_300
-    display_name: 沪深300 Beta
-    category: risk
-    description: 最近252个共同交易日相对沪深300的 Beta
-    source: snapshot
-    version: v1
-    direction: -1
-    neutralize_by: null
-    last_diagnosed: '2026-08-26T04:32:44+00:00'
-    diagnosis_status: FAIL
-    diagnosis_data_version: 816577c6c8d903eb
   roe:
     name: roe
     display_name: ROE

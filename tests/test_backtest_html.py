@@ -113,11 +113,11 @@ def test_nested_content_preserved(tmp_path):
 def _rendered_html():
     """渲染一份含最小 table 与 advice section 的 HTML（不落盘）。"""
     sections = [{
-        "code": "000300", "name": "沪深300", "signal_short": "观望",
-        "text": "实时 4,000.00 +0.10% 100000", "tencentSymbol": "sh000300",
+        "code": "000688", "name": "科创50", "signal_short": "观望",
+        "text": "实时 4,000.00 +0.10% 100000", "tencentSymbol": "sh000688",
     }]
     return render_backtest_html(
-        "test", [{"code": "000300", "name": "沪深300", "table": None}],
+        "test", [{"code": "000688", "name": "科创50", "table": None}],
         daily_sections=sections,
     )
 
@@ -195,11 +195,11 @@ def _extract_parse_tencent_line(html):
 
 def _tencent_quote_text(ts):
     fields = [""] * 31
-    fields[1] = "沪深300"
+    fields[1] = "科创50"
     fields[3] = "4000.00"
     fields[4] = "3996.00"
     fields[30] = ts
-    return 'v_sh000300="' + "~".join(fields) + '"'
+    return 'v_sh000688="' + "~".join(fields) + '"'
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node 不可用")

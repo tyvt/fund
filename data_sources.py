@@ -197,7 +197,7 @@ DATA_SOURCES = [
             "dividend_data.build_signal_history",
             "cn_broad_data.build_cn_broad_valuation_history",
         ],
-        "indices": "000001、000300、000688、H30269 等",
+        "indices": "000001、000688、H30269 等",
         "env_override": "INDEX_PERF_URL",
         "notes": "A 股宽基与中证策略指数的主力日频来源。",
     },

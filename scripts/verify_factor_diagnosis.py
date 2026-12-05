@@ -304,12 +304,11 @@ def main(args: argparse.Namespace) -> int:
                 f"raw={raw_direction_ic:.1f}; oriented={oriented_direction_ic:.1f}",
             ),
             _mark(
-                "六因子方向配置",
+                "五因子方向配置",
                 configured_directions
                 == {
                     "dividend_yield": 1,
                     "volatility_60d": -1,
-                    "beta_300": -1,
                     "roe": 1,
                     "debt_ratio": -1,
                     "roe_volatility": -1,
