@@ -431,6 +431,9 @@ def render_backtest_html(
     #resetBtn {{ background: #e8e8e8; color: #333; }}
     #chart {{ width: 100%; height: 520px; background: #fff; border-radius: 8px;
       box-shadow: 0 1px 3px rgba(0,0,0,.08); }}
+    .stats-text {{ text-align: center; font-size: 0.8rem; color: #888; margin: 4px 0 8px; }}
+    #capitalChart {{ width: 100%; height: 300px; background: #fff; border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-top: 16px; }}
     .legend-hint {{ font-size: 0.8rem; color: #888; margin-top: 8px; }}
     {_DAILY_ADVICE_CSS}
   </style>
@@ -457,8 +460,10 @@ def render_backtest_html(
     <button type="button" id="applyBtn">筛选</button>
     <button type="button" id="resetBtn">重置</button>
   </div>
+  <div id="statsText" class="stats-text"></div>
   <div id="chart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。</p>
+  <div id="capitalChart"></div>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。资金利用率散点：x=区间内低位深度（%, 非绝对低位）、y=单次投入金额。</p>
   <script>
     const ALL_DATA = {data_json};
     const DEFAULT_CODE = {json.dumps(default_code)};
@@ -469,6 +474,9 @@ def render_backtest_html(
 
     const chartEl = document.getElementById('chart');
     const chart = echarts.init(chartEl);
+    const capitalChartEl = document.getElementById('capitalChart');
+    const capitalChart = echarts.init(capitalChartEl);
+    const statsEl = document.getElementById('statsText');
     const indexSelect = document.getElementById('indexSelect');
     const periodSelect = document.getElementById('periodSelect');
     const startInput = document.getElementById('startDate');
@@ -599,49 +607,61 @@ def render_backtest_html(
     const TRADING_DAYS = 252;
 
     function simulateTradeStats(filtered) {{
-      let units = 0;
-      let cash = 0;
-      let totalBought = 0;
-      const navs = [];
-      const flows = [];
-      const flowDates = [];
-      let lastClose = null;
-      let lastDate = null;
+      // 仅保留收盘价有效的交易日，建立平行数组；后续收益按交易日推进
+      const vIdx = [], vClose = [], vBuy = [], vAmt = [], vSell = [];
       for (let i = 0; i < filtered.dates.length; i++) {{
         const c = filtered.closes[i];
-        if (c == null) continue;
+        if (c == null || !(c > 0)) continue;
+        vIdx.push(i);
+        vClose.push(c);
+        vBuy.push(!!filtered.buys[i]);
+        vAmt.push(filtered.buys[i] ? (filtered.buy_amounts[i] || 0) : 0);
+        vSell.push(!!filtered.sells[i]);
+      }}
+      const sampleDays = vClose.length;
+      const buyCount = vBuy.filter(Boolean).length;
+
+      let units = 0, cash = 0, totalBought = 0, totalUnitsBought = 0;
+      const navs = [], flows = [], flowDates = [];
+      let lastClose = null, lastDate = null;
+      for (let k = 0; k < vClose.length; k++) {{
+        const c = vClose[k];
         lastClose = c;
-        lastDate = filtered.dates[i];
+        lastDate = filtered.dates[vIdx[k]];
         let cf = 0;
-        if (filtered.buys[i]) {{
-          const amt = filtered.buy_amounts[i] || 0;
+        if (vBuy[k]) {{
+          const amt = vAmt[k];
           if (amt > 0) {{
             units += amt / c;
+            totalUnitsBought += amt / c;
             totalBought += amt;
             cf = amt;
           }}
         }}
-        if (filtered.sells[i] && units > 0) {{
-          cash += units * c;
-          units = 0;
-        }}
+        if (vSell[k] && units > 0) {{ cash += units * c; units = 0; }}
         navs.push(cash + units * c);
         flows.push(cf);
         flowDates.push(lastDate);
       }}
+
+      const result = {{
+        sampleDays, buyCount,
+        returnPct: null, annualizedPct: null, xirrPct: null, sharpe: null,
+        maxDrawdownPct: null, calmar: null,
+        avgCostDiscountPct: null,
+        marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
+        drawdownDays: null, drawdownUnrecovered: false, drawdownDaysToEnd: 0,
+        fwdGap6m: null, fwdValidCount: 0,
+        capitalPoints: [],
+      }};
+
       const tradingDays = navs.length;
-      let returnPct = null;
-      let annualizedPct = null;
-      let xirrPct = null;
-      let sharpe = null;
-      let maxDrawdownPct = null;
-      let calmar = null;
       if (lastClose != null && totalBought > 0) {{
         const terminal = cash + units * lastClose;
-        returnPct = (terminal - totalBought) / totalBought * 100;
+        result.returnPct = (terminal - totalBought) / totalBought * 100;
         if (tradingDays > 0) {{
-          const mult = 1 + returnPct / 100;
-          if (mult > 0) annualizedPct = (Math.pow(mult, TRADING_DAYS / tradingDays) - 1) * 100;
+          const mult = 1 + result.returnPct / 100;
+          if (mult > 0) result.annualizedPct = (Math.pow(mult, TRADING_DAYS / tradingDays) - 1) * 100;
         }}
         const amounts = [];
         const dates = [];
@@ -649,28 +669,101 @@ def render_backtest_html(
           if (flows[i] > 0) {{ amounts.push(-flows[i]); dates.push(flowDates[i]); }}
         }}
         if (terminal > 0) {{ amounts.push(terminal); dates.push(lastDate); }}
-        xirrPct = computeXirrPct(amounts, dates);
+        result.xirrPct = computeXirrPct(amounts, dates);
         const returns = [];
         for (let i = 1; i < navs.length; i++) {{
           const prev = navs[i - 1];
           if (prev > 0) returns.push((navs[i] - flows[i] - prev) / prev);
         }}
-        sharpe = computeSharpe(returns);
-        let peak = -Infinity;
-        let mdd = 0;
-        for (const nav of navs) {{
-          if (nav > peak) peak = nav;
+        result.sharpe = computeSharpe(returns);
+        let peak = -Infinity, peakIdx = -1;
+        let mdd = 0, mddPeakIdx = -1, mddTroughIdx = -1;
+        for (let k = 0; k < navs.length; k++) {{
+          const nav = navs[k];
+          if (nav > peak) {{ peak = nav; peakIdx = k; }}
           if (peak > 0) {{
             const dd = (nav - peak) / peak;
-            if (dd < mdd) mdd = dd;
+            if (dd < mdd) {{ mdd = dd; mddPeakIdx = peakIdx; mddTroughIdx = k; }}
           }}
         }}
-        maxDrawdownPct = mdd * 100;
-        if (annualizedPct != null && Math.abs(maxDrawdownPct) > 0) {{
-          calmar = annualizedPct / Math.abs(maxDrawdownPct);
+        result.maxDrawdownPct = mdd * 100;
+        if (result.annualizedPct != null && Math.abs(result.maxDrawdownPct) > 0) {{
+          result.calmar = result.annualizedPct / Math.abs(result.maxDrawdownPct);
+        }}
+        if (mddPeakIdx >= 0 && mddTroughIdx >= 0) {{
+          const peakVal = navs[mddPeakIdx];
+          let recoverIdx = -1;
+          for (let k = mddTroughIdx + 1; k < navs.length; k++) {{
+            if (navs[k] > peakVal) {{ recoverIdx = k; break; }}
+          }}
+          if (recoverIdx >= 0) result.drawdownDays = recoverIdx - mddPeakIdx;
+          else {{ result.drawdownUnrecovered = true; result.drawdownDaysToEnd = navs.length - 1 - mddPeakIdx; }}
         }}
       }}
-      return {{ returnPct, annualizedPct, xirrPct, sharpe, maxDrawdownPct, calmar }};
+
+      // 平均持仓成本折价率 =(区间均价 - 平均持仓成本)/区间均价
+      if (vClose.length && totalUnitsBought > 0) {{
+        let sum = 0;
+        for (const c of vClose) sum += c;
+        const marketAvg = sum / vClose.length;
+        const avgCost = totalBought / totalUnitsBought;
+        if (marketAvg > 0) result.avgCostDiscountPct = (marketAvg - avgCost) / marketAvg * 100;
+      }}
+
+      const H6 = Math.round(TRADING_DAYS / 2);
+      const H12 = TRADING_DAYS;
+      function fwdReturn(j, h) {{
+        if (j + h >= vClose.length) return null;
+        const base = vClose[j];
+        if (!(base > 0)) return null;
+        return (vClose[j + h] - base) / base * 100;
+      }}
+
+      // 加码资金边际收益率：金额 > 正买入中位数视为加码，forward 收益均值之差
+      const posAmts = vAmt.filter(a => a > 0).slice().sort((a, b) => a - b);
+      let baseline = null;
+      if (posAmts.length) {{
+        const mid = Math.floor(posAmts.length / 2);
+        baseline = posAmts.length % 2 ? posAmts[mid] : (posAmts[mid - 1] + posAmts[mid]) / 2;
+      }}
+      const addSums = {{ h6: 0, h12: 0 }}, addCnt = {{ h6: 0, h12: 0 }};
+      const normSums = {{ h6: 0, h12: 0 }}, normCnt = {{ h6: 0, h12: 0 }};
+      if (baseline != null) {{
+        for (let k = 0; k < vClose.length; k++) {{
+          if (!vBuy[k] || !(vAmt[k] > 0)) continue;
+          const isAdd = vAmt[k] > baseline;
+          const sums = isAdd ? addSums : normSums;
+          const cnts = isAdd ? addCnt : normCnt;
+          const r6 = fwdReturn(k, H6);
+          const r12 = fwdReturn(k, H12);
+          if (r6 != null) {{ sums.h6 += r6; cnts.h6++; }}
+          if (r12 != null) {{ sums.h12 += r12; cnts.h12++; }}
+        }}
+      }}
+      if (addCnt.h6 && normCnt.h6) result.marginalReturn6m = addSums.h6 / addCnt.h6 - normSums.h6 / normCnt.h6;
+      if (addCnt.h12 && normCnt.h12) result.marginalReturn12m = addSums.h12 / addCnt.h12 - normSums.h12 / normCnt.h12;
+      result.marginalValidCount = addCnt.h6 + normCnt.h6;
+
+      // 触发日 vs 非触发日 forward 6 个月收益差；末端不足则剔除
+      let trigSum = 0, trigCnt = 0, nonSum = 0, nonCnt = 0;
+      for (let k = 0; k < vClose.length; k++) {{
+        const r6 = fwdReturn(k, H6);
+        if (r6 == null) continue;
+        if (vBuy[k]) {{ trigSum += r6; trigCnt++; }} else {{ nonSum += r6; nonCnt++; }}
+      }}
+      result.fwdValidCount = trigCnt + nonCnt;
+      if (trigCnt && nonCnt) result.fwdGap6m = trigSum / trigCnt - nonSum / nonCnt;
+
+      // 资金利用率散点：x=区间内低位深度(%), y=单次投入金额
+      let maxClose = null;
+      for (const c of vClose) {{ if (maxClose == null || c > maxClose) maxClose = c; }}
+      if (maxClose != null && maxClose > 0) {{
+        for (let k = 0; k < vClose.length; k++) {{
+          if (!vBuy[k] || !(vAmt[k] > 0)) continue;
+          result.capitalPoints.push([(maxClose - vClose[k]) / maxClose * 100, vAmt[k]]);
+        }}
+      }}
+      return result;
     }}
 
     function computeXirrPct(amounts, dates) {{
@@ -722,11 +815,16 @@ def render_backtest_html(
 
     function buildStatsText(stats) {{
       const parts = [];
-      parts.push('累计收益率 ' + formatPct(stats.returnPct));
-      parts.push('年化收益率 ' + formatPct(stats.annualizedPct));
+      parts.push('总样本日 ' + stats.sampleDays + '日');
+      parts.push('买入 ' + stats.buyCount + '次');
       parts.push('XIRR ' + formatPct(stats.xirrPct));
-      parts.push('夏普比率 ' + formatRatio(stats.sharpe));
-      parts.push('卡玛比率 ' + formatRatio(stats.calmar));
+      parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
+      parts.push('加码边际6/12月 ' + formatPct(stats.marginalReturn6m) + '/' + formatPct(stats.marginalReturn12m) + '（有效' + stats.marginalValidCount + '次）');
+      parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
+      parts.push('回撤持续 ' + (stats.drawdownUnrecovered
+        ? '未收复（至样本末' + stats.drawdownDaysToEnd + '日）'
+        : (stats.drawdownDays != null ? stats.drawdownDays + '日' : '—')));
+      parts.push('触发-非触发后续差 ' + formatPct(stats.fwdGap6m) + '（有效' + stats.fwdValidCount + '次）');
       return parts.join(' · ');
     }}
 
@@ -855,14 +953,13 @@ def render_backtest_html(
       const chartData = aggregateSeries(filtered, granularity);
       const unit = chartData.unit;
       const statsText = buildStatsText(stats);
+      if (statsEl) statsEl.textContent = statsText;
 
       chart.setOption({{
         title: {{
           text: series.name + ' (' + code + ')',
-          subtext: '样本 ' + chartData.labels.length + ' ' + unit + ' · ' + statsText,
           left: 'center',
           textStyle: {{ fontSize: 15 }},
-          subtextStyle: {{ fontSize: 12, color: '#888' }},
         }},
         tooltip: {{
           trigger: 'axis',
@@ -914,6 +1011,38 @@ def render_backtest_html(
             z: 10,
           }},
         ],
+      }}, true);
+
+      const points = stats.capitalPoints || [];
+      capitalChart.setOption({{
+        title: {{
+          text: '资金利用率：单次投入金额 vs 区间内低位深度（非绝对低位）',
+          left: 'center',
+          textStyle: {{ fontSize: 13 }},
+        }},
+        tooltip: {{
+          trigger: 'item',
+          formatter: p => '区间内低位深度 ' + Number(p.value[0]).toFixed(1) + '%<br/>投入 ' + formatBuyAmount(p.value[1]),
+        }},
+        grid: {{ left: 72, right: 24, top: 48, bottom: 48 }},
+        xAxis: {{
+          type: 'value', name: '区间内低位深度 %', nameLocation: 'middle', nameGap: 28,
+          axisLabel: {{ formatter: v => v + '%' }},
+        }},
+        yAxis: {{
+          type: 'value', name: '单次投入金额',
+          axisLabel: {{ formatter: v => v >= 1000 ? (v/1000).toFixed(1) + 'k' : v }},
+        }},
+        series: [{{
+          type: 'scatter',
+          data: points,
+          symbolSize: 10,
+          itemStyle: {{ color: '#52c41a', opacity: 0.75 }},
+        }}],
+        graphic: points.length ? [] : [{{
+          type: 'text', left: 'center', top: 'middle',
+          style: {{ text: '无触发点', fill: '#888', fontSize: 14 }},
+        }}],
       }}, true);
     }}
 
@@ -1097,7 +1226,7 @@ def render_backtest_html(
       applyPeriod(DEFAULT_PERIOD, ALL_DATA[indexSelect.value]);
       render();
     }});
-    window.addEventListener('resize', () => chart.resize());
+    window.addEventListener('resize', () => {{ chart.resize(); capitalChart.resize(); }});
     applyPeriod(DEFAULT_PERIOD, ALL_DATA[DEFAULT_CODE]);
     render();
   </script>
