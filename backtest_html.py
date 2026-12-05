@@ -441,13 +441,6 @@ def render_backtest_html(
     <label>指数
       <select id="indexSelect">{options_html}</select>
     </label>
-    <label>横轴
-      <select id="granularitySelect">
-        <option value="year">年</option>
-        <option value="month">月</option>
-        <option value="day" selected>日</option>
-      </select>
-    </label>
     <label>区间
       <select id="periodSelect">
         <option value="all" selected>全量</option>
@@ -465,7 +458,7 @@ def render_backtest_html(
     <button type="button" id="resetBtn">重置</button>
   </div>
   <div id="chart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴可选年/月/日聚合；可拖拽下方滑块缩放，或使用日期筛选。</p>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
     const DEFAULT_CODE = {json.dumps(default_code)};
@@ -477,13 +470,11 @@ def render_backtest_html(
     const chartEl = document.getElementById('chart');
     const chart = echarts.init(chartEl);
     const indexSelect = document.getElementById('indexSelect');
-    const granularitySelect = document.getElementById('granularitySelect');
     const periodSelect = document.getElementById('periodSelect');
     const startInput = document.getElementById('startDate');
     const endInput = document.getElementById('endDate');
 
     indexSelect.value = DEFAULT_CODE;
-    granularitySelect.value = DEFAULT_GRANULARITY;
     periodSelect.value = DEFAULT_PERIOD;
 
     const GRANULARITY_LABELS = {{ year: '年', month: '月', day: '日' }};
@@ -604,63 +595,138 @@ def render_backtest_html(
       return sign + value.toFixed(1) + '%';
     }}
 
+    const RISK_FREE_RATE = 0.024;
+    const TRADING_DAYS = 252;
+
     function simulateTradeStats(filtered) {{
       let units = 0;
+      let cash = 0;
       let totalBought = 0;
-      let totalSold = 0;
-      let buyCount = 0;
-      let sellCount = 0;
+      const navs = [];
+      const flows = [];
+      const flowDates = [];
       let lastClose = null;
+      let lastDate = null;
       for (let i = 0; i < filtered.dates.length; i++) {{
         const c = filtered.closes[i];
         if (c == null) continue;
         lastClose = c;
+        lastDate = filtered.dates[i];
+        let cf = 0;
         if (filtered.buys[i]) {{
           const amt = filtered.buy_amounts[i] || 0;
-          buyCount += 1;
           if (amt > 0) {{
             units += amt / c;
             totalBought += amt;
+            cf = amt;
           }}
         }}
         if (filtered.sells[i] && units > 0) {{
-          totalSold += units * c;
+          cash += units * c;
           units = 0;
-          sellCount += 1;
+        }}
+        navs.push(cash + units * c);
+        flows.push(cf);
+        flowDates.push(lastDate);
+      }}
+      const tradingDays = navs.length;
+      let returnPct = null;
+      let annualizedPct = null;
+      let xirrPct = null;
+      let sharpe = null;
+      let maxDrawdownPct = null;
+      let calmar = null;
+      if (lastClose != null && totalBought > 0) {{
+        const terminal = cash + units * lastClose;
+        returnPct = (terminal - totalBought) / totalBought * 100;
+        if (tradingDays > 0) {{
+          const mult = 1 + returnPct / 100;
+          if (mult > 0) annualizedPct = (Math.pow(mult, TRADING_DAYS / tradingDays) - 1) * 100;
+        }}
+        const amounts = [];
+        const dates = [];
+        for (let i = 0; i < flowDates.length; i++) {{
+          if (flows[i] > 0) {{ amounts.push(-flows[i]); dates.push(flowDates[i]); }}
+        }}
+        if (terminal > 0) {{ amounts.push(terminal); dates.push(lastDate); }}
+        xirrPct = computeXirrPct(amounts, dates);
+        const returns = [];
+        for (let i = 1; i < navs.length; i++) {{
+          const prev = navs[i - 1];
+          if (prev > 0) returns.push((navs[i] - flows[i] - prev) / prev);
+        }}
+        sharpe = computeSharpe(returns);
+        let peak = -Infinity;
+        let mdd = 0;
+        for (const nav of navs) {{
+          if (nav > peak) peak = nav;
+          if (peak > 0) {{
+            const dd = (nav - peak) / peak;
+            if (dd < mdd) mdd = dd;
+          }}
+        }}
+        maxDrawdownPct = mdd * 100;
+        if (annualizedPct != null && Math.abs(maxDrawdownPct) > 0) {{
+          calmar = annualizedPct / Math.abs(maxDrawdownPct);
         }}
       }}
-      let profit = null;
-      let returnPct = null;
-      let marketValue = null;
-      if (lastClose != null && totalBought > 0) {{
-        marketValue = totalSold + units * lastClose;
-        profit = marketValue - totalBought;
-        returnPct = profit / totalBought * 100;
+      return {{ returnPct, annualizedPct, xirrPct, sharpe, maxDrawdownPct, calmar }};
+    }}
+
+    function computeXirrPct(amounts, dates) {{
+      if (amounts.length < 2 || amounts.length !== dates.length) return null;
+      let hasPos = false;
+      let hasNeg = false;
+      for (const a of amounts) {{ if (a > 0) hasPos = true; if (a < 0) hasNeg = true; }}
+      if (!hasPos || !hasNeg) return null;
+      const t0 = new Date(dates[0]).getTime();
+      const years = dates.map(d => (new Date(d).getTime() - t0) / (365.25 * 24 * 3600 * 1000));
+      function npv(rate) {{
+        if (rate <= -1) return Infinity;
+        let s = 0;
+        for (let i = 0; i < amounts.length; i++) s += amounts[i] / Math.pow(1 + rate, years[i]);
+        return s;
       }}
-      return {{
-        buyCount,
-        sellCount,
-        totalBought,
-        totalSold,
-        marketValue,
-        profit,
-        returnPct,
-      }};
+      let lo = -0.999;
+      let hi = 10.0;
+      let fLo = npv(lo);
+      let fHi = npv(hi);
+      if (!isFinite(fLo) || !isFinite(fHi) || fLo * fHi > 0) return null;
+      for (let k = 0; k < 80; k++) {{
+        const mid = (lo + hi) / 2;
+        const fMid = npv(mid);
+        if (Math.abs(fMid) < 1e-8) return mid * 100;
+        if (fLo * fMid < 0) {{ hi = mid; fHi = fMid; }}
+        else {{ lo = mid; fLo = fMid; }}
+      }}
+      return ((lo + hi) / 2) * 100;
+    }}
+
+    function computeSharpe(returns) {{
+      if (returns.length < 20) return null;
+      const rfDaily = Math.pow(1 + RISK_FREE_RATE, 1 / TRADING_DAYS) - 1;
+      let sum = 0;
+      for (const r of returns) sum += r - rfDaily;
+      const mean = sum / returns.length;
+      let varSum = 0;
+      for (const r of returns) {{ const d = r - rfDaily - mean; varSum += d * d; }}
+      const std = Math.sqrt(varSum / (returns.length - 1));
+      if (!(std > 0) || !isFinite(std)) return null;
+      return mean / std * Math.sqrt(TRADING_DAYS);
+    }}
+
+    function formatRatio(value) {{
+      if (value == null || Number.isNaN(value) || !isFinite(value)) return '—';
+      return value.toFixed(2);
     }}
 
     function buildStatsText(stats) {{
       const parts = [];
-      parts.push('买入 ' + stats.buyCount + ' 次');
-      if (stats.totalBought > 0) {{
-        parts.push('投入 ' + formatBuyAmount(stats.totalBought));
-      }}
-      if (stats.sellCount > 0) {{
-        parts.push('卖出 ' + stats.sellCount + ' 次');
-      }}
-      if (stats.profit != null) {{
-        parts.push('盈亏 ' + formatSignedMoney(stats.profit));
-        parts.push('收益率 ' + formatPct(stats.returnPct));
-      }}
+      parts.push('累计收益率 ' + formatPct(stats.returnPct));
+      parts.push('年化收益率 ' + formatPct(stats.annualizedPct));
+      parts.push('XIRR ' + formatPct(stats.xirrPct));
+      parts.push('夏普比率 ' + formatRatio(stats.sharpe));
+      parts.push('卡玛比率 ' + formatRatio(stats.calmar));
       return parts.join(' · ');
     }}
 
@@ -783,7 +849,7 @@ def render_backtest_html(
       const start = startInput.value || null;
       const end = endInput.value || null;
       const period = periodSelect.value || DEFAULT_PERIOD;
-      const granularity = granularitySelect.value || DEFAULT_GRANULARITY;
+      const granularity = DEFAULT_GRANULARITY;
       const filtered = filterSeries(series, start, end);
       const stats = simulateTradeStats(filtered);
       const chartData = aggregateSeries(filtered, granularity);
@@ -1016,7 +1082,6 @@ def render_backtest_html(
       render();
       syncAdviceCard();
     }});
-    granularitySelect.addEventListener('change', render);
     periodSelect.addEventListener('change', () => {{
       if (periodSelect.value === 'custom') return;
       applyPeriod(periodSelect.value, ALL_DATA[indexSelect.value]);
@@ -1028,7 +1093,6 @@ def render_backtest_html(
       render();
     }});
     document.getElementById('resetBtn').addEventListener('click', () => {{
-      granularitySelect.value = DEFAULT_GRANULARITY;
       periodSelect.value = DEFAULT_PERIOD;
       applyPeriod(DEFAULT_PERIOD, ALL_DATA[indexSelect.value]);
       render();
