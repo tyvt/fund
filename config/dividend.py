@@ -121,18 +121,22 @@ _DIVIDEND_GLOBAL_DEFAULTS = {
     "buy_mid_range_max_above_low_pct": BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
 }
 
+# A/B3（2026-12-05 全窗口回测）结论：移除近90日低点对 H30269/000922 属冗余条件——
+# 买入 +128/+170，最大回撤仅恶化 0.71pp/0.14pp，折价率与触发-非触发差均不降反升，
+# 故这两只底仓指数设为 None（price_position_ok 恒 True，等效移除低点过滤）。
+# 注意：PE 分位上限、近252日高点回撤门槛、A/B1 利差历史分位均保持不变。
 _DIVIDEND_PER_INDEX_DEFAULTS = {
     "H30269": {
         "buy_spread_percentile_min": 40,
         "buy_pe_percentile_max": 74,
-        "buy_max_above_low_pct": 0.06,
+        "buy_max_above_low_pct": None,
         "buy_min_drawdown_from_high_pct": 0.10,
     },
     # 000922：首期复用 H30269 四项，待单独回测微调
     "000922": {
         "buy_spread_percentile_min": 40,
         "buy_pe_percentile_max": 74,
-        "buy_max_above_low_pct": 0.06,
+        "buy_max_above_low_pct": None,
         "buy_min_drawdown_from_high_pct": 0.10,
     },
 }
