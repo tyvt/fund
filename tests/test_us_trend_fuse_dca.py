@@ -51,6 +51,29 @@ def test_single_criterion_and_recovery_line():
     assert "当前定投" in buying["criteria"][0]["detail"]
 
 
+def test_display_rows_render_as_multiple_card_conditions():
+    from backtest_html import build_advice_by_code
+
+    snap = _snapshot(0.06)
+    result = evaluate_signal("ndx", snap)
+    criterion = result["criteria"][0]
+    # 判定结构与 detail 原文保持不变
+    assert len(result["criteria"]) == 1
+    assert result["total"] == 1
+    assert "当前定投" in criterion["detail"]
+    assert len(criterion["display_rows"]) == 5
+
+    section = format_section("ndx", snap, result)
+    check_lines = [line for line in section["text"].splitlines() if line.startswith("✓")]
+    assert len(check_lines) == 5
+
+    conds = build_advice_by_code([section])["NDX"]["conditions"]
+    assert len(conds) == 5
+    assert conds[3]["name"] == "买入上限"
+    assert "收盘≤此价方可定投" in conds[3]["detail"]
+    assert conds[4]["name"] == "定投状态"
+
+
 def test_format_section_fixed_amount_and_no_old_gates():
     snap = _snapshot(0.06)
     result = evaluate_signal("ndx", snap)

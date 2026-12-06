@@ -91,6 +91,34 @@ def evaluate_signal(key: str, snapshot):
         fail_reason,
         applicable=True,
     )
+    # 卡片分行展示：criterion 的 detail 保持单串（报告/既有断言不变），
+    # 另挂 display_rows 供 append_signal_block 输出多条 ✓ 行，风格与其他卡片一致。
+    if not valid:
+        criterion["display_rows"] = [
+            ("C3 趋势熔断（距近252日高点）", "数据不足，暂缓定投", False),
+        ]
+    else:
+        rows = [
+            (
+                "C3 趋势熔断（距近252日高点）",
+                f"{pct_text(pct * 100)}（需≥{threshold * 100:.0f}%）",
+                is_buy,
+            )
+        ]
+        if close is not None:
+            rows.append(("收盘", format_index_price(close), True))
+        if high is not None:
+            rows.append(("近252日高点", format_index_price(high), True))
+        if recover_price is not None:
+            rows.append(
+                (
+                    "买入上限",
+                    f"{format_index_price(recover_price)}（收盘≤此价方可定投）",
+                    True,
+                )
+            )
+        rows.append(("定投状态", "当前定投" if is_buy else "当前停投", is_buy))
+        criterion["display_rows"] = rows
     signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
     return {
         "is_buy": is_buy,

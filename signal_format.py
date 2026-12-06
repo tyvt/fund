@@ -212,8 +212,19 @@ def append_signal_block(lines, signal_eval, module):
         lines.append(sell_line)
 
     for item in criteria:
-        mark = MARK_PASS if item["passed"] else MARK_FAIL
-        lines.append(f"{mark} {item['name']}: {item['detail']}")
+        rows = item.get("display_rows")
+        if rows:
+            for name, detail, passed in rows:
+                # 清洗读数：去换行与首尾空白，避免破坏 _parse_conditions 的逐行解析
+                name = " ".join(str(name).split())
+                detail = " ".join(str(detail).split())
+                if not name:
+                    continue
+                mark = MARK_PASS if passed else MARK_FAIL
+                lines.append(f"{mark} {name}: {detail}" if detail else f"{mark} {name}")
+        else:
+            mark = MARK_PASS if item["passed"] else MARK_FAIL
+            lines.append(f"{mark} {item['name']}: {item['detail']}")
 
     hint = signal_eval.get("action_hint") or resolve_action_hint(signal, module)
     lines.append(f"建议: {hint}")
