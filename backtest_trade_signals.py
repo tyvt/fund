@@ -38,7 +38,7 @@ from config import (
 from buy_amount_config import resolve_simulate_amount
 from cyb_signal import evaluate_cyb_signal
 from dividend_data import is_buy_signal_row
-from sell_trailing import simulate_trades_trailing
+from sell_trailing import _normalize_sell_result, simulate_trades_trailing
 
 BACKTEST_DIR = BACKTEST_OUTPUT_DIR
 DEFAULT_START = "2015-01-01"
@@ -229,6 +229,16 @@ def _run_index_trades(
     date_col="date",
     valuation_price_col=None,
 ):
+    if valuation_sell_fn is None and has_sell and trailing_cfg is not None:
+        if code == CYB_INDEX["code"] and CYB_SELL_ENABLED:
+            from cyb_signal import cyb_valuation_sell_fn
+
+            valuation_sell_fn = cyb_valuation_sell_fn
+        elif cn_broad_sell_enabled(code):
+            from cn_broad_signal import cn_broad_valuation_sell_fn
+
+            valuation_sell_fn = lambda r, c=code: cn_broad_valuation_sell_fn(c, r)
+
     if has_sell and trailing_cfg is not None:
         return simulate_trades_trailing(
             panel,
@@ -429,7 +439,11 @@ def simulate_trades(
         dt = row["_dt"]
         day = dt.strftime("%Y-%m-%d")
         is_buy = buy_fn(row) if buy_fn else False
-        is_sell = sell_fn(row) if sell_fn and has_sell else False
+        is_sell = (
+            _normalize_sell_result(sell_fn(row))[0]
+            if sell_fn and has_sell
+            else False
+        )
 
         buy_amount = _resolve_buy_amount(amount, row) if is_buy else 0.0
         if is_buy and buy_amount > 0:
@@ -868,7 +882,7 @@ def _append_sell_column(table, panel, start_date, end_date, sell_fn, date_col="d
     work = _filter_panel(panel, start_date, end_date, date_col=date_col)
     sell_by_date = {}
     for _, row in work.iterrows():
-        if sell_fn(row):
+        if _normalize_sell_result(sell_fn(row))[0]:
             day = row["_dt"].strftime("%Y-%m-%d")
             sell_by_date[day] = "卖出"
     if not sell_by_date:

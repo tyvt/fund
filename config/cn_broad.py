@@ -40,6 +40,11 @@ _CN_BROAD_CFG_SUFFIX = {
     "sell_min_unrealized_gain_pct": "SELL_MIN_UNREALIZED_GAIN_PCT",
     "sell_trailing_min_hold_days": "SELL_TRAILING_MIN_HOLD_DAYS",
     "sell_cost_lookback_days": "SELL_COST_LOOKBACK_DAYS",
+    "sell_extreme_enabled": "SELL_EXTREME_ENABLED",
+    "sell_extreme_pe_split_pct": "SELL_EXTREME_PE_SPLIT_PCT",
+    "sell_extreme_pe_clear_pct": "SELL_EXTREME_PE_CLEAR_PCT",
+    "sell_extreme_gain_min_pct": "SELL_EXTREME_GAIN_MIN_PCT",
+    "sell_extreme_trail_drawdown_pct": "SELL_EXTREME_TRAIL_DRAWDOWN_PCT",
     "buy_market_pe_pct_max": "BUY_MARKET_PE_PCT_MAX",
 }
 
@@ -87,6 +92,11 @@ def _cn_broad_index_defaults(**overrides):
         "sell_min_unrealized_gain_pct": 0.60,
         "sell_trailing_min_hold_days": 90,
         "sell_cost_lookback_days": 252,
+        "sell_extreme_enabled": True,
+        "sell_extreme_pe_split_pct": 85.0,
+        "sell_extreme_pe_clear_pct": 95.0,
+        "sell_extreme_gain_min_pct": 0.50,
+        "sell_extreme_trail_drawdown_pct": 0.15,
         "buy_market_pe_pct_max": 0.0,
     }
     cfg.update(overrides)
@@ -125,7 +135,7 @@ def get_cn_broad_signal_config(index_code):
     for key, suffix in _CN_BROAD_CFG_SUFFIX.items():
         default = per_index[key]
         env_names = [f"CN_BROAD_{index_code}_{suffix}"]
-        if key in ("buy_require_spread",):
+        if key in ("buy_require_spread", "sell_extreme_enabled"):
             raw = None
             for name in env_names:
                 raw = os.environ.get(name)

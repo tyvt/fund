@@ -40,8 +40,17 @@ def test_missing_peak_no_false_sell():
     assert _hit(close=170.0, cost=None, peak=200.0, days=200) is False
 
 
-def test_cn_broad_sell_fields():
+def test_cn_broad_sell_fields(monkeypatch):
+    import cn_broad_signal
+    from config import get_cn_broad_signal_config
     from cn_broad_signal import evaluate_cn_broad_sell
+
+    # 新极值卖出默认启用；关闭它回退旧移动止盈，覆盖 fallback 口径
+    monkeypatch.setattr(
+        cn_broad_signal,
+        "get_cn_broad_signal_config",
+        lambda code: dict(get_cn_broad_signal_config(code), sell_extreme_enabled=False),
+    )
 
     snap = {
         "code": "000688",
@@ -62,8 +71,12 @@ def test_cn_broad_sell_fields():
     assert out2["sell_summary"] is None
 
 
-def test_cyb_sell_decision_fields():
+def test_cyb_sell_decision_fields(monkeypatch):
+    import cyb_signal
     from cyb_signal import cyb_valuation_sell_decision
+
+    # 关闭新极值卖出开关，回退旧移动止盈路径
+    monkeypatch.setattr(cyb_signal, "CYB_SELL_EXTREME_ENABLED", False)
 
     snap = {
         "close": 170.0,

@@ -42,11 +42,36 @@ def _resolve_cn_broad_signal_short(is_buy, is_sell):
     return SIGNAL_HOLD
 
 
-def evaluate_cn_broad_sell(snapshot):
-    """单一粗移动止盈：浮盈≥50% 且自峰值回撤≥15% 且持有≥90日。
+_CN_BROAD_EXTREME_TRACKERS = {}
 
-    旧「估值减仓1/3 / 破位再减1/3 / 极端估值清仓」分档逻辑已删除（A 方案）。
-    """
+
+def _cn_broad_extreme_tracker(index_code, cfg):
+    """按指数 code 缓存极值止盈 tracker（配置来自该指数信号配置）。"""
+    from sell_trailing import ExtremeSellTracker
+
+    tracker = _CN_BROAD_EXTREME_TRACKERS.get(index_code)
+    if tracker is None:
+        tracker = ExtremeSellTracker(
+            enabled=bool(cfg.get("sell_extreme_enabled")),
+            pe_split_pct=cfg["sell_extreme_pe_split_pct"],
+            pe_clear_pct=cfg["sell_extreme_pe_clear_pct"],
+            gain_min_pct=cfg["sell_extreme_gain_min_pct"],
+            trail_drawdown_pct=cfg["sell_extreme_trail_drawdown_pct"],
+        )
+        _CN_BROAD_EXTREME_TRACKERS[index_code] = tracker
+    return tracker
+
+
+def cn_broad_valuation_sell_fn(index_code, snapshot):
+    """回测估值卖点：返回 ``{"is_sell", "fraction", "reason"}``。"""
+    cfg = get_cn_broad_signal_config(index_code)
+    if not cfg.get("sell_extreme_enabled"):
+        return {"is_sell": False, "fraction": 0.0, "reason": None}
+    return _cn_broad_extreme_tracker(index_code, cfg)({**snapshot, "code": index_code})
+
+
+def evaluate_cn_broad_sell(snapshot):
+    """分层极值止盈：新开关走 tracker，关闭回退旧移动止盈。"""
     from sell_trailing import trailing_sell_hit
 
     index_code = snapshot.get("code")
@@ -55,6 +80,26 @@ def evaluate_cn_broad_sell(snapshot):
             "is_sell": False,
             "sell_criteria": [],
             "sell_summary": None,
+        }
+
+    cfg = get_cn_broad_signal_config(index_code)
+    if cfg.get("sell_extreme_enabled"):
+        result = _cn_broad_extreme_tracker(index_code, cfg)(snapshot)
+        is_sell = result["is_sell"]
+        reason = result["reason"] or "自身PE分位+浮盈分层止盈"
+        sell_criteria = [
+            make_criterion(
+                "分层止盈卖出",
+                bool(is_sell),
+                reason if is_sell else "估值/浮盈未达分层止盈",
+                "未达分层止盈条件",
+                applicable=True,
+            )
+        ]
+        return {
+            "is_sell": bool(is_sell),
+            "sell_criteria": sell_criteria,
+            "sell_summary": f"触发卖出: {reason}" if is_sell else None,
         }
 
     is_sell = trailing_sell_hit(

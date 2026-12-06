@@ -12,6 +12,11 @@ from config import (
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
     CYB_BUY_PEG_HIST_MAX,
     CYB_SELL_ENABLED,
+    CYB_SELL_EXTREME_ENABLED,
+    CYB_SELL_EXTREME_GAIN_MIN_PCT,
+    CYB_SELL_EXTREME_PE_CLEAR_PCT,
+    CYB_SELL_EXTREME_PE_SPLIT_PCT,
+    CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT,
     CYB_SELL_STAGES,
     SELL_REBUY_GATE_ENABLED,
     SELL_REBUY_MAX_GAIN_PCT,
@@ -27,7 +32,11 @@ from price_position import (
     make_price_position_criterion,
     price_position_ok,
 )
-from sell_trailing import rebuy_allowed_after_take_profit, trailing_sell_hit
+from sell_trailing import (
+    ExtremeSellTracker,
+    rebuy_allowed_after_take_profit,
+    trailing_sell_hit,
+)
 from signal_format import (
     SIGNAL_BUY,
     SIGNAL_HOLD,
@@ -54,40 +63,53 @@ def _snapshot_first(snapshot, *names):
     return None
 
 
-def cyb_valuation_sell_decision(snapshot):
-    """创业板卖出判定：单一粗移动止盈（A 方案）。
+_CYB_EXTREME_TRACKER = ExtremeSellTracker(
+    enabled=CYB_SELL_EXTREME_ENABLED,
+    pe_split_pct=CYB_SELL_EXTREME_PE_SPLIT_PCT,
+    pe_clear_pct=CYB_SELL_EXTREME_PE_CLEAR_PCT,
+    gain_min_pct=CYB_SELL_EXTREME_GAIN_MIN_PCT,
+    trail_drawdown_pct=CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT,
+)
 
-    浮盈≥50% 且自峰值回撤≥15% 且持有≥90日。旧 PE/PB 高分位、PEG 高卖出
-    逻辑已删除。
+
+def cyb_valuation_sell_decision(snapshot):
+    """创业板卖出判定：新开关走分层极值止盈，关闭时回退旧移动止盈。
 
     返回 ``(is_sell, sell_reasons)``。
     """
     if not CYB_SELL_ENABLED:
         return False, []
 
-    trail_hit = trailing_sell_hit(
-        close=snapshot.get("close"),
-        cost_basis=_snapshot_first(snapshot, "cost_basis", "recent_signal_buy_avg"),
-        peak_price=_snapshot_first(snapshot, "peak_price", "peak_since_last_buy"),
-        min_unrealized_gain_pct=0.50,
-        trailing_drawdown_pct=0.15,
-        min_hold_days=90,
-        days_since_buy=_snapshot_first(
-            snapshot, "days_since_buy", "days_since_last_buy"
-        ),
-    )
-    reasons = ["移动止盈触发"] if trail_hit else []
-    return bool(reasons), reasons
+    result = _CYB_EXTREME_TRACKER(snapshot)
+    if result["is_sell"]:
+        return True, [result["reason"]]
+
+    if not CYB_SELL_EXTREME_ENABLED:
+        trail_hit = trailing_sell_hit(
+            close=snapshot.get("close"),
+            cost_basis=_snapshot_first(snapshot, "cost_basis", "recent_signal_buy_avg"),
+            peak_price=_snapshot_first(snapshot, "peak_price", "peak_since_last_buy"),
+            min_unrealized_gain_pct=0.50,
+            trailing_drawdown_pct=0.15,
+            min_hold_days=90,
+            days_since_buy=_snapshot_first(
+                snapshot, "days_since_buy", "days_since_last_buy"
+            ),
+        )
+        if trail_hit:
+            return True, ["移动止盈触发"]
+    return False, []
 
 
 def cyb_valuation_sell_fn(snapshot):
-    """回测估值卖点函数：``snapshot(row) -> is_sell``。
+    """回测估值卖点函数：``snapshot(row) -> dict``。
 
     直接传给 ``simulate_trades_trailing(valuation_sell_fn=...)``；
-    row 为面板行字典，缺失字段不会误触发。若需原因请用
-    :func:`cyb_valuation_sell_decision`。
+    返回 ``{"is_sell", "fraction", "reason"}``，由回测引擎按 fraction 部分卖出。
     """
-    return cyb_valuation_sell_decision(snapshot)[0]
+    if not CYB_SELL_ENABLED:
+        return {"is_sell": False, "fraction": 0.0, "reason": None}
+    return _CYB_EXTREME_TRACKER(snapshot)
 
 
 def evaluate_cyb_signal(snapshot):

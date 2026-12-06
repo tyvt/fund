@@ -51,6 +51,14 @@ CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT = _env_float(
 
 # --- 卖出：单一粗移动止盈（A 方案，参数硬编码 0.15/0.50/90，见 cyb_signal）---
 CYB_SELL_ENABLED = _env_bool("CYB_SELL_ENABLED", True)
+# 双层极值止盈：默认启用并替代旧移动止盈；关闭时回退旧移动止盈。
+CYB_SELL_EXTREME_ENABLED = _env_bool("CYB_SELL_EXTREME_ENABLED", True)
+CYB_SELL_EXTREME_PE_SPLIT_PCT = _env_float("CYB_SELL_EXTREME_PE_SPLIT_PCT", 85.0)
+CYB_SELL_EXTREME_PE_CLEAR_PCT = _env_float("CYB_SELL_EXTREME_PE_CLEAR_PCT", 95.0)
+CYB_SELL_EXTREME_GAIN_MIN_PCT = _env_float("CYB_SELL_EXTREME_GAIN_MIN_PCT", 0.50)
+CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT = _env_float(
+    "CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT", 0.15
+)
 CYB_SELL_COST_LOOKBACK_DAYS = _env_int("CYB_SELL_COST_LOOKBACK_DAYS", 252)
 CYB_SELL_STAGES = [
     {"gain_pct": 0.50, "fraction_of_initial": 1 / 3},
