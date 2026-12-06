@@ -8,11 +8,13 @@ import sys
 
 MODE_MODULES = {
     "trade": "backtest_trade_signals",
+    "break-even": "backtest_break_even",
 }
 
 MODE_HELP = {
     "trade": "分指数买卖波段回测（trade_inception_present.md/html）",
     "inception": "分指数买卖回测（等同 python backtest.py --mode trade）",
+    "break-even": "回本时间极端测试（仅定投，逐日追踪本金与市值）",
 }
 
 
