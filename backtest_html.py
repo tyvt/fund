@@ -26,14 +26,14 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-meta { color: #666; font-size: 0.8rem; margin-bottom: 10px; }
   #daily-advice .advice-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
   #daily-advice .advice-card { border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08);
-    overflow: hidden; border-left: 5px solid #9ca3af; align-self: start; }
+    overflow: hidden; border-left: 5px solid #9ca3af; align-self: start; max-width: 480px; }
   #daily-advice .sig-buy { border-left-color: #16a34a; }
   #daily-advice .sig-sell { border-left-color: #dc2626; }
   #daily-advice .sig-hold { border-left-color: #9ca3af; }
   #daily-advice .advice-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
     border-bottom: 1px solid #eef0f2; flex-wrap: wrap; }
   #daily-advice .advice-title { font-weight: 600; font-size: 0.9rem; }
-  #daily-advice .advice-signal { margin-left: auto; font-size: 0.78rem; font-weight: 600;
+  #daily-advice .advice-signal { margin-left: 0; font-size: 0.78rem; font-weight: 600;
     padding: 2px 8px; border-radius: 10px; background: #f0f0f2; color: #555; }
   #daily-advice .sig-buy .advice-signal { background: #dcfce7; color: #16a34a; }
   #daily-advice .sig-sell .advice-signal { background: #fee2e2; color: #dc2626; }
@@ -1131,13 +1131,18 @@ def render_backtest_html(
 
     function liveRefresh() {{
       if (typeof DAILY_ADVICE_BY_CODE === 'undefined' || !adviceLive) return;
+      const code = indexSelect.value;
+      const data = DAILY_ADVICE_BY_CODE[code];
       if (!isTradingTime()) {{
-        adviceLive.textContent = '非交易时段，暂停刷新';
+        // 非交易时段：回退展示上一交易日收盘价（sidecar 的 priceDisplay），不再显示空白
+        const lastClose = data && data.priceDisplay && data.priceDisplay !== '—'
+          ? data.priceDisplay : null;
+        adviceLive.textContent = lastClose
+          ? `上一交易日收盘 ${{lastClose}}（非交易时段，不刷新）`
+          : '非交易时段，暂无上一交易日收盘价';
         return;
       }}
       if (isRefreshing) return;
-      const code = indexSelect.value;
-      const data = DAILY_ADVICE_BY_CODE[code];
       if (!data || !data.tencentSymbol) {{
         adviceLive.textContent = '该指数暂无盘中行情源';
         return;
