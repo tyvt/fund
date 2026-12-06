@@ -431,7 +431,8 @@ def render_backtest_html(
     #resetBtn {{ background: #e8e8e8; color: #333; }}
     #chart {{ width: 100%; height: 520px; background: #fff; border-radius: 8px;
       box-shadow: 0 1px 3px rgba(0,0,0,.08); }}
-    .stats-text {{ text-align: center; font-size: 0.8rem; color: #888; margin: 4px 0 8px; }}
+    .stats-text {{ text-align: center; font-size: 0.8rem; color: #888; margin: 4px 0 0; }}
+    .stats-sample {{ text-align: center; font-size: 0.72rem; color: #aaa; margin: 0 0 8px; }}
     .legend-hint {{ font-size: 0.8rem; color: #888; margin-top: 8px; }}
     {_DAILY_ADVICE_CSS}
   </style>
@@ -459,6 +460,7 @@ def render_backtest_html(
     <button type="button" id="resetBtn">重置</button>
   </div>
   <div id="statsText" class="stats-text"></div>
+  <div id="statsSample" class="stats-sample"></div>
   <div id="chart"></div>
   <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。</p>
   <script>
@@ -472,6 +474,7 @@ def render_backtest_html(
     const chartEl = document.getElementById('chart');
     const chart = echarts.init(chartEl);
     const statsEl = document.getElementById('statsText');
+    const statsSampleEl = document.getElementById('statsSample');
     const indexSelect = document.getElementById('indexSelect');
     const periodSelect = document.getElementById('periodSelect');
     const startInput = document.getElementById('startDate');
@@ -794,17 +797,18 @@ def render_backtest_html(
 
     function buildStatsText(stats) {{
       const parts = [];
-      parts.push('总样本日 ' + stats.sampleDays + '日');
-      parts.push('买入 ' + stats.buyCount + '次');
       parts.push('XIRR ' + formatPct(stats.xirrPct));
       parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
-      parts.push('加码边际6/12月 ' + formatPct(stats.marginalReturn6m) + '/' + formatPct(stats.marginalReturn12m) + '（有效' + stats.marginalValidCount + '次）');
       parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
       parts.push('回撤持续 ' + (stats.drawdownUnrecovered
         ? '未收复（至样本末' + stats.drawdownDaysToEnd + '日）'
         : (stats.drawdownDays != null ? stats.drawdownDays + '日' : '—')));
       parts.push('触发-非触发后续差 ' + formatPct(stats.fwdGap6m) + '（有效' + stats.fwdValidCount + '次）');
       return parts.join(' · ');
+    }}
+
+    function buildSampleText(stats) {{
+      return '样本 ' + stats.sampleDays + '日 · 买入 ' + stats.buyCount + '次';
     }}
 
     function periodKey(dateStr, granularity) {{
@@ -933,6 +937,8 @@ def render_backtest_html(
       const unit = chartData.unit;
       const statsText = buildStatsText(stats);
       if (statsEl) statsEl.textContent = statsText;
+      const sampleText = buildSampleText(stats);
+      if (statsSampleEl) statsSampleEl.textContent = sampleText;
 
       chart.setOption({{
         title: {{
