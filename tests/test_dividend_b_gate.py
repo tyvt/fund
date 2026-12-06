@@ -2,6 +2,8 @@
 
 import pytest
 
+from config import describe_dividend_b_gate
+from core import build_dividend_signal_eval
 from dividend_data import is_buy_signal
 
 
@@ -49,3 +51,92 @@ def test_veto_mode_override(monkeypatch):
     """env 显式切 veto 时，红利指数也回到旧逻辑。"""
     monkeypatch.setenv("DIVIDEND_H30269_BUY_GATE_MODE", "veto")
     assert is_buy_signal(0.03, 10.0, 30.0, "H30269") is False
+
+
+# --- 面板 criteria ↔ 生产闸门严格对齐 ---
+
+
+def _eval(code, spread_pct, pe_pct, pct_below_high=None, is_buy=None):
+    """构造 build_dividend_signal_eval 所需的 buy_eval 并求值。"""
+    if is_buy is None:
+        is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code)
+    buy_eval = {"is_buy": is_buy, "pct_below_high": pct_below_high}
+    return build_dividend_signal_eval(code, buy_eval, 0.03, spread_pct, pe_pct)
+
+
+def _names(result):
+    return [c["name"] for c in result["criteria"]]
+
+
+@pytest.mark.parametrize("code", DIVIDEND_CODES)
+def test_panel_b_criteria_names_and_constants(code):
+    """B 模式面板三条 B 口径：利差分位/PE分位/回撤加码，无近10年 veto 条目。"""
+    gate = describe_dividend_b_gate(code)
+    assert gate["mode"] == "B"
+    result = _eval(code, 45.0, 30.0, pct_below_high=0.25)
+    assert _names(result) == ["利差分位", "PE 分位", "回撤加码"]
+    joined = " ".join(c["detail"] for c in result["criteria"])
+    assert "近10年" not in joined
+    assert f"≥{gate['spread_floor']:.0f}%" in joined
+    assert f"≤{gate['pe_ceil']:.0f}%" in joined
+    assert gate["ladder_text"] in joined
+    assert "3倍" in joined or "2倍" in joined
+
+
+@pytest.mark.parametrize("code", DIVIDEND_CODES)
+def test_panel_ladder_text_matches_config(code):
+    """ladder_text 与 DIVIDEND_ADDON_LADDER 单一真源一致。"""
+    from config import DIVIDEND_ADDON_LADDER
+
+    gate = describe_dividend_b_gate(code)
+    expected = "、".join(
+        f"回撤>{t:.0%}→{m:g}倍" for t, m in DIVIDEND_ADDON_LADDER[code]
+    )
+    assert gate["ladder_text"] == expected
+
+
+@pytest.mark.parametrize("code", DIVIDEND_CODES)
+@pytest.mark.parametrize(
+    "spread_pct,pe_pct",
+    [
+        (45.0, 30.0),   # 正常买入
+        (19.9, 30.0),   # 利差分位不足
+        (45.0, 90.1),   # PE 分位过高
+        (float("nan"), 30.0),  # 利差 NaN 不触发
+        (45.0, float("nan")),  # PE NaN 不触发
+    ],
+)
+def test_panel_criteria_pass_matches_is_buy(code, spread_pct, pe_pct):
+    """criteria 的 pass/fail 与 is_buy_signal 对同一行判定严格一致。"""
+    is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code)
+    result = _eval(code, spread_pct, pe_pct, is_buy=is_buy)
+    # NaN 分位视为不触发（applicable=False），不计入 pass/fail
+    relevant = [
+        c for c in result["criteria"]
+        if c["name"] in ("利差分位", "PE 分位") and c["applicable"]
+    ]
+    all_pass = all(c["passed"] for c in relevant)
+    assert all_pass is is_buy
+
+
+def test_panel_pe_nan_detail_marks_not_trigger():
+    """PE 分位 NaN 不触发，面板文案明确标注（NaN 不触发）。"""
+    result = _eval("H30269", 45.0, float("nan"))
+    pe_item = next(c for c in result["criteria"] if c["name"] == "PE 分位")
+    assert pe_item["applicable"] is False
+    assert "NaN 不触发" in pe_item["detail"]
+
+
+def test_veto_mode_panel_keeps_legacy_criteria(monkeypatch):
+    """veto 模式面板 criteria 不含 B 三条（不串味）。"""
+    monkeypatch.setenv("DIVIDEND_H30269_BUY_GATE_MODE", "veto")
+    result = _eval("H30269", 10.0, 30.0)
+    assert "利差分位" not in _names(result)
+    assert "回撤加码" not in _names(result)
+
+
+def test_non_dividend_panel_keeps_legacy_criteria():
+    """非白名单指数面板 criteria 不含 B 三条。"""
+    result = _eval("000688", 10.0, 30.0)
+    assert "利差分位" not in _names(result)
+    assert "回撤加码" not in _names(result)

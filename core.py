@@ -61,6 +61,65 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         pe_val, spike, year_range_position=year_range
     )
 
+    from config import describe_dividend_b_gate
+
+    gate = describe_dividend_b_gate(index_code)
+    if gate["mode"] == "B":
+        import pandas as pd
+
+        from valuation_trend_sell import drawdown_amount_multiplier
+
+        spread_valid = spread_pct is not None and not pd.isna(spread_pct)
+        pe_valid = pe_pct is not None and not pd.isna(pe_pct)
+        spread_ok_b = spread_valid and spread_pct >= gate["spread_floor"]
+        pe_ok_b = pe_valid and pe_pct <= gate["pe_ceil"]
+        dd_mult = drawdown_amount_multiplier(buy_eval.get("pct_below_high"), index_code)
+        b_criteria = [
+            make_criterion(
+                "利差分位",
+                spread_ok_b,
+                (
+                    f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%）"
+                    if spread_valid
+                    else "—（NaN 不触发）"
+                ),
+                "利差分位低于闸门下限",
+                applicable=spread_valid,
+            ),
+            make_criterion(
+                "PE 分位",
+                pe_ok_b,
+                (
+                    f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%）"
+                    if pe_valid
+                    else "—（NaN 不触发）"
+                ),
+                "PE 分位高于闸门上限",
+                applicable=pe_valid,
+            ),
+            make_criterion(
+                "回撤加码",
+                True,
+                f"{gate['ladder_text']}；当前 {dd_mult:g}倍",
+                applicable=True,
+            ),
+        ]
+        is_buy_b = buy_eval.get("is_buy", False)
+        failed_b = [
+            c["name"] for c in b_criteria if c["applicable"] and not c["passed"]
+        ]
+        summary_b = (
+            "B 闸门达标"
+            if is_buy_b
+            else (f"未达标项: {'、'.join(failed_b)}" if failed_b else "未满足买入条件")
+        )
+        return {
+            "signal_short": SIGNAL_BUY if is_buy_b else SIGNAL_HOLD,
+            "criteria": b_criteria,
+            "summary": summary_b,
+            "is_buy": is_buy_b,
+        }
+
     buy_criteria = [
         make_criterion(
             "股息-国债利差",

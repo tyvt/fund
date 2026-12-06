@@ -6,16 +6,13 @@ import pandas as pd
 
 from config import (
     BUY_RANGE_LOOKBACK_DAYS,
-    DIVIDEND_B_GATE_INDEX_CODES,
-    DIVIDEND_B_STOP_PE_PCT_CEIL,
-    DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
     DIVIDEND_SPREAD_10Y_MIN_DAYS,
     DIVIDEND_SPREAD_10Y_WINDOW,
     DIVIDEND_SPREAD_HIGH_PERCENTILE_MIN,
     DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
     DIVIDEND_SPREAD_PERCENTILE_WINDOW,
     DIVIDEND_SIGNAL_HISTORY_START,
-    get_dividend_buy_gate_mode,
+    describe_dividend_b_gate,
     get_dividend_signal_config,
 )
 from market_data import (
@@ -240,19 +237,17 @@ def is_buy_signal(
     B 闸门仅对红利三指数生效：spread_percentile<20 或 pe_percentile>90 停投，
     NaN 视为不触发（与回测 stop_b 口径一致）；其余指数/模式走 veto 旧逻辑。
     """
-    if (
-        index_code in DIVIDEND_B_GATE_INDEX_CODES
-        and get_dividend_buy_gate_mode(index_code) == "B"
-    ):
+    gate = describe_dividend_b_gate(index_code)
+    if gate["mode"] == "B":
         sp_stop = (
             spread_percentile is not None
             and not pd.isna(spread_percentile)
-            and spread_percentile < DIVIDEND_B_STOP_SPREAD_PCT_FLOOR
+            and spread_percentile < gate["spread_floor"]
         )
         pe_stop = (
             pe_percentile is not None
             and not pd.isna(pe_percentile)
-            and pe_percentile > DIVIDEND_B_STOP_PE_PCT_CEIL
+            and pe_percentile > gate["pe_ceil"]
         )
         return not (sp_stop or pe_stop)
 

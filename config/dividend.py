@@ -207,3 +207,28 @@ def get_dividend_buy_gate_mode(index_code):
 def get_dividend_addon_ladder(index_code):
     """取指数对应的回撤加码阶梯（0-1 小数为阈值），非三指数返回 None。"""
     return DIVIDEND_ADDON_LADDER.get(index_code)
+
+
+def describe_dividend_b_gate(index_code):
+    """返回 B 闸门的展示口径（单一真源，供面板文案与生产判定共用）。
+
+    非白名单或显式 veto 模式返回 mode="veto"；否则返回 mode="B" 以及
+    B 闸门阈值、加码阶梯与可直接展示的阶梯文案。
+    """
+    if (
+        index_code not in DIVIDEND_B_GATE_INDEX_CODES
+        or get_dividend_buy_gate_mode(index_code) != "B"
+    ):
+        return {"mode": "veto"}
+
+    ladder = get_dividend_addon_ladder(index_code)
+    ladder_text = "、".join(
+        f"回撤>{threshold:.0%}→{mult:g}倍" for threshold, mult in ladder
+    ) if ladder else "无加码阶梯"
+    return {
+        "mode": "B",
+        "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
+        "pe_ceil": DIVIDEND_B_STOP_PE_PCT_CEIL,
+        "ladder": ladder,
+        "ladder_text": ladder_text,
+    }
