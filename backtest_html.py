@@ -432,8 +432,6 @@ def render_backtest_html(
     #chart {{ width: 100%; height: 520px; background: #fff; border-radius: 8px;
       box-shadow: 0 1px 3px rgba(0,0,0,.08); }}
     .stats-text {{ text-align: center; font-size: 0.8rem; color: #888; margin: 4px 0 8px; }}
-    #capitalChart {{ width: 100%; height: 300px; background: #fff; border-radius: 8px;
-      box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-top: 16px; }}
     .legend-hint {{ font-size: 0.8rem; color: #888; margin-top: 8px; }}
     {_DAILY_ADVICE_CSS}
   </style>
@@ -462,8 +460,7 @@ def render_backtest_html(
   </div>
   <div id="statsText" class="stats-text"></div>
   <div id="chart"></div>
-  <div id="capitalChart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。资金利用率散点：x=区间内低位深度（%, 非绝对低位）、y=单次投入金额。</p>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
     const DEFAULT_CODE = {json.dumps(default_code)};
@@ -474,8 +471,6 @@ def render_backtest_html(
 
     const chartEl = document.getElementById('chart');
     const chart = echarts.init(chartEl);
-    const capitalChartEl = document.getElementById('capitalChart');
-    const capitalChart = echarts.init(capitalChartEl);
     const statsEl = document.getElementById('statsText');
     const indexSelect = document.getElementById('indexSelect');
     const periodSelect = document.getElementById('periodSelect');
@@ -585,12 +580,6 @@ def render_backtest_html(
       return out;
     }}
 
-    function formatBuyAmount(value) {{
-      if (!value || value <= 0) return '';
-      if (value >= 10000) return (value / 10000).toFixed(2) + ' 万元';
-      return Math.round(value).toLocaleString('zh-CN') + ' 元';
-    }}
-
     function formatSignedMoney(value) {{
       if (value == null || Number.isNaN(value)) return '—';
       const sign = value >= 0 ? '+' : '';
@@ -652,7 +641,6 @@ def render_backtest_html(
         marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
         drawdownDays: null, drawdownUnrecovered: false, drawdownDaysToEnd: 0,
         fwdGap6m: null, fwdValidCount: 0,
-        capitalPoints: [],
       }};
 
       const tradingDays = navs.length;
@@ -754,15 +742,6 @@ def render_backtest_html(
       result.fwdValidCount = trigCnt + nonCnt;
       if (trigCnt && nonCnt) result.fwdGap6m = trigSum / trigCnt - nonSum / nonCnt;
 
-      // 资金利用率散点：x=区间内低位深度(%), y=单次投入金额
-      let maxClose = null;
-      for (const c of vClose) {{ if (maxClose == null || c > maxClose) maxClose = c; }}
-      if (maxClose != null && maxClose > 0) {{
-        for (let k = 0; k < vClose.length; k++) {{
-          if (!vBuy[k] || !(vAmt[k] > 0)) continue;
-          result.capitalPoints.push([(maxClose - vClose[k]) / maxClose * 100, vAmt[k]]);
-        }}
-      }}
       return result;
     }}
 
@@ -1013,37 +992,6 @@ def render_backtest_html(
         ],
       }}, true);
 
-      const points = stats.capitalPoints || [];
-      capitalChart.setOption({{
-        title: {{
-          text: '资金利用率：单次投入金额 vs 区间内低位深度（非绝对低位）',
-          left: 'center',
-          textStyle: {{ fontSize: 13 }},
-        }},
-        tooltip: {{
-          trigger: 'item',
-          formatter: p => '区间内低位深度 ' + Number(p.value[0]).toFixed(1) + '%<br/>投入 ' + formatBuyAmount(p.value[1]),
-        }},
-        grid: {{ left: 72, right: 24, top: 48, bottom: 48 }},
-        xAxis: {{
-          type: 'value', name: '区间内低位深度 %', nameLocation: 'middle', nameGap: 28,
-          axisLabel: {{ formatter: v => v + '%' }},
-        }},
-        yAxis: {{
-          type: 'value', name: '单次投入金额',
-          axisLabel: {{ formatter: v => v >= 1000 ? (v/1000).toFixed(1) + 'k' : v }},
-        }},
-        series: [{{
-          type: 'scatter',
-          data: points,
-          symbolSize: 10,
-          itemStyle: {{ color: '#52c41a', opacity: 0.75 }},
-        }}],
-        graphic: points.length ? [] : [{{
-          type: 'text', left: 'center', top: 'middle',
-          style: {{ text: '无触发点', fill: '#888', fontSize: 14 }},
-        }}],
-      }}, true);
     }}
 
     const BUY_AMOUNT_BASE = {BUY_AMOUNT_DEFAULT:g};
@@ -1231,7 +1179,7 @@ def render_backtest_html(
       applyPeriod(DEFAULT_PERIOD, ALL_DATA[indexSelect.value]);
       render();
     }});
-    window.addEventListener('resize', () => {{ chart.resize(); capitalChart.resize(); }});
+    window.addEventListener('resize', () => {{ chart.resize(); }});
     applyPeriod(DEFAULT_PERIOD, ALL_DATA[DEFAULT_CODE]);
     render();
   </script>
