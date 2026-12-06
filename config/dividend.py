@@ -176,3 +176,34 @@ BUY_SPREAD_PERCENTILE_MIN = DIVIDEND_BUY_SPREAD_PERCENTILE_MIN
 BUY_PE_PERCENTILE_MAX = DIVIDEND_BUY_PE_PERCENTILE_MAX
 SPREAD_PERCENTILE_WINDOW = DIVIDEND_SPREAD_PERCENTILE_WINDOW
 SPREAD_PERCENTILE_MIN_DAYS = DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS
+
+
+# --- B 规则：短分位闸门 + 按指数差异化回撤加码（2026-12-06 锁定）---
+# 闸门阈值用面板 0-100 分位尺度；回撤阶梯用 pct_below_high 的 0-1 小数尺度。
+DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
+    ("DIVIDEND_B_STOP_SPREAD_PCT_FLOOR",), 20.0
+)
+DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
+    ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
+)
+DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
+
+# 严格 > 阈值才加码，与回测 ladder_mult 口径一致。
+DIVIDEND_ADDON_LADDER = {
+    "H30269": ((0.20, 3.0), (0.10, 2.0)),
+    "000922": ((0.20, 3.0), (0.10, 2.0)),
+    "930955": ((0.08, 2.0),),
+}
+
+
+def get_dividend_buy_gate_mode(index_code):
+    """买入闸门模式：B（短分位）/ veto（旧一票否决）；env 可覆盖，默认 B。"""
+    value = _env_str(f"DIVIDEND_{index_code}_BUY_GATE_MODE", None)
+    if value is None or value == "":
+        value = _env_str("DIVIDEND_BUY_GATE_MODE", "B")
+    return value
+
+
+def get_dividend_addon_ladder(index_code):
+    """取指数对应的回撤加码阶梯（0-1 小数为阈值），非三指数返回 None。"""
+    return DIVIDEND_ADDON_LADDER.get(index_code)

@@ -65,6 +65,7 @@ def resolve_change_scaled_amount(
     row,
     *,
     min_amount: float = 10.0,
+    index_code=None,
 ) -> float:
     """基准金额 × 涨跌系数。"""
     if base_amount <= 0:
@@ -73,7 +74,7 @@ def resolve_change_scaled_amount(
     from valuation_trend_sell import drawdown_amount_multiplier
 
     mult = change_multiplier(row_daily_change_pct(row))
-    mult *= drawdown_amount_multiplier(row_field(row, "pct_below_high"))
+    mult *= drawdown_amount_multiplier(row_field(row, "pct_below_high"), index_code)
     return max(min_amount, round(base_amount * mult))
 
 
@@ -84,6 +85,7 @@ def make_change_amount_fn(
     date_col: str = "date",
     close_col: str = "close",
     scale: float = 1.0,
+    index_code=None,
 ) -> Callable:
     """生成回测用 amount_fn(row)；优先用面板预计算的日涨跌。"""
     effective_base = base_amount * scale
@@ -113,20 +115,20 @@ def make_change_amount_fn(
         from valuation_trend_sell import drawdown_amount_multiplier
 
         mult = change_multiplier(chg)
-        mult *= drawdown_amount_multiplier(row_field(row, "pct_below_high"))
+        mult *= drawdown_amount_multiplier(row_field(row, "pct_below_high"), index_code)
         return max(10.0, round(effective_base * mult))
 
     return _fn
 
 
-def format_change_amount_line(snapshot, base: float) -> str:
+def format_change_amount_line(snapshot, base: float, index_code=None) -> str:
     """实盘/报告：展示涨跌与对应买入金额。"""
     from price_position import format_index_price
 
     close = snapshot.get("close")
     prev = snapshot.get("close_prev")
     chg = row_daily_change_pct(snapshot)
-    amt = resolve_change_scaled_amount(base, snapshot)
+    amt = resolve_change_scaled_amount(base, snapshot, index_code=index_code)
     mult = change_multiplier(chg)
 
     price_part = f"当前 {format_index_price(close)}"

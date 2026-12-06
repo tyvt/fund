@@ -21,10 +21,22 @@ def _num(value):
     return number
 
 
-def drawdown_amount_multiplier(pct_below_high):
-    """252 日高点回撤：<25% 为 1 倍，25%–35% 为 1.5 倍，≥35% 为 2 倍。"""
+def drawdown_amount_multiplier(pct_below_high, index_code=None):
+    """252 日高点回撤加码倍数。
+
+    红利三指数（H30269/000922/930955）走按指数 B 阶梯（严格 > 阈值，单位 0-1 小数）；
+    其余指数或 index_code=None 保持 legacy 25%/35% 阶梯（>= 阈值），向后兼容。
+    """
+    from config import get_dividend_addon_ladder
+
     drawdown = _num(pct_below_high)
     if drawdown is None:
+        return 1.0
+    ladder = get_dividend_addon_ladder(index_code)
+    if ladder is not None:
+        for threshold, mult in ladder:
+            if drawdown > threshold:
+                return mult
         return 1.0
     if drawdown >= 0.35:
         return 2.0

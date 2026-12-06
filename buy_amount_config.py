@@ -63,17 +63,17 @@ def resolve_simulate_amount(
     if not _change_scale_enabled(amounts):
         return base_amt
     return make_change_amount_fn(
-        base_amt, panel, date_col=date_col, close_col="close"
+        base_amt, panel, date_col=date_col, close_col="close", index_code=code
     )
 
 
-def format_live_buy_amount_line(snapshot, base: float) -> str:
+def format_live_buy_amount_line(snapshot, base: float, index_code=None) -> str:
     """实时价下展示买入金额（含涨跌缩放说明）。"""
     from config import BUY_AMOUNT_CHANGE_SCALE_ENABLED
     from price_position import format_index_price
 
     if BUY_AMOUNT_CHANGE_SCALE_ENABLED:
-        return format_change_amount_line(snapshot, base)
+        return format_change_amount_line(snapshot, base, index_code=index_code)
     close = snapshot.get("close")
     prev = snapshot.get("close_prev")
     delta_pct = snapshot.get("live_price_delta_pct")
@@ -117,11 +117,11 @@ def enrich_signal_buy_amount(index_code, snapshot, signal_eval):
     mult_hint = f"（频次补偿×{mult:.1f}）" if mult > 1.01 else ""
 
     if BUY_AMOUNT_CHANGE_SCALE_ENABLED:
-        amt = resolve_change_scaled_amount(effective_base, snapshot)
+        amt = resolve_change_scaled_amount(effective_base, snapshot, index_code=index_code)
         out["buy_amount"] = amt
         chg = row_daily_change_pct(snapshot)
         out["buy_amount_line"] = (
-            f"买入金额: {format_change_amount_line(snapshot, effective_base)}"
+            f"买入金额: {format_change_amount_line(snapshot, effective_base, index_code)}"
             f"{mult_hint}"
         )
         if chg is not None:
@@ -129,7 +129,7 @@ def enrich_signal_buy_amount(index_code, snapshot, signal_eval):
     elif snapshot.get("live_price"):
         out["buy_amount"] = effective_base
         out["buy_amount_line"] = (
-            f"买入金额: {format_live_buy_amount_line(snapshot, effective_base)}"
+            f"买入金额: {format_live_buy_amount_line(snapshot, effective_base, index_code)}"
             f"{mult_hint}"
         )
     else:
