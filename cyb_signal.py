@@ -8,6 +8,7 @@ from config import (
     CYB_BUY_MAX_ABOVE_LOW_PCT,
     CYB_BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
     CYB_BUY_MID_RANGE_POSITION_PCT,
+    CYB_BUY_MARKET_PE_PCT_MAX,
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
     CYB_BUY_PEG_HIST_MAX,
     CYB_SELL_ENABLED,
@@ -111,6 +112,32 @@ def evaluate_cyb_signal(snapshot):
 
     peg_hist_ok = peg_historical is not None and peg_historical <= CYB_BUY_PEG_HIST_MAX
 
+    # 大盘绝对估值闸门（000906 中证全指 PE 分位一票否决）。
+    # 阈值<=0 视为关闸：完全跳过否决，criterion 不适用（passed=true），
+    # 避免「缺列→缺值→全否决」回退陷阱。
+    market_limit = CYB_BUY_MARKET_PE_PCT_MAX
+    market_pct = snapshot.get("market_pe_percentile")
+    if market_limit <= 0:
+        market_ok = True
+        market_detail = f"闸门关闭（阈值 {market_limit:g}）"
+        market_applicable = False
+    else:
+        try:
+            market_val = float(market_pct)
+        except (TypeError, ValueError):
+            market_val = None
+        market_ok = (
+            market_val is not None
+            and market_val == market_val  # NaN 与自身不等，借此排除 NaN
+            and market_val <= market_limit
+        )
+        market_detail = (
+            f"{market_val:.1f}（需≤{market_limit:g}）"
+            if market_val is not None and market_val == market_val
+            else "缺失/无效"
+        )
+        market_applicable = True
+
     buy_criteria = [
         make_criterion(
             "PEG(近5年增速)",
@@ -134,12 +161,22 @@ def evaluate_cyb_signal(snapshot):
     )
     if price_criterion is not None:
         buy_criteria.append(price_criterion)
+    buy_criteria.append(
+        make_criterion(
+            "大盘PE分位",
+            market_ok,
+            market_detail,
+            "全市场估值偏贵，非系统性底部",
+            applicable=market_applicable,
+        )
+    )
 
     criteria = [c for c in buy_criteria if c["applicable"]]
     score = sum(1 for c in criteria if c["passed"])
     is_buy = (
         peg_hist_ok
         and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
+        and market_ok
     )
 
     if is_buy and not rebuy_allowed_after_take_profit(

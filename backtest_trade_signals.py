@@ -314,6 +314,7 @@ def _cyb_signals(row):
             "pb": row_field(row, "pb"),
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
+            "market_pe_percentile": row_field(row, "market_pe_percentile"),
             "pct_above_low": row_field(row, "pct_above_low"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),

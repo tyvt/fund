@@ -1,6 +1,7 @@
 """创业板指（399006）估值数据拉取与历史分位计算。"""
 
 import akshare as ak
+import numpy as np
 import pandas as pd
 
 from config import (
@@ -13,6 +14,7 @@ from config import (
     CYB_INDEX,
     CYB_PERCENTILE_MIN_DAYS,
     CYB_PERCENTILE_WINDOW,
+    DATA_CACHE_DIR,
 )
 from data_cache import get_or_fetch_dataframe
 from market_data import rolling_percentile_series
@@ -285,6 +287,39 @@ def attach_historical_growth_series(panel, years=None, min_days=None):
     return out
 
 
+_MARKET_PE_CODE = "000906"  # 中证全指：仓库既有的「全市场 PE」代理，近似万得全A
+
+
+def _market_pe_percentile_by_date():
+    """全市场 PE 滚动分位（000906），返回 date(str)->分位 的映射。
+
+    口径与 A/B 一致：rolling_percentile_series(pe, 2520, 120)，按 perf 日期建键；
+    逐日向前填充（AsOf）后与创业板面板按日期对齐，不使用未来数据。
+    """
+    from data_cache import load_dataframe
+
+    perf = load_dataframe(DATA_CACHE_DIR / "cn" / f"index_perf_{_MARKET_PE_CODE}.csv")
+    if perf is None or perf.empty or "rolling_pe" not in perf.columns:
+        return {}
+    perf = perf.sort_values("date")
+    dates = pd.to_datetime(perf["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    pe = pd.to_numeric(perf["rolling_pe"], errors="coerce").to_numpy(dtype=float)
+    pct = rolling_percentile_series(pe, CYB_PERCENTILE_WINDOW, CYB_PERCENTILE_MIN_DAYS)
+    valid = [(d, p) for d, p in zip(dates, pct) if isinstance(d, str) and pd.notna(p)]
+    return dict(valid)
+
+
+def _attach_market_pe_percentile(out):
+    """为面板追加 market_pe_percentile 列（无条件生成，缺失记 NaN）。"""
+    mapping = _market_pe_percentile_by_date()
+    if not mapping:
+        out["market_pe_percentile"] = np.nan
+        return out
+    dts = pd.to_datetime(out["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    out["market_pe_percentile"] = dts.map(mapping)
+    return out
+
+
 def attach_percentiles(
     panel,
     window=CYB_PERCENTILE_WINDOW,
@@ -307,6 +342,7 @@ def attach_percentiles(
     out["dividend_percentile"] = rolling_percentile_series(
         out["dividend_yield"], div_window, min_days
     )
+    out = _attach_market_pe_percentile(out)
     return out
 
 
@@ -373,6 +409,7 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         "historical_growth": hist_growth,
         "pe_percentile": latest["pe_percentile"],
         "pb_percentile": latest["pb_percentile"],
+        "market_pe_percentile": latest.get("market_pe_percentile"),
         "pb_equal_percentile": latest["pb_equal_percentile"],
         "pb_median_percentile": latest["pb_median_percentile"],
         "dividend_percentile": latest["dividend_percentile"],
