@@ -36,11 +36,6 @@ def main(argv: list[str] | None = None) -> int:
         default="trade",
         help="回测模式（默认 trade）",
     )
-    parser.add_argument(
-        "--no-refresh-panel",
-        action="store_true",
-        help="回测成功后不自动刷新当日建议面板 trade_inception_present.html",
-    )
     args, rest = parser.parse_known_args(argv)
 
     if args.mode == "inception":
@@ -49,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         rc = _run_mode(args.mode, rest)
 
     # 每次回测成功后自动刷新当日建议面板；失败仅告警，不影响回测结果
-    if rc == 0 and not args.no_refresh_panel:
+    if rc == 0:
         try:
             from push import refresh_panel
 
