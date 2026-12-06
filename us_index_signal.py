@@ -79,7 +79,7 @@ def evaluate_signal(key: str, snapshot):
         if high is not None:
             parts.append(f"近252日高点 {format_index_price(high)}")
         if recover_price is not None:
-            parts.append(f"恢复买入线 {format_index_price(recover_price)}")
+            parts.append(f"买入上限 {format_index_price(recover_price)}（收盘≤此价方可定投）")
         parts.append("当前定投" if is_buy else "当前停投")
         detail = "；".join(parts)
         fail_reason = "收盘价高于近252日高点95%，触发趋势熔断停投"
