@@ -289,6 +289,7 @@ def _cn_broad_row_snapshot(row, index_code):
         "pb_percentile": row_field(row, "pb_percentile"),
         "dividend_percentile": row_field(row, "dividend_percentile"),
         "spread_percentile": row_field(row, "spread_percentile"),
+        "market_pe_percentile": row_field(row, "market_pe_percentile"),
         "pct_above_low": row_field(row, "pct_above_low"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),

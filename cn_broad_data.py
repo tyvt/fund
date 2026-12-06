@@ -134,11 +134,18 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
     out = attach_year_range_position(
         out, lookback_days=cfg["buy_range_lookback_days"]
     )
-    return attach_ma_trend(
+    out = attach_ma_trend(
         out,
         ma_days=cfg["buy_trend_ma_days"],
         slope_lookback=cfg["buy_trend_slope_lookback_days"],
     )
+    from cyb_data import _market_pe_percentile_by_date
+
+    # 面板 date 为 datetime64，而映射 key 是 "%Y-%m-%d" 字符串；需先转换再 map，
+    # 与 cyb_data._attach_market_pe_percentile 口径一致，否则整列 miss→全否决。
+    _mkt_dates = pd.to_datetime(out["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    out["market_pe_percentile"] = _mkt_dates.map(_market_pe_percentile_by_date())
+    return out
 
 
 def fetch_cn_broad_snapshot(index_code, bond_history=None):
@@ -186,6 +193,11 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "pe_percentile": latest_row["pe_percentile"],
         "dividend_percentile": latest_row["dividend_percentile"],
         "spread_percentile": latest_row["spread_percentile"],
+        "market_pe_percentile": (
+            float(latest_row["market_pe_percentile"])
+            if pd.notna(latest_row.get("market_pe_percentile"))
+            else None
+        ),
         "pct_above_low": (
             float(latest_row["pct_above_low"])
             if pd.notna(latest_row.get("pct_above_low"))
@@ -233,6 +245,7 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
             "spread_percentile": row_field(row, "spread_percentile"),
+            "market_pe_percentile": row_field(row, "market_pe_percentile"),
             "pct_above_low": row_field(row, "pct_above_low"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),

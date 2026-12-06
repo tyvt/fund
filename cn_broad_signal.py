@@ -118,6 +118,31 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and spread_pct >= spread_min
     )
 
+    # 大盘绝对估值闸门（000906 中证全指 PE 分位一票否决，与创业板指同口径）。
+    # 阈值<=0 关闸：跳过否决、criterion 不适用（避免缺列/缺值全否决陷阱）。
+    market_limit = cfg.get("buy_market_pe_pct_max", 0.0)
+    market_pct = snapshot.get("market_pe_percentile")
+    if market_limit <= 0:
+        market_ok = True
+        market_detail = f"闸门关闭（阈值 {market_limit:g}）"
+        market_applicable = False
+    else:
+        try:
+            market_val = float(market_pct)
+        except (TypeError, ValueError):
+            market_val = None
+        market_ok = (
+            market_val is not None
+            and market_val == market_val  # NaN 与自身不等，借此排除
+            and market_val <= market_limit
+        )
+        market_detail = (
+            f"{market_val:.1f}（需≤{market_limit:g}）"
+            if market_val is not None and market_val == market_val
+            else "缺失/无效"
+        )
+        market_applicable = True
+
     criteria = [
         make_criterion(
             "股债利差分位",
@@ -155,6 +180,15 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     )
     if year_range_criterion is not None:
         criteria.append(year_range_criterion)
+    criteria.append(
+        make_criterion(
+            "大盘PE分位",
+            market_ok,
+            market_detail,
+            "全市场估值偏贵，非系统性底部",
+            applicable=market_applicable,
+        )
+    )
 
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
@@ -168,12 +202,13 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and score >= need
         and total >= cfg["buy_min_applicable_criteria"]
     )
-    is_buy = base_buy and price_position_ok(
-        snapshot.get("pct_above_low"), max_above_low
-    ) and drawdown_from_high_ok(
-        snapshot.get("pct_below_high"),
-        min_drawdown,
-    ) and year_range_ok(year_range, cfg.get("buy_max_year_range_pct"))
+    is_buy = (
+        base_buy
+        and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
+        and drawdown_from_high_ok(snapshot.get("pct_below_high"), min_drawdown)
+        and year_range_ok(year_range, cfg.get("buy_max_year_range_pct"))
+        and market_ok
+    )
 
     if is_buy and not buy_only:
         from config import SELL_REBUY_GATE_ENABLED, SELL_REBUY_MAX_GAIN_PCT

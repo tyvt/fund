@@ -40,6 +40,7 @@ _CN_BROAD_CFG_SUFFIX = {
     "sell_min_unrealized_gain_pct": "SELL_MIN_UNREALIZED_GAIN_PCT",
     "sell_trailing_min_hold_days": "SELL_TRAILING_MIN_HOLD_DAYS",
     "sell_cost_lookback_days": "SELL_COST_LOOKBACK_DAYS",
+    "buy_market_pe_pct_max": "BUY_MARKET_PE_PCT_MAX",
 }
 
 _CN_BROAD_INT_KEYS = {
@@ -86,6 +87,7 @@ def _cn_broad_index_defaults(**overrides):
         "sell_min_unrealized_gain_pct": 0.60,
         "sell_trailing_min_hold_days": 90,
         "sell_cost_lookback_days": 252,
+        "buy_market_pe_pct_max": 0.0,
     }
     cfg.update(overrides)
     return cfg
@@ -94,6 +96,7 @@ def _cn_broad_index_defaults(**overrides):
 _CN_BROAD_PER_INDEX_DEFAULTS = {
     # 科创50：夏普偏低但绝对收益高，轻度收紧
     "000688": _cn_broad_index_defaults(
+        buy_market_pe_pct_max=50.0,
         percentile_min_days=250,
         buy_spread_percentile_min=64,
         buy_max_above_low_pct=0.07,
