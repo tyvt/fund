@@ -24,6 +24,7 @@ from config import (
     BACKTEST_OUTPUT_DIR,
     BACKTEST_PRESENT_LABEL,
     SPX_INDEX,
+    US_DAILY_DCA_AMOUNT,
     US_INDEX_KEYS,
     format_backtest_amount_note,
     get_backtest_buy_amount,
@@ -520,6 +521,8 @@ def _index_simulate_amount(
     """解析单指数回测金额（固定或按涨跌缩放）。"""
     if amounts is None:
         return None
+    if str(code).upper() in ("NDX", "SPX"):
+        return US_DAILY_DCA_AMOUNT
     base = get_backtest_buy_amount(code, amounts)
     if base <= 0:
         return 0
@@ -545,6 +548,8 @@ def _chart_simulate_amount(
     """HTML 图表用回测金额。"""
     if amounts is None:
         return None
+    if str(code).upper() in ("NDX", "SPX"):
+        return US_DAILY_DCA_AMOUNT
     base = get_chart_buy_amount(code, amounts)
     if base <= 0:
         return 0

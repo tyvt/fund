@@ -1,14 +1,16 @@
-"""美股指数（纳指 100 / 标普 500）估值信号与报告格式化。"""
+"""美股指数（纳指 100 / 标普 500）C3 趋势熔断定投信号与报告格式化。"""
 
-from buy_amount_config import enrich_signal_buy_amount
+import math
+
 import config
-from config import BUY_RANGE_LOOKBACK_DAYS
-from drop_to_buy import format_buy_trigger_line, us_index_drop_to_buy
-from price_position import (
-    build_buy_price_ceilings,
-    is_near_year_low,
-    make_year_range_criterion,
-    year_range_ok,
+from price_position import format_index_price
+from signal_format import (
+    SIGNAL_BUY,
+    SIGNAL_HOLD,
+    append_signal_block,
+    format_data_meta_line,
+    make_criterion,
+    pct_text,
 )
 from signal_format import (
     SIGNAL_BUY,
@@ -40,71 +42,64 @@ def resolve_expected_growth(key: str, snapshot):
     return _cfg(key, "FALLBACK_EXPECTED_GROWTH")
 
 
+def _pct_below_high_valid(value):
+    """pct_below_high 是否为可用于 C3 判定的有效数值。"""
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return not math.isnan(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
 def evaluate_signal(key: str, snapshot):
-    forward_pct = snapshot.get("forward_pe_percentile")
-    rate_slope = snapshot.get("us10y_slope")
-    year_range = snapshot.get("year_range_position")
-    near_low = is_near_year_low(year_range, _cfg(key, "BUY_NEAR_YEAR_LOW_RANGE_PCT"))
+    """美股 C3 趋势熔断定投：唯一判定为「距近252日高点回撤」。
 
-    pe_threshold = _cfg(key, "BUY_FORWARD_PE_PERCENTILE_MAX")
-    if near_low:
-        pe_threshold = min(100.0, pe_threshold + _cfg(key, "BUY_NEAR_YEAR_LOW_PE_RELAX"))
+    - pct_below_high >= 阈值（默认 5%）→ 未触顶，定投买入；
+    - pct_below_high < 阈值 → 收盘价高于近252日高点×0.95，停投；
+    - 数据缺失/NaN → 默认停投并告警，绝不把异常行情当正常买入。
+    """
+    threshold = config.US_TREND_STOP_NEAR_HIGH_PCT
+    below_high = snapshot.get("pct_below_high")
+    valid = _pct_below_high_valid(below_high)
+    pct = float(below_high) if valid else None
 
-    pe_ok = forward_pct is not None and forward_pct <= pe_threshold
-    pe_label = "Forward PE 分位"
-    pe_pct = forward_pct
-    display_threshold = pe_threshold
+    is_buy = valid and pct >= threshold
+    close = snapshot.get("close")
+    high = snapshot.get("lookback_high_price")
+    recover_price = high * (1 - threshold) if high is not None else None
 
-    slope_max = _cfg(key, "BUY_RATE_MAX_SLOPE")
-    slope_lookback = _cfg(key, "BUY_RATE_SLOPE_LOOKBACK_DAYS")
-    slope_ok = rate_slope is None or rate_slope <= slope_max
-    slope_bps = rate_slope * 10000 if rate_slope is not None else None
-    slope_limit_bps = slope_max * 10000
+    if not valid:
+        detail = "近252日高点数据不足，暂缓定投（C3 趋势熔断）"
+        fail_reason = "近252日高点数据不足，暂缓定投"
+    else:
+        parts = [f"距近252日高点 {pct_text(pct * 100)}（需≥{threshold * 100:.0f}%）"]
+        if close is not None:
+            parts.append(f"收盘 {format_index_price(close)}")
+        if high is not None:
+            parts.append(f"近252日高点 {format_index_price(high)}")
+        if recover_price is not None:
+            parts.append(f"恢复买入线 {format_index_price(recover_price)}")
+        parts.append("当前定投" if is_buy else "当前停投")
+        detail = "；".join(parts)
+        fail_reason = "收盘价高于近252日高点95%，触发趋势熔断停投"
 
-    buy_criteria = [
-        make_criterion(
-            pe_label,
-            pe_ok,
-            f"{pct_text(pe_pct)}（需≤{display_threshold:.0f}%）",
-            "市盈率处于近10年偏高位",
-            applicable=pe_pct is not None,
-        ),
-        make_criterion(
-            f"10Y 利率{slope_lookback}日升幅",
-            slope_ok,
-            (
-                f"{slope_bps:+.0f}bp（需≤{slope_limit_bps:.0f}bp）"
-                if slope_bps is not None
-                else "—"
-            ),
-            "美债利率短期急升，暂缓买入",
-            applicable=rate_slope is not None,
-        ),
-    ]
-    year_range_criterion = make_year_range_criterion(
-        year_range,
-        _cfg(key, "BUY_MAX_YEAR_RANGE_PCT"),
-        BUY_RANGE_LOOKBACK_DAYS,
-        close=snapshot.get("close"),
-        range_low=snapshot.get("range_low_price"),
-        range_high=snapshot.get("range_high_price"),
+    criterion = make_criterion(
+        "C3 趋势熔断（距近252日高点）",
+        is_buy,
+        detail,
+        fail_reason,
+        applicable=True,
     )
-    if year_range_criterion is not None:
-        buy_criteria.append(year_range_criterion)
-
-    is_buy = (
-        pe_ok
-        and slope_ok
-        and year_range_ok(year_range, _cfg(key, "BUY_MAX_YEAR_RANGE_PCT"))
-    )
-
     signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
     return {
         "is_buy": is_buy,
-        "score": sum(1 for c in buy_criteria if c["passed"]),
-        "total": len([c for c in buy_criteria if c.get("applicable", True)]),
+        "score": 1 if is_buy else 0,
+        "total": 1,
         "signal_short": signal_short,
-        "criteria": buy_criteria,
+        "criteria": [criterion],
+        "trend_fuse_recover_price": recover_price,
+        "trend_fuse_stop": not is_buy,
     }
 
 
@@ -113,28 +108,44 @@ def is_buy(key: str, snapshot):
 
 
 def format_section(key: str, snapshot, signal_eval):
-    drop, rise_breaks = us_index_drop_to_buy(key, snapshot)
-    price_ceilings = build_buy_price_ceilings(
-        snapshot,
-        max_above_low_pct=None,
-        min_drawdown_pct=None,
-        max_year_range_pct=_cfg(key, "BUY_MAX_YEAR_RANGE_PCT"),
-        range_lookback_days=BUY_RANGE_LOOKBACK_DAYS,
-    )
-    buy_line = format_buy_trigger_line(
-        drop,
-        is_buy=signal_eval.get("is_buy"),
-        rise_breaks_pct=rise_breaks,
-        close=snapshot.get("close"),
-        price_ceilings=price_ceilings,
-    )
+    """美股 C3 报告段落：不经过冷却/强度门控，金额固定 50 元。"""
+    is_buy = bool(signal_eval.get("is_buy"))
+    amount = config.US_DAILY_DCA_AMOUNT
+    close = snapshot.get("close")
+    recover_price = signal_eval.get("trend_fuse_recover_price")
+
+    if is_buy:
+        buy_line = f"当前定投：每交易日买入 {amount:.0f} 元"
+        if recover_price is not None:
+            buy_line += f"；收盘升破 {format_index_price(recover_price)} 将停投"
+        hint = "趋势熔断未触发，按计划每交易日定投 50 元。"
+    else:
+        buy_line = "当前停投"
+        if recover_price is not None:
+            buy_line += f"（收盘跌至约 {format_index_price(recover_price)} 恢复定投）"
+        if close is not None and recover_price is not None and close > 0:
+            need_drop = (close - recover_price) / close
+            if need_drop > 0:
+                buy_line += f"，距恢复需跌 {need_drop * 100:.1f}%"
+        if not _pct_below_high_valid(snapshot.get("pct_below_high")):
+            buy_line = "当前停投：近252日高点数据不足，暂缓定投"
+        hint = "趋势熔断触发或数据不足，暂停定投；跌破近252日高点95%后自动恢复。"
+
+    # buy_line 已直接写入 lines，不再经由 append_signal_block 重复渲染
     signal_eval = {
         **signal_eval,
-        "drop_to_buy": drop,
-        "rise_breaks_buy": rise_breaks,
-        "drop_to_buy_line": buy_line,
-        "buy_trigger_line": buy_line,
+        "criteria_met": is_buy,
+        "buy_trigger_line": None,
+        "drop_to_buy_line": None,
+        "action_hint": hint,
     }
+    if is_buy:
+        signal_eval["recommended"] = True
+        signal_eval["buy_amount"] = amount
+        signal_eval["buy_amount_base"] = amount
+        signal_eval["buy_amount_effective"] = amount
+        signal_eval["buy_amount_line"] = f"买入金额: **{amount:.0f} 元**"
+
     from live_snapshot import format_live_meta_extra
 
     trailing_days = snapshot.get("trailing_history_days", 0)
@@ -150,11 +161,10 @@ def format_section(key: str, snapshot, signal_eval):
     lines = [
         f"{snapshot['code']} {snapshot['name']}",
         meta_line,
+        buy_line,
     ]
-    from signal_enrich import build_section_dict, enrich_signal_eval
+    from signal_enrich import build_section_dict
 
-    signal_eval = enrich_signal_eval(snapshot, signal_eval)
-    signal_eval = enrich_signal_buy_amount(snapshot["code"], snapshot, signal_eval)
     append_signal_block(lines, signal_eval, key)
     return build_section_dict(snapshot, signal_eval, lines)
 
