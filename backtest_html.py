@@ -657,7 +657,7 @@ def render_backtest_html(
         sampleDays, buyCount,
         returnPct: null, annualizedPct: null, xirrPct: null, sharpe: null,
         maxDrawdownPct: null, calmar: null,
-        avgCostDiscountPct: null,
+        avgCost: null, avgCostDiscountPct: null,
         marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
         drawdownDays: null, drawdownUnrecovered: false, drawdownDaysToEnd: 0,
         fwdGap6m: null, fwdValidCount: 0,
@@ -715,6 +715,7 @@ def render_backtest_html(
         for (const c of vClose) sum += c;
         const marketAvg = sum / vClose.length;
         const avgCost = totalBought / totalUnitsBought;
+        result.avgCost = avgCost;
         if (marketAvg > 0) result.avgCostDiscountPct = (marketAvg - avgCost) / marketAvg * 100;
       }}
 
@@ -815,6 +816,8 @@ def render_backtest_html(
     function buildStatsText(stats) {{
       const parts = [];
       parts.push('XIRR ' + formatPct(stats.xirrPct));
+      parts.push('持仓成本均价 ' + (stats.avgCost != null && Number.isFinite(stats.avgCost)
+        ? Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'));
       parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
       parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
       parts.push('回撤持续 ' + (stats.drawdownUnrecovered

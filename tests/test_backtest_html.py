@@ -148,6 +148,19 @@ def test_default_period_is_ytd():
     assert m.group(1).endswith("-01-01")
 
 
+def test_holding_avg_cost_metric():
+    html = _rendered_html()
+    # result 初始化含 avgCost 字段，与折价率字段并列
+    assert "avgCost: null, avgCostDiscountPct: null," in html
+    # 计算并写入 result.avgCost，且与折价率共用同一 avgCost
+    assert "result.avgCost = avgCost;" in html
+    assert "const avgCost = totalBought / totalUnitsBought;" in html
+    assert "result.avgCostDiscountPct = (marketAvg - avgCost) / marketAvg * 100;" in html
+    # 指标区展示「持仓成本均价」，空值显示破折号
+    assert "持仓成本均价 " in html
+    assert "Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'" in html
+
+
 def _extract_is_trading_time(html):
     m = re.search(r"function isTradingTime\(now\) \{.*?\n    \}", html, re.S)
     assert m, "未找到 isTradingTime 函数"
