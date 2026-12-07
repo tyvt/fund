@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
             if rc != 0:
                 _log(f"失败：回测返回非零 rc={rc}")
                 return rc
+            # 基准数据已随回测 HTML 内联生成，无需再单独导出 SQLite。
         else:
             _log("[dry-run] 跳过实际回测")
     else:

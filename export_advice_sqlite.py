@@ -1,0 +1,202 @@
+# -*- coding: utf-8 -*-
+"""导出当日建议重算所需的基准数据到 SQLite，供前端只读、纯前端重算。
+
+设计：
+- 静态条件（利差分位/PE分位/大盘PE分位/PEG/回撤加码）由 Python 同步脚本在
+  最近收盘价下算好，作为 base 条件入 SQLite；
+- 随实时价变动的条件（近N日低点/高点/区间/美股趋势熔断）额外存好「买入上限」
+  等重算参数，前端用腾讯实时价替换收盘价后重算 pass/detail；
+- 金额、信号在前端用 config 阈值重算，口径与 change_multiplier / 各 evaluator 一致。
+
+只读现有 Python 管线（report.generate_reports + build_advice_by_code），不引入新数据源。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DB_PATH = ROOT / "output" / "backtest" / "advice_history.sqlite"
+SCHEMA_VERSION = 1
+
+# 导出基准数据时强制离线：snapshot 取最近收盘价，实时价由前端叠加。
+os.environ["FUND_OFFLINE"] = "1"
+
+
+def _num(v):
+    if v is None:
+        return None
+    try:
+        import math
+
+        f = float(v)
+        return None if math.isnan(f) else f
+    except (TypeError, ValueError):
+        return None
+
+
+def _config_payload() -> dict:
+    from config import (
+        BUY_AMOUNT_CHANGE_MAX_MULT,
+        BUY_AMOUNT_CHANGE_MIN_MULT,
+        BUY_AMOUNT_CHANGE_SENSITIVITY,
+        BUY_AMOUNT_DEFAULT,
+        US_TREND_STOP_NEAR_HIGH_PCT,
+        get_cn_broad_signal_config,
+        get_dividend_addon_ladder,
+        get_dividend_signal_config,
+    )
+    from config import describe_dividend_b_gate
+
+    cfg = {
+        "BUY_AMOUNT_DEFAULT": BUY_AMOUNT_DEFAULT,
+        "BUY_AMOUNT_CHANGE_SENSITIVITY": BUY_AMOUNT_CHANGE_SENSITIVITY,
+        "BUY_AMOUNT_CHANGE_MIN_MULT": BUY_AMOUNT_CHANGE_MIN_MULT,
+        "BUY_AMOUNT_CHANGE_MAX_MULT": BUY_AMOUNT_CHANGE_MAX_MULT,
+        "US_TREND_STOP_NEAR_HIGH_PCT": US_TREND_STOP_NEAR_HIGH_PCT,
+        "dividend": {},
+        "cn_broad": {},
+    }
+    for code in ("H30269", "000922", "930955"):
+        gate = describe_dividend_b_gate(code)
+        cfg["dividend"][code] = {
+            "gate": gate.get("mode"),
+            "spread_floor": _num(gate.get("spread_floor")),
+            "pe_ceil": _num(gate.get("pe_ceil")),
+            "ladder_text": gate.get("ladder_text"),
+            "addon_ladder": [
+                [_num(t), _num(m)] for t, m in (get_dividend_addon_ladder(code) or [])
+            ],
+            "buy_max_above_low_pct": _num(
+                get_dividend_signal_config(code).get("buy_max_above_low_pct")
+            ),
+        }
+    kc = get_cn_broad_signal_config("000688")
+    cfg["cn_broad"]["000688"] = {
+        k: _num(v)
+        for k, v in kc.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
+    try:
+        from config import CYB_BUY_MAX_ABOVE_LOW_PCT, CYB_BUY_PEG_HIST_MAX, CYB_BUY_MARKET_PE_PCT_MAX
+
+        cfg["cyb"] = {
+            "CYB_BUY_MAX_ABOVE_LOW_PCT": _num(CYB_BUY_MAX_ABOVE_LOW_PCT),
+            "CYB_BUY_PEG_HIST_MAX": _num(CYB_BUY_PEG_HIST_MAX),
+            "CYB_BUY_MARKET_PE_PCT_MAX": _num(CYB_BUY_MARKET_PE_PCT_MAX),
+        }
+    except Exception:  # noqa: BLE001 - 配置项缺失时前端按静态条件展示
+        cfg["cyb"] = {}
+    return cfg
+
+
+def _recompute_meta(section: dict, condition: dict) -> dict | None:
+    """为随实时价变动的条件生成前端重算参数。"""
+    name = condition.get("name") or ""
+    sn = section.get("snapshot") or {}
+    cfg_meta = None
+    if name.endswith("日低点"):
+        cfg_meta = {
+            "kind": "low",
+            "lookback": int(sn.get("low_lookback_days") or 90),
+            "low": _num(sn.get("lookback_low_price")),
+        }
+    elif name.endswith("日高点"):
+        cfg_meta = {
+            "kind": "high",
+            "lookback": int(sn.get("high_lookback_days") or 252),
+            "high": _num(sn.get("lookback_high_price")),
+        }
+    elif "价格区间" in name:
+        cfg_meta = {
+            "kind": "range",
+            "lookback": int(sn.get("range_lookback_days") or 252),
+            "low": _num(sn.get("range_low_price")),
+            "high": _num(sn.get("range_high_price")),
+        }
+    elif name == "趋势熔断":
+        cfg_meta = {
+            "kind": "trend",
+            "lookback": int(sn.get("high_lookback_days") or 252),
+            "high": _num(sn.get("lookback_high_price")),
+            "threshold": _num(sn.get("trend_fuse_threshold")),
+        }
+    elif name in ("近252日高点", "买入上限"):
+        cfg_meta = {"kind": "trend_aux"}
+    return cfg_meta
+
+
+def _build_payload(sections=None) -> tuple[dict, dict]:
+    """复用加工循环产出 by_code+cfg；sections 传入时跳过二次全量回测。"""
+    from backtest_html import build_advice_by_code
+    from report import generate_reports
+
+    if sections is None:
+        _, sections = generate_reports(modules=["all"])
+    advice = build_advice_by_code(sections)
+    by_code = {}
+    for section in sections:
+        code = section.get("code")
+        card = advice.get(code)
+        if not code or not card:
+            continue
+        conditions = []
+        for cond in card.get("conditions") or []:
+            entry = {
+                "name": cond.get("name"),
+                "passed": bool(cond.get("passed")),
+                "detail": cond.get("detail"),
+                "tip": cond.get("tip"),
+            }
+            rm = _recompute_meta(section, cond)
+            if rm:
+                entry["recompute"] = rm
+            conditions.append(entry)
+        by_code[code] = {
+            "code": code,
+            "name": card.get("name"),
+            "title": card.get("title"),
+            "tencentSymbol": card.get("tencentSymbol"),
+            "signal": card.get("signal"),
+            "signalClass": card.get("signalClass"),
+            "reason": card.get("reason"),
+            "priceDisplay": card.get("priceDisplay"),
+            "baseClose": _num((section.get("snapshot") or {}).get("close")),
+            "conditions": conditions,
+        }
+    return by_code, _config_payload()
+
+
+def build_inline_payload(sections=None) -> dict:
+    """产出内联进 HTML 的基准数据对象；数据源为内存 sections，不读 SQLite。
+
+    sections 由回测内存传入时跳过 generate_reports，避免二次全量回测。
+    """
+    basis, cfg = _build_payload(sections=sections)
+    return {
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "schema_version": SCHEMA_VERSION,
+        "basis": basis,
+        "config": cfg,
+    }
+
+
+def main() -> int:
+    """兼容入口：内联数据已随回测 HTML 生成，此处仅产出并校验内联数据。"""
+    from market_data import configure_stdout_utf8
+
+    configure_stdout_utf8()
+    payload = build_inline_payload()
+    n = len(payload["basis"])
+    print(f"已生成内联建议基准数据：{n} 个指数（随回测 HTML 内联，无需 SQLite）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

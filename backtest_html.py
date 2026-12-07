@@ -176,18 +176,15 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
     if error is not None:
         inner = f'<p class="advice-empty">生成失败：{escape(str(error))}</p>'
     elif sections:
-        by_code = build_advice_by_code(sections)
-        advice_json = json.dumps(by_code, ensure_ascii=False)
+        from export_advice_sqlite import build_inline_payload
+
         inner = (
             '<div id="advice-card-host"></div>'
             '<p id="advice-live-line" class="advice-live">盘中价格加载中…</p>'
         )
-        script = (
-            f"<script>"
-            f"const DAILY_ADVICE_BY_CODE = {advice_json};"
-            f"const ADVICE_SIDECAR_SUFFIX = \"_advice.json\";"
-            f"</script>"
-        )
+        inline = build_inline_payload(sections=sections)
+        data_json = json.dumps(inline, ensure_ascii=False).replace("</", "<\\/")
+        script = f"<script>window.__ADVICE_INLINE__={data_json};</script>"
     else:
         script = ""
         inner = '<p class="advice-empty">当日建议待刷新（运行 push.py 更新本区块）。</p>'
@@ -452,6 +449,7 @@ def render_backtest_html(
 </head>
 <body>
   {advice_block}
+  <script src="../../web/advice_engine.js"></script>
   <div class="toolbar">
     <label>指数
       <select id="indexSelect">{options_html}</select>
