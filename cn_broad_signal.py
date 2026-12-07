@@ -238,6 +238,23 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
     total = len(applicable)
+    # 回撤加码仅展示，不参与评分/买入判定；双创阶梯 >20%→2倍、>30%→3倍。
+    # 插在 total 计算之后，避免改变 need/base_buy/is_buy。
+    if snapshot.get("code") in ("399006", "000688"):
+        from valuation_trend_sell import drawdown_amount_multiplier
+
+        _dd_mult = drawdown_amount_multiplier(
+            snapshot.get("pct_below_high"), snapshot.get("code")
+        )
+        applicable.append(
+            make_criterion(
+                "回撤加码",
+                True,
+                f">20%→2倍、>30%→3倍（严格大于）；当前 {_dd_mult:g}倍",
+                show_if_buy=True,
+                mark_passed=_dd_mult > 1,
+            )
+        )
     if total >= 3:
         need = max(cfg["buy_min_pass_score_floor"], total - 1)
     else:

@@ -9,9 +9,20 @@ def test_drawdown_bands():
 
 
 def test_drawdown_bands_legacy_explicit_index():
-    """非红利三指数即使传 index_code 也走 legacy，保持向后兼容。"""
-    assert drawdown_amount_multiplier(0.31, "000688") == 1.5
+    """非红利/非双创指数传 index_code 走 legacy，保持向后兼容。"""
+    assert drawdown_amount_multiplier(0.31, "NDX") == 1.5
     assert drawdown_amount_multiplier(0.45, "NDX") == 2.0
+
+
+def test_dual_innovation_addon_ladder_strict_gt():
+    """双创回撤加码阶梯：>20% -> 2x，>30% -> 3x，严格大于。"""
+    for code in ("399006", "000688"):
+        assert drawdown_amount_multiplier(0.10, code) == 1.0
+        assert drawdown_amount_multiplier(0.20, code) == 1.0  # 严格 >，等于不触发
+        assert drawdown_amount_multiplier(0.21, code) == 2.0
+        assert drawdown_amount_multiplier(0.30, code) == 2.0  # 严格 >，等于不触发 3x
+        assert drawdown_amount_multiplier(0.31, code) == 3.0
+        assert drawdown_amount_multiplier(None, code) == 1.0
 
 
 def test_dividend_addon_ladder_strict_gt():

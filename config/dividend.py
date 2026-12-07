@@ -195,6 +195,13 @@ DIVIDEND_ADDON_LADDER = {
     "930955": ((0.08, 2.0),),
 }
 
+# 双创（创业板 399006 / 科创50 000688）回撤加码阶梯（2026-12-07 用户确认）。
+# 严格 > 阈值，单位 0-1 小数；明确不采纳 10 倍深坑重仓。
+DUAL_INNOVATION_ADDON_LADDER = {
+    "399006": ((0.30, 3.0), (0.20, 2.0)),
+    "000688": ((0.30, 3.0), (0.20, 2.0)),
+}
+
 
 def get_dividend_buy_gate_mode(index_code):
     """买入闸门模式：B（短分位）/ veto（旧一票否决）；env 可覆盖，默认 B。"""
@@ -207,6 +214,14 @@ def get_dividend_buy_gate_mode(index_code):
 def get_dividend_addon_ladder(index_code):
     """取指数对应的回撤加码阶梯（0-1 小数为阈值），非三指数返回 None。"""
     return DIVIDEND_ADDON_LADDER.get(index_code)
+
+
+def get_addon_ladder(index_code):
+    """统一回撤加码阶梯：红利三指数 / 双创两指数；其余返回 None。"""
+    ladder = DIVIDEND_ADDON_LADDER.get(index_code)
+    if ladder is not None:
+        return ladder
+    return DUAL_INNOVATION_ADDON_LADDER.get(index_code)
 
 
 def describe_dividend_b_gate(index_code):

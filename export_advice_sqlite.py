@@ -48,6 +48,7 @@ def _config_payload() -> dict:
         BUY_AMOUNT_CHANGE_SENSITIVITY,
         BUY_AMOUNT_DEFAULT,
         US_TREND_STOP_NEAR_HIGH_PCT,
+        get_addon_ladder,
         get_cn_broad_signal_config,
         get_dividend_addon_ladder,
         get_dividend_signal_config,
@@ -83,6 +84,10 @@ def _config_payload() -> dict:
         for k, v in kc.items()
         if isinstance(v, (int, float)) and not isinstance(v, bool)
     }
+    # 双创回撤加码阶梯下发前端，供实时金额重算按同一口径乘倍数
+    cfg["cn_broad"]["000688"]["addon_ladder"] = [
+        [_num(t), _num(m)] for t, m in (get_addon_ladder("000688") or [])
+    ]
     try:
         from config import CYB_BUY_MAX_ABOVE_LOW_PCT, CYB_BUY_PEG_HIST_MAX, CYB_BUY_MARKET_PE_PCT_MAX
 
@@ -90,6 +95,9 @@ def _config_payload() -> dict:
             "CYB_BUY_MAX_ABOVE_LOW_PCT": _num(CYB_BUY_MAX_ABOVE_LOW_PCT),
             "CYB_BUY_PEG_HIST_MAX": _num(CYB_BUY_PEG_HIST_MAX),
             "CYB_BUY_MARKET_PE_PCT_MAX": _num(CYB_BUY_MARKET_PE_PCT_MAX),
+            "addon_ladder": [
+                [_num(t), _num(m)] for t, m in (get_addon_ladder("399006") or [])
+            ],
         }
     except Exception:  # noqa: BLE001 - 配置项缺失时前端按静态条件展示
         cfg["cyb"] = {}

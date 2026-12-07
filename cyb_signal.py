@@ -195,6 +195,22 @@ def evaluate_cyb_signal(snapshot):
 
     criteria = [c for c in buy_criteria if c["applicable"]]
     score = sum(1 for c in criteria if c["passed"])
+    # 回撤加码仅展示，不参与评分/买入判定；双创阶梯 >20%→2倍、>30%→3倍
+    if snapshot.get("code") in ("399006", "000688"):
+        from valuation_trend_sell import drawdown_amount_multiplier
+
+        _dd_mult = drawdown_amount_multiplier(
+            snapshot.get("pct_below_high"), snapshot.get("code")
+        )
+        criteria.append(
+            make_criterion(
+                "回撤加码",
+                True,
+                f">20%→2倍、>30%→3倍（严格大于）；当前 {_dd_mult:g}倍",
+                show_if_buy=True,
+                mark_passed=_dd_mult > 1,
+            )
+        )
     is_buy = (
         peg_hist_ok
         and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
