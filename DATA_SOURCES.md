@@ -176,7 +176,7 @@ StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 
 
 | 资源 | 地址 | 用途 |
 |------|------|------|
-| ECharts 5 | `https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js` | `backtest_html.py`、`backtest_report.py` 内嵌图表 |
+| ECharts 5 | `https://cdn.bootcdn.net/ajax/libs/echarts/5.6.0/echarts.min.js` | `backtest_html.py`、`backtest_report.py` 内嵌图表 |
 
 ---
 

@@ -402,6 +402,7 @@ def render_backtest_html(
 
     data_json = json.dumps(payload, ensure_ascii=False)
     advice_block = render_daily_advice_block(daily_sections)
+    advice_engine_js = (Path(__file__).parent / "web" / "advice_engine.js").read_text(encoding="utf-8")
     page_title = title
     page_subtitle = subtitle or "买入标准：当前 config 阈值"
     options_html = "\n".join(
@@ -415,7 +416,7 @@ def render_backtest_html(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(page_title)}</title>
-  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <script src="https://cdn.bootcdn.net/ajax/libs/echarts/5.6.0/echarts.min.js"></script>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -449,7 +450,7 @@ def render_backtest_html(
 </head>
 <body>
   {advice_block}
-  <script src="../../web/advice_engine.js"></script>
+  <script>{advice_engine_js}</script>
   <div class="toolbar">
     <label>指数
       <select id="indexSelect">{options_html}</select>
