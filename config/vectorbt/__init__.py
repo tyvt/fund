@@ -1,1 +1,0 @@
-"""VectorBT configuration package marker."""
