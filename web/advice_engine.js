@@ -51,7 +51,14 @@
     var prev = parseFloat(f[4]);
     if (!isFinite(price) || price <= 0) return null;
     var pct = isFinite(prev) && prev > 0 ? price / prev - 1 : null;
-    var time = f.length > 30 ? f[30] : null;
+    var rawTime = f.length > 30 ? f[30] : null;
+    var time = rawTime;
+    // 腾讯 A 股字段为 14 位紧凑串 YYYYMMDDHHMMSS，转成可读的年月日时分秒；
+    // 美股等已是 "YYYY-MM-DD HH:MM:SS" 的保持不变。
+    if (rawTime && /^\d{14}$/.test(rawTime)) {
+      time = rawTime.slice(0, 4) + '-' + rawTime.slice(4, 6) + '-' + rawTime.slice(6, 8)
+        + ' ' + rawTime.slice(8, 10) + ':' + rawTime.slice(10, 12) + ':' + rawTime.slice(12, 14);
+    }
     return { price: price, prev: prev, pct: pct, time: time };
   }
 
