@@ -968,7 +968,7 @@ def collect_trade_chart_tables(
             code,
             item["name"],
             buy_fn,
-            price_col="total_return_close",
+            price_col="close",
         )
 
     for item in CN_BROAD_BACKTEST_INDICES:
