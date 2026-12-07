@@ -1,0 +1,276 @@
+/* 纯 Canvas 回测图表：无第三方依赖。SelfChart.init(el) -> { setOption, resize }。 */
+(function () {
+  'use strict';
+
+  var PAD = { left: 56, right: 24, top: 40, bottom: 62 };
+
+  function finite(v) { return typeof v === 'number' && isFinite(v); }
+  function yLabel(v) { return v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(v); }
+
+  function SelfChart(el) {
+    this.el = el;
+    this.canvas = document.createElement('canvas');
+    this.canvas.style.display = 'block';
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
+    el.appendChild(this.canvas);
+    this.ctx = this.canvas.getContext('2d');
+
+    this.opt = { title: '', labels: [], closes: [], buyPoints: [], sellPoints: [] };
+    this.view = { start: 0, end: 0 };
+    this.hover = null;
+    this.drag = null;
+    this.tip = document.createElement('div');
+    this.tip.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:5;'
+      + 'background:rgba(255,255,255,.97);border:1px solid #d9d9d9;border-radius:4px;'
+      + 'padding:4px 8px;font-size:12px;line-height:1.5;color:#1a1a1a;box-shadow:0 2px 6px rgba(0,0,0,.15);';
+    el.style.position = 'relative';
+    el.appendChild(this.tip);
+
+    this._bind();
+  }
+
+  SelfChart.prototype.setOption = function (opt) {
+    var o = opt || {};
+    var labels = Array.isArray(o.labels) ? o.labels : [];
+    var closes = Array.isArray(o.closes) ? o.closes : [];
+    var n = Math.min(labels.length, closes.length);
+    this.opt = {
+      title: o.title || '',
+      labels: labels.slice(0, n),
+      closes: closes.slice(0, n),
+      buyPoints: Array.isArray(o.buyPoints) ? o.buyPoints : [],
+      sellPoints: Array.isArray(o.sellPoints) ? o.sellPoints : [],
+    };
+    this.view = { start: 0, end: Math.max(1, n) };
+    this.hover = null;
+    this.tip.style.display = 'none';
+    this.draw();
+  };
+
+  SelfChart.prototype.resize = function () { this.draw(); };
+
+  SelfChart.prototype._bind = function () {
+    var self = this;
+    this.canvas.addEventListener('mousemove', function (e) {
+      if (self.drag) {
+        var rect = self.canvas.getBoundingClientRect();
+        var dx = e.clientX - self.drag.x;
+        var span = self.drag.end - self.drag.start;
+        var plotW = Math.max(1, rect.width - PAD.left - PAD.right);
+        var delta = -dx / plotW * span;
+        var n = self.opt.labels.length;
+        var start = self.drag.start + delta;
+        if (start < 0) { start = 0; }
+        if (start + span > n) { start = n - span; }
+        self.view = { start: start, end: start + span };
+        self.draw();
+        return;
+      }
+      self.hover = { x: e.clientX, y: e.clientY };
+      self.draw();
+    });
+    this.canvas.addEventListener('mousedown', function (e) {
+      self.drag = { x: e.clientX, start: self.view.start, end: self.view.end };
+    });
+    window.addEventListener('mouseup', function () { self.drag = null; });
+    this.canvas.addEventListener('mouseleave', function () {
+      self.hover = null;
+      self.tip.style.display = 'none';
+      self.draw();
+    });
+    this.canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var rect = self.canvas.getBoundingClientRect();
+      var plotW = Math.max(1, rect.width - PAD.left - PAD.right);
+      var ratio = Math.min(1, Math.max(0, (e.clientX - rect.left - PAD.left) / plotW));
+      var span = self.view.end - self.view.start;
+      var n = self.opt.labels.length;
+      var newSpan = e.deltaY > 0 ? span * 1.2 : span / 1.2;
+      newSpan = Math.max(2, Math.min(n, newSpan));
+      var anchor = self.view.start + ratio * span;
+      var start = anchor - ratio * newSpan;
+      if (start < 0) { start = 0; }
+      if (start + newSpan > n) { start = n - newSpan; }
+      self.view = { start: start, end: start + newSpan };
+      self.draw();
+    }, { passive: false });
+  };
+
+  SelfChart.prototype._range = function () {
+    var s = Math.max(0, Math.floor(this.view.start));
+    var e = Math.min(this.opt.labels.length, Math.ceil(this.view.end));
+    var lo = Infinity, hi = -Infinity;
+    for (var i = s; i < e; i++) {
+      var v = this.opt.closes[i];
+      if (!finite(v)) continue;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (!finite(lo) || !finite(hi)) { lo = 0; hi = 1; }
+    if (lo === hi) { lo -= 1; hi += 1; }
+    var pad = (hi - lo) * 0.08;
+    return { lo: lo - pad, hi: hi + pad };
+  };
+
+  SelfChart.prototype.draw = function () {
+    var ctx = this.ctx;
+    var rect = this.el.getBoundingClientRect();
+    var w = Math.max(1, Math.floor(rect.width));
+    var h = Math.max(1, Math.floor(rect.height));
+    var dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    var labels = this.opt.labels;
+    var closes = this.opt.closes;
+    var n = labels.length;
+    var plotW = Math.max(1, w - PAD.left - PAD.right);
+    var plotH = Math.max(1, h - PAD.top - PAD.bottom);
+
+    ctx.fillStyle = '#333';
+    ctx.font = '15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(this.opt.title, w / 2, 20);
+
+    if (!n) {
+      ctx.fillStyle = '#888';
+      ctx.fillText('无可用图表数据', w / 2, h / 2);
+      return;
+    }
+
+    var range = this._range();
+    var v0 = this.view.start;
+    var v1 = this.view.end;
+    var span = Math.max(0.0001, v1 - v0);
+    var self = this;
+    function X(i) { return PAD.left + (i - v0) / span * plotW; }
+    function Y(v) { return PAD.top + (range.hi - v) / (range.hi - range.lo) * plotH; }
+
+    ctx.strokeStyle = '#e8e8e8';
+    ctx.fillStyle = '#888';
+    ctx.lineWidth = 1;
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (var g = 0; g <= 4; g++) {
+      var gy = PAD.top + plotH * g / 4;
+      ctx.beginPath();
+      ctx.moveTo(PAD.left, gy);
+      ctx.lineTo(PAD.left + plotW, gy);
+      ctx.stroke();
+      var gv = range.hi - (range.hi - range.lo) * g / 4;
+      ctx.fillText(yLabel(gv), PAD.left - 6, gy);
+    }
+
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    var step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / 70))));
+    for (var k = 0; k < n; k += step) {
+      var lx = X(k);
+      if (lx < PAD.left - 2 || lx > PAD.left + plotW + 2) continue;
+      ctx.save();
+      ctx.translate(lx - 4, PAD.top + plotH + 8);
+      ctx.rotate(-Math.PI / 6);
+      ctx.fillText(labels[k], 0, 0);
+      ctx.restore();
+    }
+
+    var started = false;
+    ctx.beginPath();
+    for (var i = 0; i < n; i++) {
+      var c = closes[i];
+      if (!finite(c)) { started = false; continue; }
+      var x = X(i), y = Y(c);
+      if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+    }
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#1677ff';
+    ctx.stroke();
+
+    ctx.beginPath();
+    started = false;
+    for (var i2 = 0; i2 < n; i2++) {
+      var c2 = closes[i2];
+      if (!finite(c2)) { started = false; continue; }
+      if (!started) { ctx.moveTo(X(i2), Y(c2)); started = true; } else { ctx.lineTo(X(i2), Y(c2)); }
+    }
+    if (n > 0) {
+      var lastValid = -1;
+      for (var j = n - 1; j >= 0; j--) { if (finite(closes[j])) { lastValid = j; break; } }
+      var firstValid = -1;
+      for (var j2 = 0; j2 < n; j2++) { if (finite(closes[j2])) { firstValid = j2; break; } }
+      if (firstValid >= 0 && lastValid >= 0) {
+        ctx.lineTo(X(lastValid), PAD.top + plotH);
+        ctx.lineTo(X(firstValid), PAD.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(22,119,255,0.06)';
+        ctx.fill();
+      }
+    }
+
+    function drawPoints(points, sell) {
+      if (!Array.isArray(points)) return;
+      for (var p = 0; p < points.length; p++) {
+        var item = points[p];
+        if (!Array.isArray(item) || item.length < 2 || !finite(item[1])) continue;
+        var idx = labels.indexOf(item[0]);
+        if (idx < 0) continue;
+        var px = X(idx), py = Y(item[1]);
+        ctx.fillStyle = sell ? '#ff4d4f' : '#52c41a';
+        ctx.beginPath();
+        if (sell) {
+          ctx.moveTo(px, py - 6);
+          ctx.lineTo(px + 6, py + 5);
+          ctx.lineTo(px - 6, py + 5);
+          ctx.closePath();
+        } else {
+          ctx.arc(px, py, 5, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
+    }
+    drawPoints(this.opt.buyPoints, false);
+    drawPoints(this.opt.sellPoints, true);
+
+    if (this.hover && !this.drag) {
+      var hx = this.hover.x - rect.left;
+      var hy = this.hover.y - rect.top;
+      if (hx >= PAD.left && hx <= PAD.left + plotW && hy >= PAD.top && hy <= PAD.top + plotH) {
+        var idx2 = Math.round(v0 + (hx - PAD.left) / plotW * span);
+        if (idx2 >= 0 && idx2 < n) {
+          ctx.strokeStyle = '#999';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(X(idx2), PAD.top);
+          ctx.lineTo(X(idx2), PAD.top + plotH);
+          ctx.moveTo(PAD.left, hy);
+          ctx.lineTo(PAD.left + plotW, hy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          var cv = closes[idx2];
+          var txt = labels[idx2] + (finite(cv) ? '  收盘 ' + cv.toLocaleString('zh-CN') : '  无数据');
+          this.tip.textContent = txt;
+          this.tip.style.display = 'block';
+          var tw = this.tip.offsetWidth || 120;
+          var left = Math.min(hx + 12, w - tw - 6);
+          if (left < 4) left = 4;
+          this.tip.style.left = left + 'px';
+          this.tip.style.top = Math.max(4, hy - 34) + 'px';
+        } else {
+          this.tip.style.display = 'none';
+        }
+      } else {
+        this.tip.style.display = 'none';
+      }
+    }
+  };
+
+  window.SelfChart = {
+    init: function (el) { return new SelfChart(el); },
+  };
+})();

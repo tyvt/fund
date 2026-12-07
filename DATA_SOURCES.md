@@ -172,11 +172,13 @@ StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 
 
 ---
 
-## 九、前端 CDN（回测 HTML 图表）
+## 九、回测 HTML 图表依赖
 
-| 资源 | 地址 | 用途 |
+回测折线图由 `web/chart_canvas.js` 纯 Canvas 自绘，内联进 HTML，不依赖任何外部 CDN。
+
+| 资源 | 位置 | 用途 |
 |------|------|------|
-| ECharts 5 | `https://cdn.bootcdn.net/ajax/libs/echarts/5.6.0/echarts.min.js` | `backtest_html.py`、`backtest_report.py` 内嵌图表 |
+| Canvas 自绘图表 | `web/chart_canvas.js` | `backtest_html.py` 生成的回测 HTML（折线/买卖点/tooltip/缩放平移） |
 
 ---
 

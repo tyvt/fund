@@ -403,6 +403,7 @@ def render_backtest_html(
     data_json = json.dumps(payload, ensure_ascii=False)
     advice_block = render_daily_advice_block(daily_sections)
     advice_engine_js = (Path(__file__).parent / "web" / "advice_engine.js").read_text(encoding="utf-8")
+    chart_canvas_js = (Path(__file__).parent / "web" / "chart_canvas.js").read_text(encoding="utf-8")
     page_title = title
     page_subtitle = subtitle or "买入标准：当前 config 阈值"
     options_html = "\n".join(
@@ -416,7 +417,6 @@ def render_backtest_html(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(page_title)}</title>
-  <script src="https://cdn.bootcdn.net/ajax/libs/echarts/5.6.0/echarts.min.js"></script>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -451,6 +451,7 @@ def render_backtest_html(
 <body>
   {advice_block}
   <script>{advice_engine_js}</script>
+  <script>{chart_canvas_js}</script>
   <div class="toolbar">
     <label>指数
       <select id="indexSelect">{options_html}</select>
@@ -474,7 +475,7 @@ def render_backtest_html(
   <div id="statsText" class="stats-text"></div>
   <div id="statsSample" class="stats-sample"></div>
   <div id="chart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；可拖拽下方滑块缩放，或使用日期筛选。</p>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
     const DEFAULT_CODE = {json.dumps(default_code)};
@@ -484,7 +485,7 @@ def render_backtest_html(
     const DEFAULT_PERIOD = 'all';
 
     const chartEl = document.getElementById('chart');
-    const chart = echarts.init(chartEl);
+    const chart = SelfChart.init(chartEl);
     const statsEl = document.getElementById('statsText');
     const statsSampleEl = document.getElementById('statsSample');
     const indexSelect = document.getElementById('indexSelect');
@@ -953,62 +954,12 @@ def render_backtest_html(
       if (statsSampleEl) statsSampleEl.textContent = sampleText;
 
       chart.setOption({{
-        title: {{
-          text: series.name + ' (' + code + ')',
-          left: 'center',
-          textStyle: {{ fontSize: 15 }},
-        }},
-        tooltip: {{
-          trigger: 'axis',
-          axisPointer: {{ type: 'cross' }},
-        }},
-        grid: {{ left: 56, right: 24, top: 72, bottom: 72 }},
-        dataZoom: [
-          {{ type: 'inside', start: 0, end: 100 }},
-          {{ type: 'slider', start: 0, end: 100, height: 22, bottom: 12 }},
-        ],
-        xAxis: {{
-          type: 'category',
-          data: chartData.labels,
-          boundaryGap: granularity !== 'day',
-          axisLabel: {{ rotate: granularity === 'day' ? 30 : 0, fontSize: 10 }},
-        }},
-        yAxis: {{
-          type: 'value',
-          scale: true,
-          axisLabel: {{
-            formatter: v => v >= 1000 ? (v/1000).toFixed(1) + 'k' : v,
-          }},
-        }},
-        series: [
-          {{
-            name: '收盘价',
-            type: 'line',
-            data: chartData.closes,
-            showSymbol: granularity !== 'day',
-            symbolSize: granularity === 'year' ? 8 : 6,
-            lineStyle: {{ width: 1.5, color: '#1677ff' }},
-            areaStyle: {{ color: 'rgba(22,119,255,0.06)' }},
-          }},
-          {{
-            name: '买入',
-            type: 'scatter',
-            data: chartData.buyPoints,
-            symbolSize: granularity === 'day' ? 10 : 12,
-            itemStyle: {{ color: '#52c41a' }},
-            z: 10,
-          }},
-          {{
-            name: '卖出',
-            type: 'scatter',
-            data: chartData.sellPoints,
-            symbolSize: granularity === 'day' ? 10 : 12,
-            symbol: 'triangle',
-            itemStyle: {{ color: '#ff4d4f' }},
-            z: 10,
-          }},
-        ],
-      }}, true);
+        title: series.name + ' (' + code + ')',
+        labels: chartData.labels,
+        closes: chartData.closes,
+        buyPoints: chartData.buyPoints,
+        sellPoints: chartData.sellPoints,
+      }});
 
     }}
 
