@@ -102,6 +102,8 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
                 True,
                 f"{gate['ladder_text']}；当前 {dd_mult:g}倍",
                 applicable=True,
+                show_if_buy=True,
+                mark_passed=dd_mult > 1,
             ),
         ]
         is_buy_b = buy_eval.get("is_buy", False)

@@ -125,14 +125,15 @@ def pct_text(value):
     return f"{float(value):.1f}%"
 
 
-def make_criterion(name, passed, detail, fail_reason=None, applicable=True):
-    """构造单条判定结果。"""
+def make_criterion(name, passed, detail, fail_reason=None, applicable=True, **extra):
+    """构造单条判定结果；extra 仅供展示层使用，不参与评分。"""
     return {
         "name": name,
         "passed": bool(passed),
         "detail": detail,
         "fail_reason": fail_reason,
         "applicable": applicable,
+        **extra,
     }
 
 
@@ -212,6 +213,8 @@ def append_signal_block(lines, signal_eval, module):
         lines.append(sell_line)
 
     for item in criteria:
+        if item.get("show_if_buy") and not signal_eval.get("is_buy", False):
+            continue
         rows = item.get("display_rows")
         if rows:
             for name, detail, passed in rows:
@@ -223,7 +226,8 @@ def append_signal_block(lines, signal_eval, module):
                 mark = MARK_PASS if passed else MARK_FAIL
                 lines.append(f"{mark} {name}: {detail}" if detail else f"{mark} {name}")
         else:
-            mark = MARK_PASS if item["passed"] else MARK_FAIL
+            mark_passed = item.get("mark_passed", item["passed"])
+            mark = MARK_PASS if mark_passed else MARK_FAIL
             lines.append(f"{mark} {item['name']}: {item['detail']}")
 
     hint = signal_eval.get("action_hint") or resolve_action_hint(signal, module)
