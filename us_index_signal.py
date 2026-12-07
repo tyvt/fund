@@ -70,7 +70,7 @@ def evaluate_signal(key: str, snapshot):
     recover_price = high * (1 - threshold) if high is not None else None
 
     if not valid:
-        detail = "近252日高点数据不足，暂缓定投（C3 趋势熔断）"
+        detail = "近252日高点数据不足，暂缓定投（趋势熔断）"
         fail_reason = "近252日高点数据不足，暂缓定投"
     else:
         parts = [f"距近252日高点 {pct_text(pct * 100)}（需≥{threshold * 100:.0f}%）"]
@@ -85,7 +85,7 @@ def evaluate_signal(key: str, snapshot):
         fail_reason = "收盘价高于近252日高点95%，触发趋势熔断停投"
 
     criterion = make_criterion(
-        "C3 趋势熔断（距近252日高点）",
+        "趋势熔断",
         is_buy,
         detail,
         fail_reason,
@@ -95,18 +95,16 @@ def evaluate_signal(key: str, snapshot):
     # 另挂 display_rows 供 append_signal_block 输出多条 ✓ 行，风格与其他卡片一致。
     if not valid:
         criterion["display_rows"] = [
-            ("C3 趋势熔断（距近252日高点）", "数据不足，暂缓定投", False),
+            ("趋势熔断", "数据不足，暂缓定投", False),
         ]
     else:
         rows = [
             (
-                "C3 趋势熔断（距近252日高点）",
+                "趋势熔断",
                 f"{pct_text(pct * 100)}（需≥{threshold * 100:.0f}%）",
                 is_buy,
             )
         ]
-        if close is not None:
-            rows.append(("收盘", format_index_price(close), True))
         if high is not None:
             rows.append(("近252日高点", format_index_price(high), True))
         if recover_price is not None:
@@ -117,7 +115,6 @@ def evaluate_signal(key: str, snapshot):
                     True,
                 )
             )
-        rows.append(("定投状态", "当前定投" if is_buy else "当前停投", is_buy))
         criterion["display_rows"] = rows
     signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
     return {

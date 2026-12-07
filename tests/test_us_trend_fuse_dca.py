@@ -61,17 +61,20 @@ def test_display_rows_render_as_multiple_card_conditions():
     assert len(result["criteria"]) == 1
     assert result["total"] == 1
     assert "当前定投" in criterion["detail"]
-    assert len(criterion["display_rows"]) == 5
+    assert len(criterion["display_rows"]) == 3
 
     section = format_section("ndx", snap, result)
     check_lines = [line for line in section["text"].splitlines() if line.startswith("✓")]
-    assert len(check_lines) == 5
+    assert len(check_lines) == 3
 
     conds = build_advice_by_code([section])["NDX"]["conditions"]
-    assert len(conds) == 5
-    assert conds[3]["name"] == "买入上限"
-    assert "收盘≤此价方可定投" in conds[3]["detail"]
-    assert conds[4]["name"] == "定投状态"
+    assert len(conds) == 3
+    assert conds[0]["name"] == "趋势熔断"
+    assert conds[0]["tip"] == "距近252日高点"
+    assert conds[1]["name"] == "近252日高点"
+    assert conds[2]["name"] == "买入上限"
+    assert "收盘≤此价方可定投" in conds[2]["detail"]
+    assert all("收盘" != c["name"] and "定投状态" != c["name"] for c in conds)
 
 
 def test_format_section_fixed_amount_and_no_old_gates():

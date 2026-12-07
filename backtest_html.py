@@ -46,6 +46,12 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .cond-ok .cond-mark { color: #16a34a; }
   #daily-advice .cond-fail .cond-mark { color: #dc2626; }
   #daily-advice .cond-name { flex: 0 0 auto; color: #333; font-weight: 600; }
+  #daily-advice .cond-info { flex: 0 0 auto; color: #888; font-size: 0.78rem;
+    cursor: help; border-bottom: 1px dotted #aaa; position: relative; }
+  #daily-advice .cond-info:hover::after { content: attr(data-tip);
+    position: absolute; left: -6px; top: 130%; z-index: 20; white-space: nowrap;
+    background: #333; color: #fff; padding: 4px 8px; border-radius: 4px;
+    font-size: 0.75rem; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
   #daily-advice .cond-detail { color: #666; word-break: break-all; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
@@ -70,6 +76,9 @@ _REASON_SIGNALS = {
 }
 _REALTIME_PRICE_RE = re.compile(r"实时\s+([\d,]+\.?\d*)")
 _CONDITION_LINE_RE = re.compile(r"^\s*([✓✗])\s+(.+)$")
+_CONDITION_TIPS = {
+    "趋势熔断": "距近252日高点",
+}
 
 
 def _parse_conditions(text):
@@ -85,11 +94,15 @@ def _parse_conditions(text):
             name, sep, detail = rest.partition("：")
         if not sep:
             name, detail = rest, ""
-        conditions.append({
+        cond = {
             "name": name.strip(),
             "passed": mark == "✓",
             "detail": detail.strip(),
-        })
+        }
+        tip = _CONDITION_TIPS.get(cond["name"])
+        if tip:
+            cond["tip"] = tip
+        conditions.append(cond)
     return conditions
 
 
@@ -1028,9 +1041,11 @@ def render_backtest_html(
         const mark = ok ? '✓' : '✗';
         const name = escapeHtml(c.name || '');
         const detail = escapeHtml(c.detail || '');
+        const tip = c.tip ? escapeHtml(c.tip) : '';
         return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
           + `<span class="cond-mark">${{mark}}</span>`
           + `<span class="cond-name">${{name}}</span>`
+          + (tip ? `<span class="cond-info" title="${{tip}}" data-tip="${{tip}}">ⓘ</span>` : '')
           + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
           + `</li>`;
       }}).join('');
