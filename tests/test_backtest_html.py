@@ -136,6 +136,18 @@ def test_refresh_interval_and_label():
     assert "isTradingTime" in html
 
 
+def test_default_period_is_ytd():
+    html = _rendered_html()
+    # 默认区间为"当年"：下拉选中 ytd，all 不再带 selected
+    assert "<option value=\"all\">全量</option>" in html
+    assert "<option value=\"ytd\" selected>当年</option>" in html
+    assert "const DEFAULT_PERIOD = 'ytd';" in html
+    # 默认起始为当年 1/1（空数据兜底亦为当年 1/1）
+    m = re.search(r"const DEFAULT_START = \"(\d{4}-01-01)\";", html)
+    assert m, f"默认起始不是当年 1/1：{html[html.find('const DEFAULT_START'):html.find('const DEFAULT_START')+80]}"
+    assert m.group(1).endswith("-01-01")
+
+
 def _extract_is_trading_time(html):
     m = re.search(r"function isTradingTime\(now\) \{.*?\n    \}", html, re.S)
     assert m, "未找到 isTradingTime 函数"

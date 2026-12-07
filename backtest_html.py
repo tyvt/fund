@@ -398,8 +398,11 @@ def render_backtest_html(
         {d for s in payload.values() for d in s["dates"] if d}
     )
     today = date.today()
-    default_filter_start = all_dates[0] if all_dates else today.isoformat()
     default_filter_end = all_dates[-1] if all_dates else today.isoformat()
+    default_filter_start = (
+        default_filter_end[:4] + '-01-01'
+        if all_dates else today.replace(month=1, day=1).isoformat()
+    )
 
     data_json = json.dumps(payload, ensure_ascii=False)
     advice_block = render_daily_advice_block(daily_sections)
@@ -459,8 +462,8 @@ def render_backtest_html(
     </label>
     <label>区间
       <select id="periodSelect">
-        <option value="all" selected>全量</option>
-        <option value="ytd">当年</option>
+        <option value="all">全量</option>
+        <option value="ytd" selected>当年</option>
         <option value="1y">近一年</option>
         <option value="3y">近三年</option>
         <option value="5y">近五年</option>
@@ -483,7 +486,7 @@ def render_backtest_html(
     const DEFAULT_START = {json.dumps(default_filter_start)};
     const DEFAULT_END = {json.dumps(default_filter_end)};
     const DEFAULT_GRANULARITY = 'day';
-    const DEFAULT_PERIOD = 'all';
+    const DEFAULT_PERIOD = 'ytd';
 
     const chartEl = document.getElementById('chart');
     const chart = SelfChart.init(chartEl);
