@@ -392,6 +392,37 @@ def _extreme_field(row, key):
         return getattr(row, key, None)
 
 
+def _pe_pct_value(value):
+    """把分位值规整成 float；None / 非法 / NaN 一律视为缺失（返回 None）。"""
+    if value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if num != num:  # NaN
+        return None
+    return num
+
+
+def pe_clear_sell_hit(market_pct, self_pct, threshold_pct, enabled):
+    """PE 分位清仓判定：市场与自身分位为「或」关系，严格大于阈值即触发。
+
+    缺失项忽略：只有一项有效时按该项判定；两项都缺失（None/NaN/非法）才不触发。
+    不依赖持仓成本/浮盈。返回 ``(bool, reason|None)``，reason 区分触发来源。
+    """
+    if not enabled:
+        return False, None
+    threshold = float(threshold_pct)
+    market = _pe_pct_value(market_pct)
+    own = _pe_pct_value(self_pct)
+    if market is not None and market > threshold:
+        return True, "全指PE分位>%.0f%%清仓" % threshold
+    if own is not None and own > threshold:
+        return True, "自身PE分位>%.0f%%清仓" % threshold
+    return False, None
+
+
 class ExtremeSellTracker:
     """双创分层极值止盈：估值+浮盈卖一半，极端估值或 A 后回撤清仓。
 

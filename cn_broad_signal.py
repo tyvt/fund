@@ -4,7 +4,12 @@ import numpy as np
 import pandas as pd
 
 from buy_amount_config import enrich_signal_buy_amount
-from config import cn_broad_sell_enabled, get_cn_broad_signal_config
+from config import (
+    DUAL_PE_CLEAR_SELL_ENABLED,
+    DUAL_PE_CLEAR_SELL_PCT,
+    cn_broad_sell_enabled,
+    get_cn_broad_signal_config,
+)
 from drop_to_buy import (
     cn_broad_drop_to_buy,
     cn_broad_sell_trigger,
@@ -23,6 +28,7 @@ from price_position import (
     price_position_ok,
     year_range_ok,
 )
+from sell_trailing import pe_clear_sell_hit
 from signal_format import (
     SIGNAL_BUY,
     SIGNAL_HOLD,
@@ -64,6 +70,15 @@ def _cn_broad_extreme_tracker(index_code, cfg):
 
 def cn_broad_valuation_sell_fn(index_code, snapshot):
     """回测估值卖点：返回 ``{"is_sell", "fraction", "reason"}``。"""
+    if cn_broad_sell_enabled(index_code):
+        pe_hit, pe_reason = pe_clear_sell_hit(
+            snapshot.get("market_pe_percentile"),
+            snapshot.get("pe_percentile"),
+            DUAL_PE_CLEAR_SELL_PCT,
+            DUAL_PE_CLEAR_SELL_ENABLED,
+        )
+        if pe_hit:
+            return {"is_sell": True, "fraction": 1.0, "reason": pe_reason}
     cfg = get_cn_broad_signal_config(index_code)
     if not cfg.get("sell_extreme_enabled"):
         return {"is_sell": False, "fraction": 0.0, "reason": None}
@@ -80,6 +95,27 @@ def evaluate_cn_broad_sell(snapshot):
             "is_sell": False,
             "sell_criteria": [],
             "sell_summary": None,
+        }
+
+    pe_hit, pe_reason = pe_clear_sell_hit(
+        snapshot.get("market_pe_percentile"),
+        snapshot.get("pe_percentile"),
+        DUAL_PE_CLEAR_SELL_PCT,
+        DUAL_PE_CLEAR_SELL_ENABLED,
+    )
+    if pe_hit:
+        sell_criteria = [
+            make_criterion(
+                "PE分位清仓卖出",
+                True,
+                pe_reason,
+                applicable=True,
+            )
+        ]
+        return {
+            "is_sell": True,
+            "sell_criteria": sell_criteria,
+            "sell_summary": f"触发卖出: {pe_reason}",
         }
 
     cfg = get_cn_broad_signal_config(index_code)

@@ -13,6 +13,10 @@ US_INDEX_SELL_ENABLED = _env_bool("US_INDEX_SELL_ENABLED", True)
 SELL_REBUY_GATE_ENABLED = _env_bool("SELL_REBUY_GATE_ENABLED", False)
 SELL_REBUY_MAX_GAIN_PCT = _env_float("SELL_REBUY_MAX_GAIN_PCT", 0.30)
 
+# --- 双创 PE 分位清仓卖出（最高优先级，市场/自身「或」关系，双创共用阈值）---
+DUAL_PE_CLEAR_SELL_ENABLED = _env_bool("DUAL_PE_CLEAR_SELL_ENABLED", True)
+DUAL_PE_CLEAR_SELL_PCT = _env_float("DUAL_PE_CLEAR_SELL_PCT", 90.0)
+
 
 def cn_broad_sell_enabled(index_code):
     """单只 A 股宽基是否启用卖出逻辑。"""

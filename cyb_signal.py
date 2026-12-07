@@ -18,6 +18,8 @@ from config import (
     CYB_SELL_EXTREME_PE_SPLIT_PCT,
     CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT,
     CYB_SELL_STAGES,
+    DUAL_PE_CLEAR_SELL_ENABLED,
+    DUAL_PE_CLEAR_SELL_PCT,
     SELL_REBUY_GATE_ENABLED,
     SELL_REBUY_MAX_GAIN_PCT,
 )
@@ -34,6 +36,7 @@ from price_position import (
 )
 from sell_trailing import (
     ExtremeSellTracker,
+    pe_clear_sell_hit,
     rebuy_allowed_after_take_profit,
     trailing_sell_hit,
 )
@@ -80,6 +83,15 @@ def cyb_valuation_sell_decision(snapshot):
     if not CYB_SELL_ENABLED:
         return False, []
 
+    pe_hit, pe_reason = pe_clear_sell_hit(
+        _snapshot_first(snapshot, "market_pe_percentile"),
+        _snapshot_first(snapshot, "pe_percentile"),
+        DUAL_PE_CLEAR_SELL_PCT,
+        DUAL_PE_CLEAR_SELL_ENABLED,
+    )
+    if pe_hit:
+        return True, [pe_reason]
+
     result = _CYB_EXTREME_TRACKER(snapshot)
     if result["is_sell"]:
         return True, [result["reason"]]
@@ -109,6 +121,14 @@ def cyb_valuation_sell_fn(snapshot):
     """
     if not CYB_SELL_ENABLED:
         return {"is_sell": False, "fraction": 0.0, "reason": None}
+    pe_hit, pe_reason = pe_clear_sell_hit(
+        _snapshot_first(snapshot, "market_pe_percentile"),
+        _snapshot_first(snapshot, "pe_percentile"),
+        DUAL_PE_CLEAR_SELL_PCT,
+        DUAL_PE_CLEAR_SELL_ENABLED,
+    )
+    if pe_hit:
+        return {"is_sell": True, "fraction": 1.0, "reason": pe_reason}
     return _CYB_EXTREME_TRACKER(snapshot)
 
 
