@@ -186,6 +186,10 @@ DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
+# 价格位置闸门（2026-12-07 锁定）：三指数统一，0-1 小数尺度，回撤不足即停投。
+DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
+    ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
+)
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
 
 # 严格 > 阈值才加码，与回测 ladder_mult 口径一致。
@@ -244,6 +248,7 @@ def describe_dividend_b_gate(index_code):
         "mode": "B",
         "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
         "pe_ceil": DIVIDEND_B_STOP_PE_PCT_CEIL,
+        "pct_below_high_floor": DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH,
         "ladder": ladder,
         "ladder_text": ladder_text,
     }

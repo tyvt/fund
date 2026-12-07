@@ -11,35 +11,39 @@ from signal_format import SIGNAL_BUY, append_signal_block
 DIVIDEND_CODES = ("H30269", "000922", "930955")
 
 
+PRICE_OK = 0.25  # 距252日高点回撤 25%，满足统一 10% 价格闸门
+
+
 def test_b_gate_buy_normal():
-    """分位未越界 -> 买入（每日定投口径）。"""
+    """分位未越界 + 价格回撤达标 -> 买入（每日定投口径）。"""
     for code in DIVIDEND_CODES:
-        assert is_buy_signal(0.03, 45.0, 30.0, code) is True
+        assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=PRICE_OK) is True
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_b_gate_stop_spread_low(code):
     """spread_percentile < 20 停投。"""
-    assert is_buy_signal(0.03, 19.9, 30.0, code) is False
+    assert is_buy_signal(0.03, 19.9, 30.0, code, pct_below_high=PRICE_OK) is False
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_b_gate_stop_pe_high(code):
     """pe_percentile > 90 停投。"""
-    assert is_buy_signal(0.03, 45.0, 90.1, code) is False
+    assert is_buy_signal(0.03, 45.0, 90.1, code, pct_below_high=PRICE_OK) is False
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_b_gate_nan_not_trigger(monkeypatch, code):
-    """NaN 视为不触发（与回测 stop_b 口径一致）。"""
-    assert is_buy_signal(0.03, float("nan"), 30.0, code) is True
-    assert is_buy_signal(0.03, 45.0, float("nan"), code) is True
-    assert is_buy_signal(0.03, float("nan"), float("nan"), code) is True
+    """分位 NaN 视为不触发（与回测 stop_b 口径一致）；价格 NaN 停投。"""
+    assert is_buy_signal(0.03, float("nan"), 30.0, code, pct_below_high=PRICE_OK) is True
+    assert is_buy_signal(0.03, 45.0, float("nan"), code, pct_below_high=PRICE_OK) is True
+    assert is_buy_signal(0.03, float("nan"), float("nan"), code, pct_below_high=PRICE_OK) is True
+    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=float("nan")) is False
 
 
 def test_b_gate_ignores_spread_absolute():
     """B 规则不看利差绝对值/整组 veto 条件：spread 很小也不因 veto 拒买。"""
-    assert is_buy_signal(0.0001, 45.0, 30.0, "H30269") is True
+    assert is_buy_signal(0.0001, 45.0, 30.0, "H30269", pct_below_high=PRICE_OK) is True
 
 
 def test_non_dividend_index_uses_veto():
@@ -60,7 +64,7 @@ def test_veto_mode_override(monkeypatch):
 def _eval(code, spread_pct, pe_pct, pct_below_high=None, is_buy=None):
     """构造 build_dividend_signal_eval 所需的 buy_eval 并求值。"""
     if is_buy is None:
-        is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code)
+        is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code, pct_below_high=pct_below_high)
     buy_eval = {"is_buy": is_buy, "pct_below_high": pct_below_high}
     return build_dividend_signal_eval(code, buy_eval, 0.03, spread_pct, pe_pct)
 
@@ -75,11 +79,12 @@ def test_panel_b_criteria_names_and_constants(code):
     gate = describe_dividend_b_gate(code)
     assert gate["mode"] == "B"
     result = _eval(code, 45.0, 30.0, pct_below_high=0.25)
-    assert _names(result) == ["利差分位", "PE 分位", "回撤加码"]
+    assert _names(result) == ["利差分位", "PE 分位", "价格回撤", "回撤加码"]
     joined = " ".join(c["detail"] for c in result["criteria"])
     assert "近10年" not in joined
     assert f"≥{gate['spread_floor']:.0f}%" in joined
     assert f"≤{gate['pe_ceil']:.0f}%" in joined
+    assert f"≥{gate['pct_below_high_floor']:.0%}" in joined
     assert gate["ladder_text"] in joined
     assert "3倍" in joined or "2倍" in joined
 
@@ -109,8 +114,8 @@ def test_panel_ladder_text_matches_config(code):
 )
 def test_panel_criteria_pass_matches_is_buy(code, spread_pct, pe_pct):
     """criteria 的 pass/fail 与 is_buy_signal 对同一行判定严格一致。"""
-    is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code)
-    result = _eval(code, spread_pct, pe_pct, is_buy=is_buy)
+    is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code, pct_below_high=PRICE_OK)
+    result = _eval(code, spread_pct, pe_pct, pct_below_high=PRICE_OK, is_buy=is_buy)
     # NaN 分位视为不触发（applicable=False），不计入 pass/fail
     relevant = [
         c for c in result["criteria"]
@@ -168,7 +173,7 @@ def test_addon_row_hidden_when_not_buying():
 
 def test_addon_row_failed_at_one_multiplier_when_buying():
     """买入且 1 倍（未加码）：渲染为 ✗。"""
-    result = _eval("H30269", 45.0, 30.0, pct_below_high=0.05)
+    result = _eval("H30269", 45.0, 30.0, pct_below_high=0.10)
     assert result["is_buy"] is True
     line = _addon_line(_rendered_lines(result))
     assert line.startswith("✗ 回撤加码")
@@ -192,7 +197,48 @@ def test_addon_display_fields_do_not_change_score_or_signal():
         for c in result["criteria"]
     ]
     applicable = [c for c in base_criteria if c.get("applicable", True)]
-    assert sum(1 for c in applicable if c["passed"]) == 3
-    assert len(applicable) == 3
+    assert sum(1 for c in applicable if c["passed"]) == 4
+    assert len(applicable) == 4
     assert result["is_buy"] is True
     assert result["signal_short"] == SIGNAL_BUY
+
+
+# --- 价格位置闸门（三指数统一回撤≥10%）---
+
+
+@pytest.mark.parametrize("code", DIVIDEND_CODES)
+def test_price_gate_stop_below_floor(code):
+    """回撤不足 10% 停投（三指数统一，不差异化）。"""
+    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=0.099) is False
+    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=0.0) is False
+
+
+@pytest.mark.parametrize("code", DIVIDEND_CODES)
+def test_price_gate_buy_at_and_above_floor(code):
+    """回撤恰好 10% 及更深放行。"""
+    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=0.10) is True
+    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=0.20) is True
+
+
+def test_price_gate_missing_field_stops():
+    """未提供 pct_below_high（None）视为停投，避免无价格数据时误买。"""
+    for code in DIVIDEND_CODES:
+        assert is_buy_signal(0.03, 45.0, 30.0, code) is False
+
+
+def test_price_gate_config_single_source():
+    """describe 暴露统一 floor，三指数同值 0.10。"""
+    from config import DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
+
+    assert DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH == 0.10
+    for code in DIVIDEND_CODES:
+        assert describe_dividend_b_gate(code)["pct_below_high_floor"] == 0.10
+
+
+def test_price_gate_panel_criterion_and_failed_summary():
+    """面板价格回撤条目与 is_buy 一致，停投时进入未达标项。"""
+    result = _eval("H30269", 45.0, 30.0, pct_below_high=0.05)
+    assert result["is_buy"] is False
+    price_item = next(c for c in result["criteria"] if c["name"] == "价格回撤")
+    assert price_item["passed"] is False
+    assert "价格回撤" in result["summary"]

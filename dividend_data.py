@@ -235,7 +235,8 @@ def is_buy_signal(
     """买入条件须全部满足（阈值按指数读取）。
 
     B 闸门仅对红利三指数生效：spread_percentile<20 或 pe_percentile>90 停投，
-    NaN 视为不触发（与回测 stop_b 口径一致）；其余指数/模式走 veto 旧逻辑。
+    pct_below_high<10% 停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
+    其余指数/模式走 veto 旧逻辑。
     """
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] == "B":
@@ -249,7 +250,12 @@ def is_buy_signal(
             and not pd.isna(pe_percentile)
             and pe_percentile > gate["pe_ceil"]
         )
-        return not (sp_stop or pe_stop)
+        price_stop = (
+            pct_below_high is None
+            or pd.isna(pct_below_high)
+            or float(pct_below_high) < gate["pct_below_high_floor"]
+        )
+        return not (sp_stop or pe_stop or price_stop)
 
     if spread is None:
         return False

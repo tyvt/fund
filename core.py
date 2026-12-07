@@ -74,6 +74,9 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         spread_ok_b = spread_valid and spread_pct >= gate["spread_floor"]
         pe_ok_b = pe_valid and pe_pct <= gate["pe_ceil"]
         dd_mult = drawdown_amount_multiplier(buy_eval.get("pct_below_high"), index_code)
+        price_below = buy_eval.get("pct_below_high")
+        price_valid = price_below is not None and not pd.isna(price_below)
+        price_ok_b = price_valid and float(price_below) >= gate["pct_below_high_floor"]
         b_criteria = [
             make_criterion(
                 "利差分位",
@@ -96,6 +99,17 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
                 ),
                 "PE 分位高于闸门上限",
                 applicable=pe_valid,
+            ),
+            make_criterion(
+                "价格回撤",
+                price_ok_b,
+                (
+                    f"{float(price_below):.1%}（需≥{gate['pct_below_high_floor']:.0%}）"
+                    if price_valid
+                    else "—（NaN 停投）"
+                ),
+                "距252日高点回撤不足",
+                applicable=price_valid,
             ),
             make_criterion(
                 "回撤加码",
