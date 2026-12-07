@@ -77,7 +77,8 @@ _REASON_SIGNALS = {
 _REALTIME_PRICE_RE = re.compile(r"实时\s+([\d,]+\.?\d*)")
 _CONDITION_LINE_RE = re.compile(r"^\s*([✓✗])\s+(.+)$")
 _CONDITION_TIPS = {
-    "趋势熔断": "距近252日高点",
+    # 纯规则说明，不复读卡片已展示的回撤/收盘/高点/买入上限等数值。
+    "趋势熔断": "距近252日高点回撤达标即可定投（收盘低于买入上限）",
 }
 
 
@@ -995,7 +996,7 @@ def render_backtest_html(
         return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
           + `<span class="cond-mark">${{mark}}</span>`
           + `<span class="cond-name">${{name}}</span>`
-          + (tip ? `<span class="cond-info" title="${{tip}}" data-tip="${{tip}}">ⓘ</span>` : '')
+          + (tip ? `<span class="cond-info" data-tip="${{tip}}">ⓘ</span>` : '')
           + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
           + `</li>`;
       }}).join('');

@@ -64,8 +64,12 @@
     var high = Number(rc.high);
     var low = Number(rc.low);
     var threshold = Number(rc.threshold);
-    if (!isFinite(threshold)) threshold = Number(state.config.US_TREND_STOP_NEAR_HIGH_PCT);
-    if (!isFinite(threshold)) threshold = 0.05;
+    // null/空串 → Number 得 0 且 isFinite(0)=true，必须显式挡掉，否则阈值被 0 覆盖
+    // （回显百分号归一、买入上限被算成高点本身）。
+    if (rc.threshold == null || rc.threshold === '' || !isFinite(threshold)) {
+      threshold = Number(state.config.US_TREND_STOP_NEAR_HIGH_PCT);
+    }
+    if (!isFinite(threshold) || threshold <= 0) threshold = 0.05;
     var lookback = Number(rc.lookback) || 252;
 
     if (kind === 'low') {
@@ -75,27 +79,26 @@
       // 这里用 detail 中「买入需≤X」的数值，保证与 Python 口径一致。
       var ceil = extractCeil(entry.detail);
       out.passed = ceil != null ? live <= ceil : above <= 0.07;
-      out.detail = '收盘 ' + fmtPrice(live) + '（近' + lookback + '日低 ' + fmtPrice(low) +
-        '，买入需≤' + fmtPrice(ceil) + '）';
+      out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
+        '（买入需≤' + fmtPrice(ceil) + '）';
     } else if (kind === 'high') {
       if (!isFinite(high) || high <= 0) return out;
       var ceilH = extractCeil(entry.detail);
       out.passed = ceilH != null ? live <= ceilH : (1 - live / high) >= 0.1;
-      out.detail = '收盘 ' + fmtPrice(live) + '（近' + lookback + '日高 ' + fmtPrice(high) +
-        '，买入需≤' + fmtPrice(ceilH) + '）';
+      out.detail = '近' + lookback + '日高 ' + fmtPrice(high) +
+        '（买入需≤' + fmtPrice(ceilH) + '）';
     } else if (kind === 'range') {
       var ceilR = extractCeil(entry.detail);
       out.passed = ceilR != null ? live <= ceilR : out.passed;
-      out.detail = '收盘 ' + fmtPrice(live) + '（区间 ' + fmtPrice(low) + '–' + fmtPrice(high) +
-        '，买入需≤' + fmtPrice(ceilR) + '）';
+      out.detail = '区间 ' + fmtPrice(low) + '–' + fmtPrice(high) +
+        '（买入需≤' + fmtPrice(ceilR) + '）';
     } else if (kind === 'trend') {
       if (!isFinite(high) || high <= 0) return out;
       var below = 1 - live / high;
       out.passed = below >= threshold;
-      var recover = high * (1 - threshold);
-      out.detail = '距近252日高点 ' + pctText(below * 100) + '（需≥' + (threshold * 100).toFixed(0) +
-        '%）；收盘 ' + fmtPrice(live) + '；近252日高点 ' + fmtPrice(high) +
-        '；买入上限 ' + fmtPrice(recover) + '（收盘≤此价方可定投）；' + (out.passed ? '当前定投' : '当前停投');
+      // 只回显回撤读数与阈值；收盘价卡片头部已有、高点/买入上限由独立 detail 行展示，
+      // 不再在此重复拼接，避免阈值归一错值与买入上限错显。
+      out.detail = pctText(below * 100) + '（需≥' + (threshold * 100).toFixed(0) + '%）';
     }
     return out;
   }
@@ -172,7 +175,7 @@
       return '<li class="cond-row ' + (ok ? 'cond-ok' : 'cond-fail') + '">' +
         '<span class="cond-mark">' + (ok ? '✓' : '✗') + '</span>' +
         '<span class="cond-name">' + esc(c.name) + '</span>' +
-        (c.tip ? '<span class="cond-info" title="' + esc(c.tip) + '">ⓘ</span>' : '') +
+        (c.tip ? '<span class="cond-info" data-tip="' + esc(c.tip) + '">ⓘ</span>' : '') +
         '<span class="cond-detail">' + esc(c.detail) + '</span></li>';
     }).join('');
     host.innerHTML = '<article class="advice-card ' + (data.signalClass || 'sig-hold') + '">' +

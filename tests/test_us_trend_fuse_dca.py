@@ -43,12 +43,14 @@ def test_single_criterion_and_recovery_line():
     assert len(result["criteria"]) == 1
     assert result["total"] == 1
     detail = result["criteria"][0]["detail"]
-    assert "当前停投" in detail
+    # 定投状态由卡片信号标签表达，detail 不再重复“当前定投/当前停投”。
+    assert "当前停投" not in detail
+    assert "当前定投" not in detail
     assert "3.0%" in detail
     assert result["trend_fuse_recover_price"] == 21000.0 * 0.95
 
     buying = evaluate_signal("ndx", _snapshot(0.06))
-    assert "当前定投" in buying["criteria"][0]["detail"]
+    assert "当前定投" not in buying["criteria"][0]["detail"]
 
 
 def test_display_rows_render_as_multiple_card_conditions():
@@ -57,23 +59,23 @@ def test_display_rows_render_as_multiple_card_conditions():
     snap = _snapshot(0.06)
     result = evaluate_signal("ndx", snap)
     criterion = result["criteria"][0]
-    # 判定结构与 detail 原文保持不变
+    # 判定结构不变；卡片只展示趋势熔断回撤 + 买入上限两行（高点不再单独成行）。
     assert len(result["criteria"]) == 1
     assert result["total"] == 1
-    assert "当前定投" in criterion["detail"]
-    assert len(criterion["display_rows"]) == 3
+    assert "当前定投" not in criterion["detail"]
+    assert len(criterion["display_rows"]) == 2
 
     section = format_section("ndx", snap, result)
     check_lines = [line for line in section["text"].splitlines() if line.startswith("✓")]
-    assert len(check_lines) == 3
+    assert len(check_lines) == 2
 
     conds = build_advice_by_code([section])["NDX"]["conditions"]
-    assert len(conds) == 3
+    assert len(conds) == 2
     assert conds[0]["name"] == "趋势熔断"
-    assert conds[0]["tip"] == "距近252日高点"
-    assert conds[1]["name"] == "近252日高点"
-    assert conds[2]["name"] == "买入上限"
-    assert "收盘≤此价方可定投" in conds[2]["detail"]
+    assert "距近252日高点" in conds[0]["tip"]
+    assert conds[1]["name"] == "买入上限"
+    assert "收盘≤此价方可定投" in conds[1]["detail"]
+    assert "19,950.00" in conds[1]["detail"]
     assert all("收盘" != c["name"] and "定投状态" != c["name"] for c in conds)
 
 
