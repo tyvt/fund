@@ -33,6 +33,93 @@ from signal_format import (
 )
 
 
+def build_intraday_warning(buy_eval, gate):
+    """红利 B 闸门的盘中预警：判定仍以日频收盘为准，此处仅供参考。
+
+    利差分位 / PE 分位取 T-1 日频值；价格回撤取实时价推演的 pct_below_high_live。
+    """
+    import pandas as pd
+
+    from config.signal import INTRADAY_WARNING_ENABLED
+
+    if not INTRADAY_WARNING_ENABLED:
+        return None
+
+    price_live = buy_eval.get("pct_below_high_live")
+    price_valid = price_live is not None and not pd.isna(price_live)
+    if buy_eval.get("live_price") and not price_valid:
+        price_text = "—（盘中暂无）"
+        price_ok = False
+    elif price_valid:
+        price_text = (
+            f"{float(price_live):.1%}（需≥{gate['pct_below_high_floor']:.0%}，盘中推演）"
+        )
+        price_ok = float(price_live) >= gate["pct_below_high_floor"]
+    else:
+        return None
+
+    spread_pct = buy_eval.get("spread_percentile")
+    pe_pct = buy_eval.get("pe_percentile")
+    spread_valid = spread_pct is not None and not pd.isna(spread_pct)
+    pe_valid = pe_pct is not None and not pd.isna(pe_pct)
+    spread_ok = spread_valid and float(spread_pct) >= gate["spread_floor"]
+    pe_ok = pe_valid and float(pe_pct) <= gate["pe_ceil"]
+
+    rows = [
+        {
+            "name": "利差分位",
+            "passed": spread_ok,
+            "detail": (
+                f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%，T-1 日频）"
+                if spread_valid
+                else "—（T-1 日频缺失）"
+            ),
+        },
+        {
+            "name": "PE 分位",
+            "passed": pe_ok,
+            "detail": (
+                f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%，T-1 日频）"
+                if pe_valid
+                else "—（T-1 日频缺失）"
+            ),
+        },
+        {
+            "name": "价格回撤",
+            "passed": price_ok,
+            "detail": price_text,
+        },
+    ]
+    all_ok = spread_ok and pe_ok and price_ok
+    conclusion = (
+        "盘中三项同时满足，仍需收盘确认后执行"
+        if all_ok
+        else f"盘中未达标: {'、'.join(r['name'] for r in rows if not r['passed'])}"
+    )
+    return {
+        "rows": rows,
+        "conclusion": conclusion,
+        "note": "盘中满足、收盘可能回落，判定以日频收盘口径为准",
+    }
+
+
+def format_intraday_warning(intraday_warning) -> list[str]:
+    """盘中预警段落文本。"""
+    if not intraday_warning:
+        return []
+    from signal_format import MARK_FAIL, MARK_PASS
+
+    lines = ["盘中预警（仅供参考）"]
+    for row in intraday_warning.get("rows") or []:
+        mark = MARK_PASS if row.get("passed") else MARK_FAIL
+        lines.append(f"{mark} {row['name']}: {row['detail']}")
+    lines.append(f"- 结论：{intraday_warning.get('conclusion')}")
+    note = intraday_warning.get("note")
+    if note:
+        lines.append(f"- 提示：{note}")
+    return lines
+
+
 def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct):
     from config import (
         DIVIDEND_BUY_MAX_YIELD_SPIKE,
@@ -66,6 +153,15 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] == "B":
         import pandas as pd
+
+        # 旧逻辑（非 B 模式）按实时价重算价格位置类字段；B 模式不覆盖，
+        # 判定必须保持日频收盘口径。
+        for legacy_key in ("pct_above_low", "year_range_position"):
+            live_val = buy_eval.get(f"{legacy_key}_live")
+            if live_val is not None:
+                buy_eval[legacy_key] = live_val
+        if buy_eval.get("live_close") is not None:
+            buy_eval["close"] = buy_eval["live_close"]
 
         spread_valid = spread_pct is not None and not pd.isna(spread_pct)
         pe_valid = pe_pct is not None and not pd.isna(pe_pct)
@@ -123,6 +219,7 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
             "criteria": b_criteria,
             "summary": summary_b,
             "is_buy": is_buy_b,
+            "intraday_warning": build_intraday_warning(buy_eval, gate),
         }
 
     buy_criteria = [
@@ -330,7 +427,9 @@ def build_index_section(
     from signal_enrich import build_section_dict, enrich_signal_eval
 
     def _div_buy_eval_fn(snap):
-        return {"is_buy": is_buy_signal_row(snap, index_code)}
+        # 判定只认日频键：剔除任何 _live 后缀的盘中推演值。
+        daily = {k: v for k, v in snap.items() if not str(k).endswith("_live")}
+        return {"is_buy": is_buy_signal_row(daily, index_code)}
 
     signal_eval = enrich_signal_eval(
         buy_eval,
@@ -356,6 +455,7 @@ def build_index_section(
         meta_line,
     ]
     append_signal_block(lines, signal_eval, "dividend")
+    lines.extend(format_intraday_warning(signal_eval.get("intraday_warning")))
     log_fetch_done(
         index_name,
         code=index_code,

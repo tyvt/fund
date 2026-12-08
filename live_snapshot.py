@@ -115,14 +115,14 @@ def apply_live_quote(
     prev_close = float(out.get("close") or panel_copy.iloc[idx][close_col])
     live_close = float(quote.price)
 
-    panel_copy.at[panel_copy.index[idx], close_col] = live_close
-    out["panel"] = panel_copy
+    out["live_close"] = live_close
     out["close_prev"] = (
         float(quote.prev_close)
         if quote.prev_close and quote.prev_close > 0
         else prev_close
     )
-    out["close"] = live_close
+    # 判定字段（close / pct_below_high）始终保持日频收盘口径，
+    # 盘中推演值只写 _live 后缀键，供盘中预警段单独读取。
     out["live_price"] = True
     out["live_quote_time"] = quote.quote_time
     if out["close_prev"] > 0:
@@ -134,13 +134,13 @@ def apply_live_quote(
     high_lb = cfg["high_lookback_days"]
     range_lb = cfg["range_lookback_days"]
 
-    out["pct_above_low"] = pct_above_low_for_simulated_close(
+    out["pct_above_low_live"] = pct_above_low_for_simulated_close(
         panel_copy, idx, live_close, low_lb, close_col=close_col
     )
-    out["pct_below_high"] = pct_below_high_for_simulated_close(
+    out["pct_below_high_live"] = pct_below_high_for_simulated_close(
         panel_copy, idx, live_close, high_lb, close_col=close_col
     )
-    out["year_range_position"] = range_position_for_simulated_close(
+    out["year_range_position_live"] = range_position_for_simulated_close(
         panel_copy, idx, live_close, range_lb, close_col=close_col
     )
 
@@ -169,7 +169,9 @@ def apply_live_quote(
     out["lookback_high_price"] = high_price
     out["range_low_price"] = range_low
     out["range_high_price"] = range_high
-    out.update(row_price_position_fields(out))
+    # setdefault：不从行里回灌 close 等日频判定字段。
+    for key, value in row_price_position_fields(out).items():
+        out.setdefault(key, value)
     return out
 
 
