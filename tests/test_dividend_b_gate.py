@@ -5,7 +5,6 @@ import pytest
 from config import describe_dividend_b_gate
 from core import build_dividend_signal_eval
 from dividend_data import is_buy_signal
-from signal_format import SIGNAL_BUY, append_signal_block
 
 
 DIVIDEND_CODES = ("H30269", "000922", "930955")
@@ -75,30 +74,18 @@ def _names(result):
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_panel_b_criteria_names_and_constants(code):
-    """B 模式面板三条 B 口径：利差分位/PE分位/回撤加码，无近10年 veto 条目。"""
+    """B 模式面板三条口径：利差分位/PE分位/价格回撤，无回撤加码与近10年 veto 条目。"""
     gate = describe_dividend_b_gate(code)
     assert gate["mode"] == "B"
     result = _eval(code, 45.0, 30.0, pct_below_high=0.25)
-    assert _names(result) == ["利差分位", "PE 分位", "价格回撤", "回撤加码"]
+    assert _names(result) == ["利差分位", "PE 分位", "价格回撤"]
     joined = " ".join(c["detail"] for c in result["criteria"])
     assert "近10年" not in joined
+    assert "回撤加码" not in joined
     assert f"≥{gate['spread_floor']:.0f}%" in joined
     assert f"≤{gate['pe_ceil']:.0f}%" in joined
     assert f"≥{gate['pct_below_high_floor']:.0%}" in joined
-    assert gate["ladder_text"] in joined
-    assert "3倍" in joined or "2倍" in joined
-
-
-@pytest.mark.parametrize("code", DIVIDEND_CODES)
-def test_panel_ladder_text_matches_config(code):
-    """ladder_text 与 DIVIDEND_ADDON_LADDER 单一真源一致。"""
-    from config import DIVIDEND_ADDON_LADDER
-
-    gate = describe_dividend_b_gate(code)
-    expected = "、".join(
-        f"回撤>{t:.0%}→{m:g}倍" for t, m in DIVIDEND_ADDON_LADDER[code]
-    )
-    assert gate["ladder_text"] == expected
+    assert "ladder" not in gate
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
@@ -146,61 +133,6 @@ def test_non_dividend_panel_keeps_legacy_criteria():
     result = _eval("000688", 10.0, 30.0)
     assert "利差分位" not in _names(result)
     assert "回撤加码" not in _names(result)
-
-
-# --- 回撤加码行显示口径：仅在买入时显示，✓ 仅真加码 ---
-
-
-def _rendered_lines(result):
-    """用生产渲染函数把 signal_eval 打成文本行（HTML 面板即解析这些行）。"""
-    lines = []
-    append_signal_block(lines, result, "dividend")
-    return lines
-
-
-def _addon_line(lines):
-    return next((line for line in lines if "回撤加码" in line), None)
-
-
-def test_addon_row_hidden_when_not_buying():
-    """非买入信号：整行不渲染；criterion 仍保留，评分口径不变。"""
-    result = _eval("H30269", 19.9, 30.0, pct_below_high=0.25)
-    assert result["is_buy"] is False
-    assert _addon_line(_rendered_lines(result)) is None
-    addon = next(c for c in result["criteria"] if c["name"] == "回撤加码")
-    assert addon["passed"] is True and addon["applicable"] is True
-
-
-def test_addon_row_failed_at_one_multiplier_when_buying():
-    """买入且 1 倍（未加码）：渲染为 ✗。"""
-    result = _eval("H30269", 45.0, 30.0, pct_below_high=0.10)
-    assert result["is_buy"] is True
-    line = _addon_line(_rendered_lines(result))
-    assert line.startswith("✗ 回撤加码")
-    assert "当前 1倍" in line
-
-
-def test_addon_row_passed_when_addon_triggered():
-    """买入且真加码（2 倍）：渲染为 ✓。"""
-    result = _eval("H30269", 45.0, 30.0, pct_below_high=0.15)
-    assert result["is_buy"] is True
-    line = _addon_line(_rendered_lines(result))
-    assert line.startswith("✓ 回撤加码")
-    assert "当前 2倍" in line
-
-
-def test_addon_display_fields_do_not_change_score_or_signal():
-    """展示字段不参与评分：is_buy/score/total 与仅含基础字段时等价。"""
-    result = _eval("H30269", 45.0, 30.0, pct_below_high=0.25)
-    base_criteria = [
-        {k: v for k, v in c.items() if k not in ("show_if_buy", "mark_passed")}
-        for c in result["criteria"]
-    ]
-    applicable = [c for c in base_criteria if c.get("applicable", True)]
-    assert sum(1 for c in applicable if c["passed"]) == 4
-    assert len(applicable) == 4
-    assert result["is_buy"] is True
-    assert result["signal_short"] == SIGNAL_BUY
 
 
 # --- 价格位置闸门（三指数统一回撤≥10%）---

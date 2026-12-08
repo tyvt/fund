@@ -25,17 +25,9 @@ def test_dual_innovation_addon_ladder_strict_gt():
         assert drawdown_amount_multiplier(None, code) == 1.0
 
 
-def test_dividend_addon_ladder_strict_gt():
-    """红利三指数阶梯：严格 > 阈值；930955 只到 2x（浅加码）。"""
-    # H30269 / 000922：>10% -> 2x，>20% -> 3x
-    for code in ("H30269", "000922"):
-        assert drawdown_amount_multiplier(0.08, code) == 1.0
-        assert drawdown_amount_multiplier(0.10, code) == 1.0  # 严格 >，等于不触发
-        assert drawdown_amount_multiplier(0.15, code) == 2.0
-        assert drawdown_amount_multiplier(0.20, code) == 2.0  # 严格 >，等于不触发 3x
-        assert drawdown_amount_multiplier(0.25, code) == 3.0
-    # 930955：>8% -> 2x，无 3x 档
-    assert drawdown_amount_multiplier(0.08, "930955") == 1.0
-    assert drawdown_amount_multiplier(0.09, "930955") == 2.0
-    assert drawdown_amount_multiplier(0.30, "930955") == 2.0
-    assert drawdown_amount_multiplier(None, "930955") == 1.0
+def test_dividend_addon_removed_multiplier_is_one():
+    """红利三指数回撤加码已移除：任意回撤深度买入倍数恒 1×。"""
+    for code in ("H30269", "000922", "930955"):
+        for drawdown in (0.0, 0.08, 0.10, 0.15, 0.20, 0.25, 0.35, 0.50):
+            assert drawdown_amount_multiplier(drawdown, code) == 1.0
+        assert drawdown_amount_multiplier(None, code) == 1.0

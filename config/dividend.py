@@ -192,13 +192,7 @@ DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
 )
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
 
-# 严格 > 阈值才加码，与回测 ladder_mult 口径一致。
-DIVIDEND_ADDON_LADDER = {
-    "H30269": ((0.20, 3.0), (0.10, 2.0)),
-    "000922": ((0.20, 3.0), (0.10, 2.0)),
-    "930955": ((0.08, 2.0),),
-}
-
+# 红利三指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
 # 双创（创业板 399006 / 科创50 000688）回撤加码阶梯（2026-12-07 用户确认）。
 # 严格 > 阈值，单位 0-1 小数；明确不采纳 10 倍深坑重仓。
 DUAL_INNOVATION_ADDON_LADDER = {
@@ -215,16 +209,8 @@ def get_dividend_buy_gate_mode(index_code):
     return value
 
 
-def get_dividend_addon_ladder(index_code):
-    """取指数对应的回撤加码阶梯（0-1 小数为阈值），非三指数返回 None。"""
-    return DIVIDEND_ADDON_LADDER.get(index_code)
-
-
 def get_addon_ladder(index_code):
-    """统一回撤加码阶梯：红利三指数 / 双创两指数；其余返回 None。"""
-    ladder = DIVIDEND_ADDON_LADDER.get(index_code)
-    if ladder is not None:
-        return ladder
+    """回撤加码阶梯：仅双创两指数；红利已移除、其余返回 None。"""
     return DUAL_INNOVATION_ADDON_LADDER.get(index_code)
 
 
@@ -232,7 +218,7 @@ def describe_dividend_b_gate(index_code):
     """返回 B 闸门的展示口径（单一真源，供面板文案与生产判定共用）。
 
     非白名单或显式 veto 模式返回 mode="veto"；否则返回 mode="B" 以及
-    B 闸门阈值、加码阶梯与可直接展示的阶梯文案。
+    B 闸门阈值（红利加码已移除，不再含加码阶梯字段）。
     """
     if (
         index_code not in DIVIDEND_B_GATE_INDEX_CODES
@@ -240,15 +226,9 @@ def describe_dividend_b_gate(index_code):
     ):
         return {"mode": "veto"}
 
-    ladder = get_dividend_addon_ladder(index_code)
-    ladder_text = "、".join(
-        f"回撤>{threshold:.0%}→{mult:g}倍" for threshold, mult in ladder
-    ) if ladder else "无加码阶梯"
     return {
         "mode": "B",
         "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
         "pe_ceil": DIVIDEND_B_STOP_PE_PCT_CEIL,
         "pct_below_high_floor": DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH,
-        "ladder": ladder,
-        "ladder_text": ladder_text,
     }

@@ -35,12 +35,14 @@ def format_drawdown_pct(pct_below_high):
 def drawdown_amount_multiplier(pct_below_high, index_code=None):
     """252 日高点回撤加码倍数。
 
-    红利三指数（H30269/000922/930955）走按指数 B 阶梯，双创（399006/000688）
-    走 20%/30% 阶梯（严格 > 阈值，单位 0-1 小数）；
+    红利三指数（H30269/000922/930955）回撤加码已移除，恒 1×；
+    双创（399006/000688）走 20%/30% 阶梯（严格 > 阈值，单位 0-1 小数）；
     其余指数或 index_code=None 保持 legacy 25%/35% 阶梯（>= 阈值），向后兼容。
     """
-    from config import get_addon_ladder
+    from config import DIVIDEND_B_GATE_INDEX_CODES, get_addon_ladder
 
+    if index_code in DIVIDEND_B_GATE_INDEX_CODES:
+        return 1.0
     drawdown = _num(pct_below_high)
     if drawdown is None:
         return 1.0

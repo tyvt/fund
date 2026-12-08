@@ -23,10 +23,6 @@ from config import BACKTEST_OUTPUT_DIR
 
 # 统一区间总投入本金（元）
 BUDGET = 100_000.0
-# 系统低位定投：相对滚动高点的回撤达到该比例开始加码
-LOW_BUY_TRIGGER = 0.05
-# 加码敏感度：权重 = 1 + SENS * 回撤深度
-LOW_BUY_SENSITIVITY = 6.0
 TRAILING_HIGH_DAYS = 252
 
 DIVIDEND_CODES = ("H30269", "000922", "930955")
@@ -180,13 +176,8 @@ def _daily_amounts(closes: pd.Series, strategy: str, budget: float) -> list[floa
         return amounts
     if strategy == "daily":
         return [budget / n] * n
-    # system：回撤越深，单次投入越大（越跌越买），总额归一到 budget
-    trailing_high = closes.rolling(TRAILING_HIGH_DAYS, min_periods=1).max()
-    drawdown = ((trailing_high - closes) / trailing_high).clip(lower=0.0)
-    boost = drawdown.where(drawdown >= LOW_BUY_TRIGGER, 0.0)
-    weights = 1.0 + LOW_BUY_SENSITIVITY * boost
-    total = float(weights.sum())
-    return [budget * w / total for w in weights]
+    # system：回撤加码已移除，改为每期等权投入，总额归一到 budget
+    return [budget / n] * n
 
 
 def simulate(series: pd.DataFrame, strategy: str, budget: float = BUDGET) -> list[Point]:

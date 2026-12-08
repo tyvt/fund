@@ -25,23 +25,6 @@
     if (pct == null || !isFinite(pct)) return 1;
     return Math.max(lo, Math.min(hi, 1 - sens * pct));
   }
-  function drawdownMult(pctBelowHigh, code) {
-    if (pctBelowHigh == null || !isFinite(pctBelowHigh)) return 1;
-    var ladder = null;
-    try {
-      ladder = state.config.dividend[code].addon_ladder;
-    } catch (e) { ladder = null; }
-    if (Array.isArray(ladder)) {
-      for (var i = 0; i < ladder.length; i++) {
-        if (pctBelowHigh > Number(ladder[i][0])) return Number(ladder[i][1]);
-      }
-      return 1;
-    }
-    if (pctBelowHigh >= 0.35) return 2;
-    if (pctBelowHigh >= 0.25) return 1.5;
-    return 1;
-  }
-
   // 腾讯实时价解析（复用现有 HTML 的 parseTencentLine 语义）。
   function parseTencentLine(raw) {
     var payload = raw.slice(raw.indexOf('="') + 2).replace(/"\s*;?\s*$/, '');

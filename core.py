@@ -67,13 +67,10 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
     if gate["mode"] == "B":
         import pandas as pd
 
-        from valuation_trend_sell import drawdown_amount_multiplier
-
         spread_valid = spread_pct is not None and not pd.isna(spread_pct)
         pe_valid = pe_pct is not None and not pd.isna(pe_pct)
         spread_ok_b = spread_valid and spread_pct >= gate["spread_floor"]
         pe_ok_b = pe_valid and pe_pct <= gate["pe_ceil"]
-        dd_mult = drawdown_amount_multiplier(buy_eval.get("pct_below_high"), index_code)
         price_below = buy_eval.get("pct_below_high")
         price_valid = price_below is not None and not pd.isna(price_below)
         price_ok_b = price_valid and float(price_below) >= gate["pct_below_high_floor"]
@@ -110,14 +107,6 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
                 ),
                 "距252日高点回撤不足",
                 applicable=price_valid,
-            ),
-            make_criterion(
-                "回撤加码",
-                True,
-                f"{gate['ladder_text']}；当前 {dd_mult:g}倍",
-                applicable=True,
-                show_if_buy=True,
-                mark_passed=dd_mult > 1,
             ),
         ]
         is_buy_b = buy_eval.get("is_buy", False)

@@ -51,7 +51,6 @@ def _config_payload() -> dict:
         US_TREND_STOP_NEAR_HIGH_PCT,
         get_addon_ladder,
         get_cn_broad_signal_config,
-        get_dividend_addon_ladder,
         get_dividend_signal_config,
     )
     from config import describe_dividend_b_gate
@@ -71,10 +70,6 @@ def _config_payload() -> dict:
             "gate": gate.get("mode"),
             "spread_floor": _num(gate.get("spread_floor")),
             "pe_ceil": _num(gate.get("pe_ceil")),
-            "ladder_text": gate.get("ladder_text"),
-            "addon_ladder": [
-                [_num(t), _num(m)] for t, m in (get_dividend_addon_ladder(code) or [])
-            ],
             "buy_max_above_low_pct": _num(
                 get_dividend_signal_config(code).get("buy_max_above_low_pct")
             ),
