@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
+import pandas as pd
 import pytest
 
 from backtest_html import (
@@ -15,6 +16,7 @@ from backtest_html import (
     DAILY_ADVICE_START,
     _advice_change_and_amount,
     _parse_conditions,
+    _table_to_series,
     _write_block,
     build_advice_by_code,
     render_backtest_html,
@@ -300,3 +302,48 @@ def test_build_advice_by_code_has_conditions():
     assert by["000922"]["conditions"] == [
         {"name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）"},
     ]
+
+
+def _daily_frame(closes):
+    """构造逐日表：closes 为收盘价列表，日期按自然日递增。"""
+    from datetime import date, timedelta
+
+    base = date(2020, 1, 1)
+    return pd.DataFrame({
+        "date": [(base + timedelta(days=i)).isoformat() for i in range(len(closes))],
+        "close": closes,
+        "buy": [""] * len(closes),
+        "sell": [""] * len(closes),
+    })
+
+
+def test_table_to_series_ma200_values():
+    """ma200 与 closes 等长；前 199 日为 None；第 200 项为前 200 日均值。"""
+    closes = [float(i + 1) for i in range(205)]
+    s = _table_to_series(_daily_frame(closes))
+    assert len(s["ma200"]) == len(s["closes"]) == 205
+    assert all(v is None for v in s["ma200"][:199])
+    assert s["ma200"][199] == pytest.approx(sum(closes[:200]) / 200)
+    # 第 200 日（下标 200）滚动窗口为 closes[1:201]
+    assert s["ma200"][200] == pytest.approx(sum(closes[1:201]) / 200)
+
+
+def test_table_to_series_ma200_short_and_empty():
+    """不足 200 日时 ma200 全为 None；空表返回空 ma200。"""
+    short = _table_to_series(_daily_frame([10.0, 11.0, 12.0]))
+    assert short["ma200"] == [None, None, None]
+    empty = _table_to_series(None)
+    assert empty["ma200"] == []
+
+
+def test_render_html_has_ma200_data_and_renderer():
+    """生成 HTML 内联 ma200 数据，且 SelfChart 含均线绘制代码。"""
+    frame = _daily_frame([float(i + 1) for i in range(210)])
+    html = render_backtest_html(
+        title="测试",
+        daily_tables=[{"code": "000001", "name": "测试指数", "table": frame}],
+    )
+    assert '"ma200":' in html
+    assert "ma200" in html  # render() 将 ma200 传入 setOption
+    assert "MA200" in html  # 图例与 tooltip 文案
+    assert "fa8c16" in html  # 均线颜色

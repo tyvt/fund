@@ -16,7 +16,7 @@
     el.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d');
 
-    this.opt = { title: '', labels: [], closes: [], buyPoints: [], sellPoints: [] };
+    this.opt = { title: '', labels: [], closes: [], ma200: [], buyPoints: [], sellPoints: [] };
     this.view = { start: 0, end: 0 };
     this.hover = null;
     this.drag = null;
@@ -35,10 +35,12 @@
     var labels = Array.isArray(o.labels) ? o.labels : [];
     var closes = Array.isArray(o.closes) ? o.closes : [];
     var n = Math.min(labels.length, closes.length);
+    var ma200 = Array.isArray(o.ma200) ? o.ma200 : [];
     this.opt = {
       title: o.title || '',
       labels: labels.slice(0, n),
       closes: closes.slice(0, n),
+      ma200: ma200.slice(0, n),
       buyPoints: Array.isArray(o.buyPoints) ? o.buyPoints : [],
       sellPoints: Array.isArray(o.sellPoints) ? o.sellPoints : [],
     };
@@ -106,6 +108,11 @@
       if (!finite(v)) continue;
       if (v < lo) lo = v;
       if (v > hi) hi = v;
+      var m = this.opt.ma200[i];
+      if (finite(m)) {
+        if (m < lo) lo = m;
+        if (m > hi) hi = m;
+      }
     }
     if (!finite(lo) || !finite(hi)) { lo = 0; hi = 1; }
     if (lo === hi) { lo -= 1; hi += 1; }
@@ -126,6 +133,7 @@
 
     var labels = this.opt.labels;
     var closes = this.opt.closes;
+    var ma200 = this.opt.ma200;
     var n = labels.length;
     var plotW = Math.max(1, w - PAD.left - PAD.right);
     var plotH = Math.max(1, h - PAD.top - PAD.bottom);
@@ -191,6 +199,33 @@
     ctx.strokeStyle = '#1677ff';
     ctx.stroke();
 
+    // MA200 均线：跳过 null，前 199 日不连线
+    started = false;
+    ctx.beginPath();
+    for (var mi = 0; mi < n; mi++) {
+      var mv = ma200[mi];
+      if (!finite(mv)) { started = false; continue; }
+      if (!started) { ctx.moveTo(X(mi), Y(mv)); started = true; } else { ctx.lineTo(X(mi), Y(mv)); }
+    }
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = '#fa8c16';
+    ctx.stroke();
+
+    // 图例：收盘价 / MA200
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    var lx = PAD.left + 8;
+    var ly = PAD.top + 10;
+    ctx.strokeStyle = '#1677ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 16, ly); ctx.stroke();
+    ctx.fillStyle = '#555';
+    ctx.fillText('收盘价', lx + 20, ly);
+    ctx.strokeStyle = '#fa8c16';
+    ctx.beginPath(); ctx.moveTo(lx + 66, ly); ctx.lineTo(lx + 82, ly); ctx.stroke();
+    ctx.fillText('MA200', lx + 86, ly);
+
     ctx.beginPath();
     started = false;
     for (var i2 = 0; i2 < n; i2++) {
@@ -253,7 +288,9 @@
           ctx.setLineDash([]);
 
           var cv = closes[idx2];
+          var mv2 = ma200[idx2];
           var txt = labels[idx2] + (finite(cv) ? '  收盘 ' + cv.toLocaleString('zh-CN') : '  无数据');
+          if (finite(mv2)) txt += '  MA200 ' + mv2.toLocaleString('zh-CN');
           this.tip.textContent = txt;
           this.tip.style.display = 'block';
           var tw = this.tip.offsetWidth || 120;

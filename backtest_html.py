@@ -294,6 +294,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "buys": [],
             "sells": [],
             "buy_amounts": [],
+            "ma200": [],
         }
 
     has_amount = "buy_amount" in table.columns
@@ -315,12 +316,18 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             buy_amounts.append(float(amt) if pd.notna(amt) else 0.0)
         else:
             buy_amounts.append(0.0)
+    # 200 交易日简单均线：沿用 price_position.attach_ma_trend 的口径；前 199 日为 None
+    close_series = pd.Series(closes, dtype="float64")
+    ma_series = close_series.rolling(200, min_periods=200).mean()
+    ma200 = [float(v) if pd.notna(v) else None for v in ma_series]
+
     return {
         "dates": dates,
         "closes": closes,
         "buys": buys,
         "sells": sells,
         "buy_amounts": buy_amounts,
+        "ma200": ma200,
     }
 
 
@@ -585,7 +592,7 @@ def render_backtest_html(
     }}
 
     function filterSeries(series, start, end) {{
-      const out = {{ dates: [], closes: [], buys: [], sells: [], buy_amounts: [] }};
+      const out = {{ dates: [], closes: [], buys: [], sells: [], buy_amounts: [], ma200: [] }};
       for (let i = 0; i < series.dates.length; i++) {{
         const d = series.dates[i];
         if (start && d < start) continue;
@@ -596,6 +603,8 @@ def render_backtest_html(
         out.buys.push(!!series.buys[i]);
         out.sells.push(!!series.sells[i]);
         out.buy_amounts.push(series.buy_amounts ? (series.buy_amounts[i] || 0) : 0);
+        const m = series.ma200 ? series.ma200[i] : null;
+        out.ma200.push(m == null ? null : m);
       }}
       return out;
     }}
@@ -851,6 +860,7 @@ def render_backtest_html(
       if (granularity === 'day') {{
         const labels = [];
         const closes = [];
+        const ma200 = [];
         const buyPoints = [];
         const sellPoints = [];
         let buyCount = 0;
@@ -861,6 +871,8 @@ def render_backtest_html(
           const c = filtered.closes[i];
           labels.push(d);
           closes.push(c);
+          const m = filtered.ma200 ? filtered.ma200[i] : null;
+          ma200.push(m == null ? null : m);
           if (filtered.buys[i] && c != null) {{
             buyPoints.push([d, c]);
             buyCount += 1;
@@ -874,6 +886,7 @@ def render_backtest_html(
         return {{
           labels,
           closes,
+          ma200,
           buyPoints,
           sellPoints,
           buyCount,
@@ -892,6 +905,7 @@ def render_backtest_html(
         if (!bucketMap[key]) {{
           bucketMap[key] = {{
             close: c,
+            ma200: filtered.ma200 ? filtered.ma200[i] : null,
             hasBuy: false,
             hasSell: false,
             buyDays: 0,
@@ -901,6 +915,7 @@ def render_backtest_html(
           order.push(key);
         }} else {{
           bucketMap[key].close = c;
+          bucketMap[key].ma200 = filtered.ma200 ? filtered.ma200[i] : null;
         }}
         if (filtered.buys[i]) {{
           bucketMap[key].hasBuy = true;
@@ -915,6 +930,10 @@ def render_backtest_html(
 
       const labels = order.map(k => formatPeriodLabel(k, granularity));
       const closes = order.map(k => bucketMap[k].close);
+      const ma200 = order.map(k => {{
+        const m = bucketMap[k].ma200;
+        return m == null ? null : m;
+      }});
       const buyPoints = [];
       const sellPoints = [];
       let buyCount = 0;
@@ -934,6 +953,7 @@ def render_backtest_html(
       return {{
         labels,
         closes,
+        ma200,
         buyPoints,
         sellPoints,
         buyCount,
@@ -964,6 +984,7 @@ def render_backtest_html(
         title: series.name + ' (' + code + ')',
         labels: chartData.labels,
         closes: chartData.closes,
+        ma200: chartData.ma200,
         buyPoints: chartData.buyPoints,
         sellPoints: chartData.sellPoints,
       }});
