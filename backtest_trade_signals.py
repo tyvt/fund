@@ -1080,7 +1080,7 @@ def _format_config_snapshot():
         f"| 创业板指 | {CYB_INDEX['code']} | — | "
         f"PEG≤{CYB_BUY_PEG_HIST_MAX:.1f} | "
         f"≤{CYB_BUY_MAX_ABOVE_LOW_PCT * 100:.0f}% | — | "
-        f"估值分位(PE/PB≥78%)+PEG≥3.0+移动止盈12% |",
+        f"估值分位(PE/PB≥85%)+PEG≥3.0+极值卖 |",
     ])
     for key in US_INDEX_KEYS:
         meta = US_INDEX_META[key]
@@ -1155,7 +1155,7 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None):
         "> 买入/卖出标准：当前 config 阈值  ",
         f"> 每次买入金额：{format_backtest_amount_note(amounts)}  ",
         "> 策略：**分指数独立买卖**（三指数统一买卖口径，不共享资金池）  ",
-        "> 卖出规则：宽基/创业板为分批止盈+移动止盈（创业板另含估值分位/PEG）；美股为移动止盈+估值  ",
+        "> 卖出规则：宽基/创业板为估值极值止盈（创业板另含 PEG）；美股为移动止盈+估值  ",
         "> 买入触发：信号日买入，默认无冷却期；非每日定投  ",
         "> 区间默认自 2015-01-01",
         "",

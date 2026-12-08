@@ -92,6 +92,8 @@ def _cn_broad_index_defaults(**overrides):
         "sell_min_unrealized_gain_pct": 0.60,
         "sell_trailing_min_hold_days": 90,
         "sell_cost_lookback_days": 252,
+        # 000688 卖出为正贡献（8 终点敏感性 5 个有效终点中仅 1 次「不卖」更优），
+        # 保持启用、不可关闭；与 399006 的卖出分化经 config/backtest_risk.py:10 白名单生效。
         "sell_extreme_enabled": True,
         "sell_extreme_pe_split_pct": 85.0,
         "sell_extreme_pe_clear_pct": 95.0,
@@ -114,6 +116,9 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_max_year_range_pct=0.38,
         buy_mid_range_max_above_low_pct=0.05,
         buy_trend_downtrend_max_range_pct=0.06,
+        # 科创50 极值卖点首档 85→90（全量敏感度测试：split 档 XIRR 极差 2.05pp，为有效旋钮；
+        # 90 档更贴近「不轻易交出筹码、保住约 80% 牛市利润」的右侧止盈偏好）。仅本指数覆盖，全局默认仍 85。
+        sell_extreme_pe_split_pct=90.0,
         sell_trailing_drawdown_pct=0.125,
         sell_min_unrealized_gain_pct=0.50,
         sell_trailing_min_hold_days=60,
