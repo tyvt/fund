@@ -21,6 +21,17 @@ def _num(value):
     return number
 
 
+def format_drawdown_pct(pct_below_high):
+    """把 0-1 小数的 252 日高点回撤格式化为展示百分比。
+
+    None/缺字段/非数值/NaN/inf/超范围统一显示「—」，仅供详情展示，不参与判定。
+    """
+    value = _num(pct_below_high)
+    if value is None or not math.isfinite(value) or value < 0 or value > 1:
+        return "—"
+    return f"{value * 100:.1f}%"
+
+
 def drawdown_amount_multiplier(pct_below_high, index_code=None):
     """252 日高点回撤加码倍数。
 

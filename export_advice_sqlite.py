@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -110,9 +111,13 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
     sn = section.get("snapshot") or {}
     cfg_meta = None
     if name.endswith("日低点"):
+        # 条件名「近N日低点」由信号侧按 config 生成，是权威口径；快照字段可能缺失
+        # （旧面板/缓存），此时不能兜底成 90，否则前端详情会拼出「近90日低」与名字冲突。
+        m = re.match(r"近(\d+)日低点$", name)
+        name_lb = int(m.group(1)) if m else None
         cfg_meta = {
             "kind": "low",
-            "lookback": int(sn.get("low_lookback_days") or 90),
+            "lookback": name_lb or int(sn.get("low_lookback_days") or 90),
             "low": _num(sn.get("lookback_low_price")),
         }
     elif name.endswith("日高点"):
