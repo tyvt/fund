@@ -515,6 +515,171 @@ def _us_buy_snapshot(key, row, historical_growth=None):
     return is_us_index_buy(key, snapshot)
 
 
+def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
+    """从 panel 行组装 evaluator 的 snapshot（逐日真实读数，缺失交 row_field 处理）。"""
+    from sell_trailing import row_field
+
+    def _f(name):
+        return row_field(row, name)
+
+    snap = {
+        "code": code,
+        "pe": _f("pe"),
+        "pb": _f("pb"),
+        "pe_percentile": _f("pe_percentile"),
+        "pb_percentile": _f("pb_percentile"),
+        "dividend_percentile": _f("dividend_percentile"),
+        "spread": _f("spread"),
+        "spread_percentile": _f("spread_percentile"),
+        "market_pe_percentile": _f("market_pe_percentile"),
+        "pct_above_low": _f("pct_above_low"),
+        "pct_below_high": _f("pct_below_high"),
+        "year_range_position": _f("year_range_position"),
+        "ma_slope_pct": _f("ma_slope_pct"),
+        "historical_growth": (
+            historical_growth
+            if historical_growth is not None
+            else _f("historical_growth")
+        ),
+        "close": _f("close"),
+        "lookback_low_price": _f("lookback_low_price"),
+        "lookback_high_price": _f("lookback_high_price"),
+        "range_low_price": _f("range_low_price"),
+        "range_high_price": _f("range_high_price"),
+        "recent_signal_buy_avg": _f("recent_signal_buy_avg"),
+        "peak_since_last_buy": _f("peak_since_last_buy"),
+        "forward_pe": _f("forward_pe"),
+        "trailing_pe": _f("trailing_pe"),
+        "forward_pe_percentile": _f("forward_pe_percentile"),
+        "trailing_pe_percentile": _f("trailing_pe_percentile"),
+        "us10y_percentile": _f("us10y_percentile"),
+        "us10y_slope": _f("us10y_slope"),
+        "implied_growth": _f("implied_growth"),
+        "div_yield_spike": _f("div_yield_spike"),
+    }
+    if kind == "us":
+        snap["expected_growth"] = resolve_expected_growth(code, snap)
+    return snap
+
+
+def _criteria_to_rows(criteria):
+    """evaluator criteria → 前端逐行条件（过滤 applicable、展平 display_rows）。"""
+    rows = []
+    for c in criteria or []:
+        if not c.get("applicable", True):
+            continue
+        display_rows = c.get("display_rows")
+        if display_rows:
+            for name, detail, passed in display_rows:
+                rows.append(
+                    {"name": name, "passed": bool(passed), "detail": detail or "—"}
+                )
+        else:
+            detail = c.get("detail")
+            rows.append(
+                {
+                    "name": c.get("name"),
+                    "passed": bool(c.get("passed")),
+                    "detail": detail if detail not in (None, "") else "—",
+                }
+            )
+    return rows
+
+
+def _dividend_daily_criteria(row, code, snap):
+    """红利 evaluator 仅 bool：逐条件 passed/detail 从 panel 行指标与门槛自组。"""
+    from dividend_data import describe_dividend_b_gate, get_dividend_signal_config, is_buy_signal_row
+    from signal_format import make_criterion
+
+    sp = snap.get("spread_percentile")
+    pe_pct = snap.get("pe_percentile")
+    pbh = snap.get("pct_below_high")
+
+    def _valid(v):
+        return v is not None and not pd.isna(v)
+
+    def _pct(v):
+        return f"{float(v) * 100:.1f}%" if _valid(v) and abs(float(v)) <= 1.5 else (
+            f"{float(v):.1f}%" if _valid(v) else "—"
+        )
+
+    gate = describe_dividend_b_gate(code)
+    if gate["mode"] == "B":
+        floor = gate["spread_floor"]
+        ceil = gate["pe_ceil"]
+        dd_floor = gate["pct_below_high_floor"]
+        return [
+            make_criterion(
+                "股债利差分位",
+                _valid(sp) and float(sp) >= floor,
+                f"{float(sp):.1f}%（需≥{floor:g}%）" if _valid(sp) else "—",
+            ),
+            make_criterion(
+                "PE分位",
+                _valid(pe_pct) and float(pe_pct) <= ceil,
+                f"{float(pe_pct):.1f}%（需≤{ceil:g}%）" if _valid(pe_pct) else "—",
+            ),
+            make_criterion(
+                "近252日回撤",
+                _valid(pbh) and float(pbh) >= dd_floor,
+                f"{_pct(pbh)}（需≥{dd_floor * 100:.0f}%）" if _valid(pbh) else "—",
+            ),
+        ]
+    cfg = get_dividend_signal_config(code)
+    sp_min = cfg["buy_spread_percentile_min"]
+    pe_max = cfg["buy_pe_percentile_max"]
+    return [
+        make_criterion(
+            "股债利差分位",
+            _valid(sp) and float(sp) >= sp_min,
+            f"{float(sp):.1f}%（需≥{sp_min:g}%）" if _valid(sp) else "—",
+        ),
+        make_criterion(
+            "PE分位",
+            _valid(pe_pct) and float(pe_pct) <= pe_max,
+            f"{float(pe_pct):.1f}%（需≤{pe_max:g}%）" if _valid(pe_pct) else "—",
+        ),
+    ]
+
+
+def daily_conditions_by_code(
+    code, panel, kind, *, date_col="date", historical_growth=None
+):
+    """逐交易日重建 criteria 真实读数 {date_str: [{name,passed,detail}, ...]}。
+
+    kind ∈ {"cn_broad","cyb","us","dividend"}；evaluator 异常/列缺失时该日返回 []
+    （交由上层回退 recompute），不硬失败。
+    """
+    from us_index_signal import evaluate_signal
+
+    if panel is None or getattr(panel, "empty", True):
+        return {}
+    out = {}
+    for _, row in panel.iterrows():
+        snap = _daily_criteria_snapshot(row, code, kind, historical_growth)
+        try:
+            if kind == "cn_broad":
+                criteria = evaluate_cn_broad_buy(snap)["criteria"]
+            elif kind == "cyb":
+                criteria = evaluate_cyb_signal(snap)["criteria"]
+            elif kind == "us":
+                criteria = evaluate_signal(code, snap)["criteria"]
+            elif kind == "dividend":
+                criteria = _dividend_daily_criteria(row, code, snap)
+            else:
+                continue
+        except Exception:
+            continue
+        d = row.get(date_col)
+        if d is None or (not isinstance(d, str) and pd.isna(d)):
+            d = row.get("date_only")
+        if d is None or (not isinstance(d, str) and pd.isna(d)):
+            continue
+        date_str = d[:10] if isinstance(d, str) else pd.to_datetime(d).strftime("%Y-%m-%d")
+        out[date_str] = _criteria_to_rows(criteria)
+    return out
+
+
 def _index_simulate_amount(
     code, amounts, panel, date_range, buy_fn, date_col="date"
 ):
@@ -836,8 +1001,9 @@ def build_daily_table_range(
     amount=None,
     buy_mask_fn=None,
     index_code=None,
+    cond_by_date=None,
 ):
-    """构建区间内逐交易日表：日期、收盘价、是否买入（可选买入金额）。"""
+    """构建区间内逐交易日表：日期、收盘价、是否买入（可选买入金额/逐日条件）。"""
     base_cols = ["date", "close", "buy"]
     if amount is not None:
         base_cols.append("buy_amount")
@@ -878,6 +1044,13 @@ def build_daily_table_range(
         else:
             buy_amounts = np.where(buy_mask, float(amount), 0.0)
         out["buy_amount"] = buy_amounts
+    if cond_by_date is not None:
+        import json
+
+        out["cond_json"] = [
+            json.dumps(cond_by_date.get(str(d), []), ensure_ascii=False)
+            for d in out["date"]
+        ]
     return out
 
 

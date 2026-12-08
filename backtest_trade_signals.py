@@ -901,6 +901,7 @@ def collect_trade_chart_tables(
     """收集波段回测各指数图表数据（含买卖标记）。"""
     from backtest_buy_signals import (
         build_daily_table_range,
+        daily_conditions_by_code,
         CYB_INDEX,
     )
 
@@ -919,6 +920,8 @@ def collect_trade_chart_tables(
         sell_dates_fn=None,
         date_col="date",
         price_col="close",
+        cond_kind=None,
+        cond_growth=None,
     ):
         from backtest_buy_signals import BacktestRange, _chart_simulate_amount
 
@@ -938,6 +941,11 @@ def collect_trade_chart_tables(
             if base <= 0:
                 return
             sim_amt = base
+        cond_by_date = None
+        if cond_kind:
+            cond_by_date = daily_conditions_by_code(
+                code, panel, cond_kind, date_col=date_col, historical_growth=cond_growth
+            )
         table = build_daily_table_range(
             panel,
             start_date,
@@ -947,6 +955,7 @@ def collect_trade_chart_tables(
             price_col=price_col,
             amount=sim_amt,
             index_code=code,
+            cond_by_date=cond_by_date,
         )
         if table.empty:
             return
@@ -969,6 +978,7 @@ def collect_trade_chart_tables(
             item["name"],
             buy_fn,
             price_col="close",
+            cond_kind="dividend",
         )
 
     for item in CN_BROAD_BACKTEST_INDICES:
@@ -990,6 +1000,7 @@ def collect_trade_chart_tables(
             item["name"],
             buy_fn,
             sell_dates_fn=_cn_sell_dates if sell_on else None,
+            cond_kind="cn_broad",
         )
 
     cyb_panel = panels.cyb_panel()
@@ -1004,6 +1015,7 @@ def collect_trade_chart_tables(
         CYB_INDEX["name"],
         cyb_buy,
         sell_dates_fn=_cyb_sell_dates,
+        cond_kind="cyb",
     )
 
     for key in US_INDEX_KEYS:
@@ -1022,6 +1034,8 @@ def collect_trade_chart_tables(
             meta["name"],
             us_buy,
             sell_dates_fn=_us_sell_dates if us_index_sell_enabled(key) else None,
+            cond_kind="us",
+            cond_growth=growth,
         )
 
     return tables

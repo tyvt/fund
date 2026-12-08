@@ -173,6 +173,7 @@
   }
 
   function renderCard(data) {
+    state.lastCard = data || null;
     var host = document.getElementById('advice-card-host');
     if (!host || !data) return;
     function esc(s) {
@@ -260,6 +261,9 @@
     refresh: refresh,
     parseTencentLine: parseTencentLine,
     computeCard: computeCard,
+    getCurrentCard: function () {
+      return state.lastCard || null;
+    },
     _state: state
   };
 

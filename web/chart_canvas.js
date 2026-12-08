@@ -23,7 +23,7 @@
     this.tip = document.createElement('div');
     this.tip.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:5;'
       + 'background:rgba(255,255,255,.97);border:1px solid #d9d9d9;border-radius:4px;'
-      + 'padding:4px 8px;font-size:12px;line-height:1.5;color:#1a1a1a;box-shadow:0 2px 6px rgba(0,0,0,.15);';
+      + 'padding:4px 8px;font-size:12px;line-height:1.5;color:#1a1a1a;white-space:pre-line;box-shadow:0 2px 6px rgba(0,0,0,.15);';
     el.style.position = 'relative';
     el.appendChild(this.tip);
 
@@ -36,6 +36,7 @@
     var closes = Array.isArray(o.closes) ? o.closes : [];
     var n = Math.min(labels.length, closes.length);
     var ma200 = Array.isArray(o.ma200) ? o.ma200 : [];
+    this.tipLines = typeof o.tipLines === 'function' ? o.tipLines : null;
     this.opt = {
       title: o.title || '',
       labels: labels.slice(0, n),
@@ -289,15 +290,25 @@
 
           var cv = closes[idx2];
           var mv2 = ma200[idx2];
-          var txt = labels[idx2] + (finite(cv) ? '  收盘 ' + cv.toLocaleString('zh-CN') : '  无数据');
-          if (finite(mv2)) txt += '  MA200 ' + mv2.toLocaleString('zh-CN');
-          this.tip.textContent = txt;
+          var tipLines = typeof this.tipLines === 'function' ? this.tipLines(labels[idx2]) : null;
+          if (Array.isArray(tipLines) && tipLines.length) {
+            this.tip.textContent = tipLines.join('\n');
+          } else {
+            var txt = labels[idx2] + (finite(cv) ? '  收盘 ' + cv.toLocaleString('zh-CN') : '  无数据');
+            if (finite(mv2)) txt += '  MA200 ' + mv2.toLocaleString('zh-CN');
+            this.tip.textContent = txt;
+          }
           this.tip.style.display = 'block';
           var tw = this.tip.offsetWidth || 120;
-          var left = Math.min(hx + 12, w - tw - 6);
+          var th = this.tip.offsetHeight || 40;
+          var left = hx + 12 + tw > w - 6 ? hx - tw - 12 : hx + 12;
           if (left < 4) left = 4;
+          if (left + tw > w - 4) left = Math.max(4, w - tw - 4);
+          var top = hy - th - 12;
+          if (top < 4) top = hy + 12;
+          if (top + th > h - 4) top = Math.max(4, h - th - 4);
           this.tip.style.left = left + 'px';
-          this.tip.style.top = Math.max(4, hy - 34) + 'px';
+          this.tip.style.top = top + 'px';
         } else {
           this.tip.style.display = 'none';
         }

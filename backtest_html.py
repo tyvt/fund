@@ -311,16 +311,29 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "sells": [],
             "buy_amounts": [],
             "ma200": [],
+            "cond_by_date": {},
         }
 
+    import json
+
     has_amount = "buy_amount" in table.columns
+    has_cond = "cond_json" in table.columns
     dates = []
     closes = []
     buys = []
     sells = []
     buy_amounts = []
+    cond_by_date = {}
     for _, row in table.iterrows():
-        dates.append(str(row["date"]))
+        d = str(row["date"])
+        dates.append(d)
+        if has_cond:
+            raw = row.get("cond_json")
+            if raw:
+                try:
+                    cond_by_date[d] = json.loads(raw)
+                except (TypeError, ValueError):
+                    pass
         close_val = row.get("close")
         closes.append(float(close_val) if pd.notna(close_val) else None)
         is_buy = row.get("buy") == "买入"
@@ -344,6 +357,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
         "sells": sells,
         "buy_amounts": buy_amounts,
         "ma200": ma200,
+        "cond_by_date": cond_by_date,
     }
 
 
@@ -358,6 +372,157 @@ def build_chart_payload(daily_tables: list[dict]) -> dict:
             **_table_to_series(item.get("table")),
         }
     return payload
+
+
+_ADVICE_CEIL_RE = re.compile(r"买入需≤\s*([\d,\.]+)")
+
+
+def _advice_extract_ceil(detail):
+    if not detail:
+        return None
+    m = _ADVICE_CEIL_RE.search(str(detail))
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _advice_extract_derivation(detail):
+    if not detail:
+        return ""
+    s = str(detail)
+    p = s.find("买入需≤")
+    if p < 0:
+        return ""
+    tail = s[p + len("买入需≤"):]
+    i = 0
+    while i < len(tail) and (tail[i].isdigit() or tail[i] in ",."):
+        i += 1
+    end = tail.find("）")
+    if end < i:
+        end = len(tail)
+    return tail[i:end]
+
+
+def _advice_fmt_price(value) -> str:
+    if value is None or not pd.notna(value):
+        return "—"
+    v = float(value)
+    if v >= 1000:
+        return f"{v:,.2f}"
+    if v >= 100:
+        return f"{v:.2f}"
+    return f"{v:.4f}"
+
+
+def _advice_recompute_condition(cond: dict, closes: list, live) -> dict:
+    """按截至 D 的收盘序列滚动重算单条条件（对齐 JS recomputeCondition 口径）。"""
+    out = {
+        "name": cond.get("name"),
+        "passed": bool(cond.get("passed")),
+        "detail": cond.get("detail"),
+    }
+    rc = cond.get("recompute")
+    if not rc or rc.get("kind") == "trend_aux":
+        return out
+    if live is None or not pd.notna(live) or float(live) <= 0:
+        return out
+    live = float(live)
+    kind = rc.get("kind")
+    lookback = int(rc.get("lookback") or 252)
+    window = [c for c in closes[-lookback:] if c is not None and pd.notna(c)]
+    if not window:
+        return out
+    low = min(window)
+    high = max(window)
+    ceil = _advice_extract_ceil(cond.get("detail"))
+    deriv = _advice_extract_derivation(cond.get("detail"))
+    if kind == "low":
+        out["passed"] = live <= ceil if ceil is not None else (live / low - 1) <= 0.07
+        out["detail"] = (
+            f"近{lookback}日低 {_advice_fmt_price(low)}"
+            f"（买入需≤{_advice_fmt_price(ceil)}{deriv}）"
+        )
+    elif kind == "high":
+        out["passed"] = live <= ceil if ceil is not None else (1 - live / high) >= 0.1
+        out["detail"] = (
+            f"近{lookback}日高 {_advice_fmt_price(high)}"
+            f"（买入需≤{_advice_fmt_price(ceil)}{deriv}）"
+        )
+    elif kind == "range":
+        out["passed"] = live <= ceil if ceil is not None else out["passed"]
+        out["detail"] = (
+            f"区间 {_advice_fmt_price(low)}–{_advice_fmt_price(high)}"
+            f"（买入需≤{_advice_fmt_price(ceil)}{deriv}）"
+        )
+    elif kind == "trend":
+        threshold = rc.get("threshold")
+        if threshold is None or threshold == "":
+            threshold = 0.05
+        try:
+            threshold = float(threshold)
+        except (TypeError, ValueError):
+            threshold = 0.05
+        if threshold <= 0:
+            threshold = 0.05
+        below = 1 - live / high
+        out["passed"] = below >= threshold
+        out["detail"] = f"{below * 100:.1f}%（需≥{threshold * 100:.0f}%）"
+    return out
+
+
+def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
+    """逐交易日预生成建议快照 {code: {date: {changePct, conditions, mult}}}。"""
+    from buy_amount_change import change_multiplier
+
+    result: dict = {}
+    for code, series in chart_payload.items():
+        dates = series.get("dates") or []
+        closes = series.get("closes") or []
+        conds = (inline_by_code.get(code) or {}).get("conditions") or []
+        cond_by_date = series.get("cond_by_date") or {}
+        per_date = {}
+        for i, d in enumerate(dates):
+            if not d:
+                continue
+            live = closes[i] if i < len(closes) else None
+            valid_live = live is not None and pd.notna(live)
+            prev = closes[i - 1] if i > 0 and i - 1 < len(closes) else None
+            valid_prev = prev is not None and pd.notna(prev) and float(prev) != 0
+            change_pct = (
+                float(live) / float(prev) - 1.0
+                if valid_live and valid_prev else None
+            )
+            # 优先用 D 日真实 criteria；缺失/空则回退现有 recompute 口径。
+            daily_conditions = cond_by_date.get(str(d))
+            if daily_conditions:
+                day_conds = [
+                    {
+                        "name": c.get("name"),
+                        "passed": bool(c.get("passed")),
+                        "detail": c.get("detail"),
+                    }
+                    for c in daily_conditions
+                ]
+            else:
+                day_conds = [
+                    _advice_recompute_condition(
+                        c, closes[: i + 1], float(live) if valid_live else None
+                    )
+                    for c in conds
+                ]
+            per_date[str(d)] = {
+                "changePct": change_pct,
+                "conditions": day_conds,
+                "mult": (
+                    change_multiplier(change_pct)
+                    if code in ("399006", "000688") else None
+                ),
+            }
+        result[code] = per_date
+    return result
 
 
 def resolve_return_pct_by_code(amounts=None, rows=None) -> dict[str, float | None]:
@@ -402,6 +567,7 @@ def render_backtest_html(
     subtitle: str = "",
     return_pct_by_code: dict[str, float | None] | None = None,
     daily_sections: list[dict] | None = None,
+    inline_by_code: dict | None = None,
 ) -> str:
     """生成含交互折线图的自包含 HTML。"""
     payload = build_chart_payload(daily_tables)
@@ -428,6 +594,17 @@ def render_backtest_html(
     )
 
     data_json = json.dumps(payload, ensure_ascii=False)
+    if inline_by_code is None:
+        if daily_sections:
+            from export_advice_sqlite import build_inline_payload
+
+            inline_by_code = build_inline_payload(sections=daily_sections).get("basis", {})
+        else:
+            inline_by_code = {}
+    advice_by_date = build_advice_by_date(payload, inline_by_code)
+    advice_by_date_json = json.dumps(advice_by_date, ensure_ascii=False).replace(
+        "</", "<\\/"
+    )
     advice_block = render_daily_advice_block(daily_sections)
     advice_engine_js = (Path(__file__).parent / "web" / "advice_engine.js").read_text(encoding="utf-8")
     chart_canvas_js = (Path(__file__).parent / "web" / "chart_canvas.js").read_text(encoding="utf-8")
@@ -505,6 +682,7 @@ def render_backtest_html(
   <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
+    const ADVICE_BY_DATE = {advice_by_date_json};
     const DEFAULT_CODE = {json.dumps(default_code)};
     const DEFAULT_START = {json.dumps(default_filter_start)};
     const DEFAULT_END = {json.dumps(default_filter_end)};
@@ -979,6 +1157,26 @@ def render_backtest_html(
       }};
     }}
 
+    function buildAdviceTipLines(code, date) {{
+      var byCode = ADVICE_BY_DATE[code];
+      var card = byCode && date ? byCode[date] : null;
+      if (!card) return [];
+      var lines = [];
+      var cp = card.changePct;
+      lines.push('涨跌幅  ' + (typeof cp === 'number' && isFinite(cp)
+        ? (cp >= 0 ? '+' : '') + (cp * 100).toFixed(2) + '%' : '—'));
+      var conds = card.conditions || [];
+      for (var i = 0; i < conds.length; i++) {{
+        var c = conds[i];
+        lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
+      }}
+      if (code === '399006' || code === '000688') {{
+        var m = card.mult;
+        lines.push('建议倍数 ' + (typeof m === 'number' && isFinite(m) ? m.toFixed(2) + '×' : '—'));
+      }}
+      return lines;
+    }}
+
     function render() {{
       const code = indexSelect.value;
       const series = ALL_DATA[code];
@@ -1003,6 +1201,7 @@ def render_backtest_html(
         ma200: chartData.ma200,
         buyPoints: chartData.buyPoints,
         sellPoints: chartData.sellPoints,
+        tipLines: function (date) {{ return buildAdviceTipLines(code, date); }},
       }});
 
     }}
@@ -1241,6 +1440,28 @@ def save_backtest_html(
     )
     # render 内已插入占位/传入区块；此处把保留的旧区块替换回去
     html = _DAILY_ADVICE_RE.sub(lambda _m: daily_block, html, count=1)
+    # 从最终区块提取 __ADVICE_INLINE__.basis，回填逐日建议快照（render 阶段区块可能尚未确定）
+    inline_match = re.search(
+        r"window\.__ADVICE_INLINE__=(\{.*?\});</script>", html, re.DOTALL
+    )
+    if inline_match:
+        try:
+            inline_by_code = json.loads(inline_match.group(1)).get("basis", {})
+            advice_by_date = build_advice_by_date(
+                build_chart_payload(daily_tables), inline_by_code
+            )
+            advice_by_date_json = json.dumps(
+                advice_by_date, ensure_ascii=False
+            ).replace("</", "<\\/")
+            html = re.sub(
+                r"const ADVICE_BY_DATE = \{.*?\};\n",
+                lambda _m: f"const ADVICE_BY_DATE = {advice_by_date_json};\n",
+                html,
+                count=1,
+                flags=re.DOTALL,
+            )
+        except (ValueError, KeyError):
+            pass
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(html, encoding="utf-8")
     return str(path)

@@ -19,6 +19,7 @@ from backtest_html import (
     _table_to_series,
     _write_block,
     build_advice_by_code,
+    build_advice_by_date,
     render_backtest_html,
     render_daily_advice_block,
 )
@@ -347,3 +348,122 @@ def test_render_html_has_ma200_data_and_renderer():
     assert "ma200" in html  # render() 将 ma200 传入 setOption
     assert "MA200" in html  # 图例与 tooltip 文案
     assert "fa8c16" in html  # 均线颜色
+
+
+def _legacy_hop1_render_html_advice_tooltip_hooks():
+    """HTML 内联建议卡片 tooltip 链路：tipLines 回调 / getCurrentCard / buildAdviceTipLines。"""
+    frame = _daily_frame([float(i + 1) for i in range(5)])
+    html = render_backtest_html(
+        title="测试",
+        daily_tables=[{"code": "399006", "name": "创业板指", "table": frame}],
+    )
+    # render() 传入 tipLines 回调，按当前 code 取建议行
+    assert "tipLines: function ()" in html
+    assert "buildAdviceTipLines(code)" in html
+    # buildAdviceTipLines 读 AdviceEngine.getCurrentCard()
+    assert "function buildAdviceTipLines(code)" in html
+    assert "AE.getCurrentCard" in html
+    # 涨跌幅实时、条件逐行、仅双创追加建议倍数
+    assert "涨跌幅" in html
+    assert "c.passed ? '✓' : '✗'" in html
+    assert "code === '399006' || code === '000688'" in html
+    assert "建议倍数" in html
+    # 多行渲染：pre-line + join('\n') + 越界收敛
+    assert "white-space:pre-line" in html
+    assert "tipLines.join('\\n')" in html
+
+    # advice_engine.js 暴露 getCurrentCard，renderCard 保存 lastCard
+    # 注：hop1 实时口径断言已作废，见下方 test_render_html_advice_tooltip_hooks_by_date
+    assert "getCurrentCard" in html
+    assert "state.lastCard = data || null" in html
+
+
+def test_build_advice_by_date_per_day():
+    """逐日快照：涨跌幅/双创倍数按 D 日算，非双创无倍数，日期串为键。"""
+    from backtest_html import build_chart_payload
+
+    payload = build_chart_payload([
+        {"code": "399006", "name": "创业板指", "table": _daily_frame([100.0, 110.0, 99.0])},
+        {"code": "000001", "name": "上证指数", "table": _daily_frame([100.0, 110.0, 99.0])},
+    ])
+    inline = {"399006": {"conditions": []}, "000001": {"conditions": []}}
+    out = build_advice_by_date(payload, inline)
+    dates = payload["399006"]["dates"]
+    # 首日无 D-1：涨跌幅 None；第二日 +10%；第三日 -10%
+    assert out["399006"][dates[0]]["changePct"] is None
+    assert out["399006"][dates[1]]["changePct"] == pytest.approx(0.10)
+    assert out["399006"][dates[2]]["changePct"] == pytest.approx(-0.10)
+    # 仅双创有倍数，且随当日涨跌幅变化（跌越多买越多）
+    assert out["399006"][dates[0]]["mult"] == 1.0
+    assert out["399006"][dates[1]]["mult"] < 1.0
+    assert out["399006"][dates[2]]["mult"] > 1.0
+    assert out["000001"][dates[1]]["mult"] is None
+    assert set(out["399006"]) == set(dates)
+
+
+def test_build_advice_by_date_recompute_and_lookback():
+    """回退口径：无逐日真实条件时，价格类条件按截至 D 的窗口滚动重算。"""
+    from backtest_html import build_chart_payload
+
+    closes = [100.0, 90.0, 80.0, 95.0]
+    payload = build_chart_payload([
+        {"code": "000001", "name": "上证指数", "table": _daily_frame(closes)}
+    ])
+    conds = [
+        {"name": "近2日低点", "passed": False, "detail": "买入需≤90.00",
+         "recompute": {"kind": "low", "lookback": 2, "low": 90.0}},
+    ]
+    out = build_advice_by_date(payload, {"000001": {"conditions": conds}})
+    dates = payload["000001"]["dates"]
+    d1 = out["000001"][dates[1]]["conditions"][0]
+    d2 = out["000001"][dates[2]]["conditions"][0]
+    assert "近2日低" in d2["detail"] and "80" in d2["detail"]
+    assert d1["detail"] != d2["detail"]  # 窗口随日期变化
+
+
+def test_build_advice_by_date_uses_daily_conditions():
+    """逐日真实条件优先：detail/passed 随日期变化、买入日达标。"""
+    from backtest_html import build_chart_payload
+
+    closes = [100.0, 110.0, 99.0]
+    frame = _daily_frame(closes)
+    frame["cond_json"] = [
+        json.dumps([{"name": "股债利差分位", "passed": False, "detail": "15%（需≥80%）"}]),
+        json.dumps([{"name": "股债利差分位", "passed": False, "detail": "30%（需≥80%）"}]),
+        json.dumps([{"name": "股债利差分位", "passed": True, "detail": "85%（需≥80%）"}]),
+    ]
+    payload = build_chart_payload([
+        {"code": "000001", "name": "上证指数", "table": frame},
+    ])
+    # inline 给一个不同的静态条件，确认逐日 cond_json 优先。
+    inline = {"000001": {"conditions": [
+        {"name": "静态", "passed": False, "detail": "今天值"},
+    ]}}
+    out = build_advice_by_date(payload, inline)
+    dates = payload["000001"]["dates"]
+    c0 = out["000001"][dates[0]]["conditions"][0]
+    c1 = out["000001"][dates[1]]["conditions"][0]
+    c2 = out["000001"][dates[2]]["conditions"][0]
+    assert c0["name"] == "股债利差分位"  # 逐日条件覆盖静态
+    assert c0["detail"] != c1["detail"]  # 读数随日期变化
+    assert c0["passed"] is False and c2["passed"] is True  # 买入日达标
+    assert "85" in c2["detail"]
+
+
+def test_render_html_advice_tooltip_hooks_by_date():
+    """HTML 逐日 tooltip 链路：ADVICE_BY_DATE / 带参 tipLines / 多行渲染。"""
+    frame = _daily_frame([float(i + 1) for i in range(5)])
+    html = render_backtest_html(
+        title="测试",
+        daily_tables=[{"code": "399006", "name": "创业板指", "table": frame}],
+    )
+    assert "const ADVICE_BY_DATE =" in html
+    assert "tipLines: function (date)" in html
+    assert "buildAdviceTipLines(code, date)" in html
+    assert "function buildAdviceTipLines(code, date)" in html
+    assert "AE.getCurrentCard" not in html
+    assert "涨跌幅" in html
+    assert "c.passed ? '✓' : '✗'" in html
+    assert "code === '399006' || code === '000688'" in html
+    assert "建议倍数" in html
+    assert "white-space:pre-line" in html
