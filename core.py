@@ -91,11 +91,13 @@ def build_intraday_warning(buy_eval, gate):
         },
     ]
     all_ok = spread_ok and pe_ok and price_ok
-    conclusion = (
-        "盘中三项同时满足，仍需收盘确认后执行"
-        if all_ok
-        else f"盘中未达标: {'、'.join(r['name'] for r in rows if not r['passed'])}"
-    )
+    if all_ok:
+        conclusion = "盘中三项同时满足，仍需收盘确认后执行"
+    else:
+        # 未达标项带出实际读数与阈值，面板只显示结论行，数值必须拼进来。
+        conclusion = "盘中未达标: " + "；".join(
+            f"{r['name']} {r['detail']}" for r in rows if not r["passed"]
+        )
     return {
         "rows": rows,
         "conclusion": conclusion,
