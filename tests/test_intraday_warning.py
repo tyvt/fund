@@ -132,6 +132,34 @@ def test_format_intraday_warning_lines(monkeypatch):
     assert core.format_intraday_warning(None) == []
 
 
+def test_conclusion_only_carries_live_price_row(monkeypatch):
+    """结论只带盘中独有的价格回撤；利差/PE 是 T-1 日频值，与收盘条目重复不重复展示。"""
+    monkeypatch.setattr("config.signal.INTRADAY_WARNING_ENABLED", True)
+    warning = core.build_intraday_warning(
+        _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
+    )
+    conclusion = warning["conclusion"]
+    assert "2.1%" in conclusion
+    assert "盘中推演" in conclusion
+    assert "利差分位" not in conclusion
+    assert "PE 分位" not in conclusion
+    assert warning["price_live"] == pytest.approx(0.021)
+
+
+def test_daily_price_row_dropped_when_intraday_present(monkeypatch):
+    """收盘判定里的「价格回撤」行由盘中预警承载，不再与盘中读数并列。"""
+    monkeypatch.setattr("config.signal.INTRADAY_WARNING_ENABLED", True)
+    warning = core.build_intraday_warning(
+        _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
+    )
+    text = "H30269 红利\n✗ 利差分位: 7.3%（需≥20%）\n✗ 价格回撤: 2.0%（需≥10%）\n建议: 观望"
+    out = core.drop_intraday_price_row(text, warning)
+    assert "利差分位" in out
+    assert "价格回撤: 2.0%" not in out
+    # 无盘中推演值时保持原文
+    assert core.drop_intraday_price_row(text, None) == text
+
+
 def test_advice_intraday_passes_conclusion_to_panel():
     """预警结论必须进 payload：面板只解析 ✓/✗ 行，文本行会被丢弃。"""
     from backtest_html import _advice_intraday

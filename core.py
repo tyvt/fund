@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """红利指数：信号生成与报告构建。"""
 
+import re
+
 from config import (
     DIVIDEND_SPREAD_HIGH_PERCENTILE_MIN,
     get_dividend_signal_config,
@@ -33,10 +35,14 @@ from signal_format import (
 )
 
 
+_PRICE_ROW_RE = re.compile(r"^[\u2713\u2717]\s*价格回撤\s*[:：]")
+
+
 def build_intraday_warning(buy_eval, gate):
     """红利 B 闸门的盘中预警：判定仍以日频收盘为准，此处仅供参考。
 
-    利差分位 / PE 分位取 T-1 日频值；价格回撤取实时价推演的 pct_below_high_live。
+    利差分位 / PE 分位取 T-1 日频值，与收盘条目完全一致，不进结论；
+    结论只带盘中独有的价格回撤（实时价推演的 pct_below_high_live）。
     """
     import pandas as pd
 
@@ -93,16 +99,28 @@ def build_intraday_warning(buy_eval, gate):
     all_ok = spread_ok and pe_ok and price_ok
     if all_ok:
         conclusion = "盘中三项同时满足，仍需收盘确认后执行"
+    elif not price_ok:
+        # 只带盘中独有的价格回撤读数：利差/PE 是 T-1 日频值，与收盘条目重复。
+        conclusion = f"盘中价格回撤未达标: {price_text}"
     else:
-        # 未达标项带出实际读数与阈值，面板只显示结论行，数值必须拼进来。
-        conclusion = "盘中未达标: " + "；".join(
-            f"{r['name']} {r['detail']}" for r in rows if not r["passed"]
-        )
+        conclusion = "盘中价格回撤已达标，收盘判定另看利差分位与 PE 分位"
     return {
         "rows": rows,
         "conclusion": conclusion,
         "note": "盘中满足、收盘可能回落，判定以日频收盘口径为准",
+        "price_live": float(price_live) if price_valid else None,
     }
+
+
+def drop_intraday_price_row(text, intraday_warning):
+    """收盘判定里去掉「价格回撤」行，改由盘中预警承载，避免同名两条读数打架。
+
+    利差分位/PE 分位是 T-1 日频值，与收盘条目完全相同，故不进盘中预警结论。
+    """
+    if not intraday_warning or intraday_warning.get("price_live") is None:
+        return text
+    rows = [line for line in str(text or "").splitlines() if not _PRICE_ROW_RE.match(line)]
+    return "\n".join(rows)
 
 
 def format_intraday_warning(intraday_warning) -> list[str]:
@@ -479,9 +497,12 @@ def build_index_section(
         extra=live_extra,
     )
     section = build_section_dict(buy_eval, signal_eval, lines)
+    intraday = signal_eval.get("intraday_warning")
+    # 收盘「价格回撤」行改由盘中预警承载，避免同名两条读数打架。
+    section["text"] = drop_intraday_price_row(section.get("text"), intraday)
     # 盘中预警只走结构化字段：文本行是「结论/提示」，不带 ✓/✗，
     # 面板条件解析会丢弃，需单独透传给卡片渲染。
-    section["intraday_warning"] = signal_eval.get("intraday_warning")
+    section["intraday_warning"] = intraday
     section.update(
         {
             "data_date": buy_eval.get("data_date") or buy_eval.get("index_date"),
