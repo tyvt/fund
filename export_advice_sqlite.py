@@ -177,6 +177,7 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
             "priceDisplay": card.get("priceDisplay"),
             "baseClose": _num((section.get("snapshot") or {}).get("close")),
             "conditions": conditions,
+            "intraday": card.get("intraday"),
         }
     return by_code, _config_payload()
 

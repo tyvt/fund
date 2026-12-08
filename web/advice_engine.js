@@ -167,7 +167,8 @@
       changePct: pct,
       mult: Math.round(mult * 100) / 100,
       amount: amount,
-      conditions: conditions
+      conditions: conditions,
+      intraday: base.intraday
     };
   }
 
@@ -187,10 +188,17 @@
         (c.tip ? '<span class="cond-info" data-tip="' + esc(c.tip) + '">ⓘ</span>' : '') +
         '<span class="cond-detail">' + esc(c.detail) + '</span></li>';
     }).join('');
+    var intraday = data.intraday;
+    var intradayHtml = '';
+    if (intraday && intraday.conclusion) {
+      intradayHtml = '<p class="advice-intraday">' +
+        '<span class="intraday-label">盘中预警（仅供参考）</span>' +
+        '<span class="intraday-text">' + esc(intraday.conclusion) + '</span></p>';
+    }
     host.innerHTML = '<article class="advice-card ' + (data.signalClass || 'sig-hold') + '">' +
       '<div class="advice-head"><span class="advice-title">' + esc(data.title || data.name || data.code) + '</span>' +
       '<span class="advice-signal">' + esc(data.signal || '—') + '</span></div>' +
-      '<ul class="advice-conditions">' + conds + '</ul></article>';
+      '<ul class="advice-conditions">' + conds + '</ul>' + intradayHtml + '</article>';
   }
 
   function setLiveLine(text) {

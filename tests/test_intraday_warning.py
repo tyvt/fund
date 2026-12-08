@@ -125,7 +125,18 @@ def test_format_intraday_warning_lines(monkeypatch):
     warning = core.build_intraday_warning(buy_eval, _gate())
     lines = core.format_intraday_warning(warning)
     assert lines[0] == "盘中预警（仅供参考）"
-    assert any("T-1 日频" in line for line in lines)
-    assert any("盘中推演" in line for line in lines)
     assert any(line.startswith("- 结论：") for line in lines)
+    assert any(line.startswith("- 提示：") for line in lines)
+    # 不输出 ✓/✗ 明细行：面板会把它渲染成与收盘判定重复的条件行
+    assert not any(line.lstrip().startswith(("✓", "✗")) for line in lines)
     assert core.format_intraday_warning(None) == []
+
+
+def test_advice_intraday_passes_conclusion_to_panel():
+    """预警结论必须进 payload：面板只解析 ✓/✗ 行，文本行会被丢弃。"""
+    from backtest_html import _advice_intraday
+
+    out = _advice_intraday({"conclusion": "盘中未达标: 价格回撤", "note": "以收盘为准"})
+    assert out == {"conclusion": "盘中未达标: 价格回撤", "note": "以收盘为准"}
+    assert _advice_intraday(None) is None
+    assert _advice_intraday({"conclusion": "   "}) is None

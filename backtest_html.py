@@ -39,6 +39,10 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .sig-sell .advice-signal { background: #fee2e2; color: #dc2626; }
   #daily-advice .advice-score { margin-left: auto; font-size: 0.75rem; color: #666; }
   #daily-advice .advice-conditions { list-style: none; margin: 0; padding: 4px 12px 10px; }
+  #daily-advice .advice-intraday { margin: 0; padding: 6px 12px 10px; font-size: 0.8rem;
+    line-height: 1.4; border-top: 1px dashed #eef0f2; color: #555; }
+  #daily-advice .advice-intraday .intraday-label { color: #b45309; font-weight: 600;
+    margin-right: 6px; }
   #daily-advice .cond-row { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0;
     border-bottom: 1px dashed #eef0f2; font-size: 0.82rem; line-height: 1.4; }
   #daily-advice .cond-row:last-child { border-bottom: none; }
@@ -107,6 +111,17 @@ def _parse_conditions(text):
     return conditions
 
 
+def _advice_intraday(intraday_warning):
+    """盘中预警只保留结论与提示；无结论则返回 None，前端不渲染该行。"""
+    if not intraday_warning:
+        return None
+    conclusion = str(intraday_warning.get("conclusion") or "").strip()
+    if not conclusion:
+        return None
+    note = str(intraday_warning.get("note") or "").strip()
+    return {"conclusion": conclusion, "note": note or None}
+
+
 def advice_sidecar_path(html_path) -> Path:
     p = Path(html_path)
     return p.parent / f"{p.stem}_advice.json"
@@ -139,6 +154,7 @@ def build_advice_by_code(sections) -> dict:
             "reason": reason,
             "priceDisplay": price_display,
             "conditions": _parse_conditions(text),
+            "intraday": _advice_intraday(s.get("intraday_warning")),
             "tencentSymbol": tencent_symbol_for_index(code),
         }
     return by_code
@@ -1030,11 +1046,16 @@ def render_backtest_html(
       const condBlock = condHtml
         ? `<ul class="advice-conditions">${{condHtml}}</ul>`
         : '<p class="advice-empty">暂无条件明细</p>';
+      const intraday = data.intraday;
+      const intradayBlock = (intraday && intraday.conclusion)
+        ? `<p class="advice-intraday"><span class="intraday-label">盘中预警（仅供参考）</span>`
+          + `<span class="intraday-text">${{escapeHtml(intraday.conclusion)}}</span></p>`
+        : '';
       adviceHost.innerHTML =
         `<article class="advice-card ${{sigClass}}">`
         + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
         + `<span class="advice-signal">${{signal}}</span></div>`
-        + condBlock + `</article>`;
+        + condBlock + intradayBlock + `</article>`;
     }}
 
     function escapeHtml(s) {{

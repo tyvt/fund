@@ -104,16 +104,17 @@ def build_intraday_warning(buy_eval, gate):
 
 
 def format_intraday_warning(intraday_warning) -> list[str]:
-    """盘中预警段落文本。"""
+    """盘中预警段落文本。
+
+    只输出结论与提示，不重复 ✓/✗ 明细行——面板会把每行 ✓/✗ 渲染成独立条件，
+    与收盘判定的三项同名同阈值，叠加会出现重复条件行。
+    """
     if not intraday_warning:
         return []
-    from signal_format import MARK_FAIL, MARK_PASS
-
     lines = ["盘中预警（仅供参考）"]
-    for row in intraday_warning.get("rows") or []:
-        mark = MARK_PASS if row.get("passed") else MARK_FAIL
-        lines.append(f"{mark} {row['name']}: {row['detail']}")
-    lines.append(f"- 结论：{intraday_warning.get('conclusion')}")
+    conclusion = intraday_warning.get("conclusion")
+    if conclusion:
+        lines.append(f"- 结论：{conclusion}")
     note = intraday_warning.get("note")
     if note:
         lines.append(f"- 提示：{note}")
@@ -428,7 +429,18 @@ def build_index_section(
 
     def _div_buy_eval_fn(snap):
         # 判定只认日频键：剔除任何 _live 后缀的盘中推演值。
-        daily = {k: v for k, v in snap.items() if not str(k).endswith("_live")}
+        # snap 可能是 dict，也可能是回测逐行传入的 namedtuple（Pandas 行），
+        # 后者没有 items()，不能直接按字典解包。
+        if hasattr(snap, "items") and hasattr(snap, "keys"):
+            pairs = list(snap.items())
+        else:
+            fields = getattr(snap, "_fields", None) or dir(snap)
+            pairs = [
+                (k, getattr(snap, k))
+                for k in fields
+                if not k.startswith("_") and not callable(getattr(snap, k, None))
+            ]
+        daily = {k: v for k, v in pairs if not str(k).endswith("_live")}
         return {"is_buy": is_buy_signal_row(daily, index_code)}
 
     signal_eval = enrich_signal_eval(
@@ -465,6 +477,9 @@ def build_index_section(
         extra=live_extra,
     )
     section = build_section_dict(buy_eval, signal_eval, lines)
+    # 盘中预警只走结构化字段：文本行是「结论/提示」，不带 ✓/✗，
+    # 面板条件解析会丢弃，需单独透传给卡片渲染。
+    section["intraday_warning"] = signal_eval.get("intraday_warning")
     section.update(
         {
             "data_date": buy_eval.get("data_date") or buy_eval.get("index_date"),
