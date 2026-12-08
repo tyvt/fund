@@ -87,18 +87,18 @@
       var ceil = extractCeil(entry.detail);
       out.passed = ceil != null ? live <= ceil : above <= 0.07;
       out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
-        '（买入需≤' + fmtPrice(ceil) + '）';
+        '（买入需≤' + fmtPrice(ceil) + extractDerivation(entry.detail) + '）';
     } else if (kind === 'high') {
       if (!isFinite(high) || high <= 0) return out;
       var ceilH = extractCeil(entry.detail);
       out.passed = ceilH != null ? live <= ceilH : (1 - live / high) >= 0.1;
       out.detail = '近' + lookback + '日高 ' + fmtPrice(high) +
-        '（买入需≤' + fmtPrice(ceilH) + '）';
+        '（买入需≤' + fmtPrice(ceilH) + extractDerivation(entry.detail) + '）';
     } else if (kind === 'range') {
       var ceilR = extractCeil(entry.detail);
       out.passed = ceilR != null ? live <= ceilR : out.passed;
       out.detail = '区间 ' + fmtPrice(low) + '–' + fmtPrice(high) +
-        '（买入需≤' + fmtPrice(ceilR) + '）';
+        '（买入需≤' + fmtPrice(ceilR) + extractDerivation(entry.detail) + '）';
     } else if (kind === 'trend') {
       if (!isFinite(high) || high <= 0) return out;
       var below = 1 - live / high;
@@ -108,6 +108,25 @@
       out.detail = pctText(below * 100) + '（需≥' + (threshold * 100).toFixed(0) + '%）';
     }
     return out;
+  }
+
+  // 保留 Python 端拼好的推导后缀（如「，=低点×1.10，较该低点涨幅≤10%」），
+  // 避免实时价重算把关系说明抹掉；旧 detail 无后缀时返回空串，兼容历史数据。
+  function extractDerivation(detail) {
+    if (!detail) return '';
+    var s = String(detail);
+    var marker = '买入需≤';
+    var p = s.indexOf(marker);
+    if (p < 0) return '';
+    var tail = s.slice(p + marker.length);
+    var i = 0;
+    while (i < tail.length) {
+      var c = tail.charAt(i);
+      if ((c >= '0' && c <= '9') || c === ',' || c === '.') { i++; } else { break; }
+    }
+    var end = tail.indexOf('）');
+    if (end < i) end = tail.length;
+    return tail.slice(i, end);
   }
 
   function extractCeil(detail) {

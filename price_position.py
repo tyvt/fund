@@ -284,7 +284,8 @@ def make_year_range_criterion(
         detail = (
             f"收盘 {format_index_price(close)}（区间 "
             f"{format_index_price(range_low)}–{format_index_price(range_high)}，"
-            f"买入需≤{format_index_price(max_close)}）"
+            f"买入需≤{format_index_price(max_close)}，"
+            f"=区间低+{_format_pct_threshold(max_year_range_pct)}×区间跨度）"
         )
     elif year_range_position is not None and not pd.isna(year_range_position):
         detail = (
@@ -316,7 +317,8 @@ def make_drawdown_from_high_criterion(
     if close is not None and lookback_high is not None:
         detail = (
             f"收盘 {format_index_price(close)}（近{lookback_days}日高 "
-            f"{format_index_price(lookback_high)}，买入需≤{format_index_price(min_close)}）"
+            f"{format_index_price(lookback_high)}，买入需≤{format_index_price(min_close)}，"
+            f"=高点×{1 - min_drawdown_pct:.2f}，距该高点回撤≥{_format_pct_threshold(min_drawdown_pct)}）"
         )
     elif pct_below_high is not None and not pd.isna(pct_below_high):
         detail = (
@@ -348,7 +350,8 @@ def make_price_position_criterion(
     if close is not None and lookback_low is not None:
         detail = (
             f"收盘 {format_index_price(close)}（近{lookback_days}日低 "
-            f"{format_index_price(lookback_low)}，买入需≤{format_index_price(max_close)}）"
+            f"{format_index_price(lookback_low)}，买入需≤{format_index_price(max_close)}，"
+            f"=低点×{1 + max_above_low_pct:.2f}，较该低点涨幅≤{_format_pct_threshold(max_above_low_pct)}）"
         )
     elif pct_above_low is not None and not pd.isna(pct_above_low):
         detail = (
