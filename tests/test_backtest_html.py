@@ -379,7 +379,7 @@ def _legacy_hop1_render_html_advice_tooltip_hooks():
 
 
 def test_build_advice_by_date_per_day():
-    """逐日快照：涨跌幅/双创倍数按 D 日算，非双创无倍数，日期串为键。"""
+    """逐日快照：涨跌幅按 D 日算，倍投取当日回撤加码 detail，非双创无倍投，日期串为键。"""
     from backtest_html import build_chart_payload
 
     payload = build_chart_payload([
@@ -393,12 +393,35 @@ def test_build_advice_by_date_per_day():
     assert out["399006"][dates[0]]["changePct"] is None
     assert out["399006"][dates[1]]["changePct"] == pytest.approx(0.10)
     assert out["399006"][dates[2]]["changePct"] == pytest.approx(-0.10)
-    # 仅双创有倍数，且随当日涨跌幅变化（跌越多买越多）
-    assert out["399006"][dates[0]]["mult"] == 1.0
-    assert out["399006"][dates[1]]["mult"] < 1.0
-    assert out["399006"][dates[2]]["mult"] > 1.0
-    assert out["000001"][dates[1]]["mult"] is None
+    # 小数 mult 已整体移除：任何一天都不再有 mult 字段
+    assert all("mult" not in out["399006"][d] for d in dates)
+    assert all("mult" not in out["000001"][d] for d in dates)
+    # 非双创无 addonMult 字段
+    assert all("addonMult" not in out["000001"][d] for d in dates)
     assert set(out["399006"]) == set(dates)
+
+
+def test_build_advice_by_date_addon_mult_from_detail():
+    """双创倍投：仅从当日「回撤加码」detail 取整数倍数，>1 才落 addonMult；异常/缺失降级。"""
+    from backtest_html import build_chart_payload
+
+    frame = _daily_frame([100.0, 90.0, 80.0, 95.0])
+    frame["cond_json"] = [
+        json.dumps([{"name": "回撤加码", "passed": True,
+                     "detail": "当前回撤 10%；>20%→2倍、>30%→3倍（严格大于）；当前 1倍"}]),
+        json.dumps([{"name": "回撤加码", "passed": True,
+                     "detail": "当前回撤 25%；>20%→2倍、>30%→3倍（严格大于）；当前 2倍"}]),
+        json.dumps([{"name": "回撤加码", "passed": True,
+                     "detail": "当前回撤 35%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍"}]),
+        json.dumps([{"name": "回撤加码", "passed": False, "detail": "无读数"}]),
+    ]
+    payload = build_chart_payload([{"code": "000688", "name": "科创50", "table": frame}])
+    out = build_advice_by_date(payload, {})
+    dates = payload["000688"]["dates"]
+    assert "addonMult" not in out["000688"][dates[0]]  # 1倍不落字段
+    assert out["000688"][dates[1]]["addonMult"] == 2.0
+    assert out["000688"][dates[2]]["addonMult"] == 3.0
+    assert "addonMult" not in out["000688"][dates[3]]  # detail 无读数降级
 
 
 def test_build_advice_by_date_recompute_and_lookback():
@@ -458,12 +481,19 @@ def test_render_html_advice_tooltip_hooks_by_date():
         daily_tables=[{"code": "399006", "name": "创业板指", "table": frame}],
     )
     assert "const ADVICE_BY_DATE =" in html
-    assert "tipLines: function (date)" in html
-    assert "buildAdviceTipLines(code, date)" in html
-    assert "function buildAdviceTipLines(code, date)" in html
+    assert "tipLines: function (date, close)" in html
+    assert "buildAdviceTipLines(code, date, close)" in html
+    assert "function buildAdviceTipLines(code, date, close)" in html
     assert "AE.getCurrentCard" not in html
+    # 首两行日期+点位，涨跌幅与逐行条件保留
+    assert "lines.push('日期  ' + date)" in html
+    assert "lines.push('点位  '" in html
+    assert "closes[idx2]" in html  # chart_canvas.js 透传当日点位
     assert "涨跌幅" in html
     assert "c.passed ? '✓' : '✗'" in html
     assert "code === '399006' || code === '000688'" in html
-    assert "建议倍数" in html
+    # 小数建议倍数已移除，改为真实倍投 N倍
+    assert "建议倍数" not in html
+    assert "倍投  " in html
+    assert "card.addonMult" in html
     assert "white-space:pre-line" in html

@@ -290,7 +290,7 @@
 
           var cv = closes[idx2];
           var mv2 = ma200[idx2];
-          var tipLines = typeof this.tipLines === 'function' ? this.tipLines(labels[idx2]) : null;
+          var tipLines = typeof this.tipLines === 'function' ? this.tipLines(labels[idx2], closes[idx2]) : null;
           if (Array.isArray(tipLines) && tipLines.length) {
             this.tip.textContent = tipLines.join('\n');
           } else {

@@ -474,9 +474,7 @@ def _advice_recompute_condition(cond: dict, closes: list, live) -> dict:
 
 
 def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
-    """逐交易日预生成建议快照 {code: {date: {changePct, conditions, mult}}}。"""
-    from buy_amount_change import change_multiplier
-
+    """逐交易日预生成建议快照 {code: {date: {changePct, conditions, addonMult}}}。"""
     result: dict = {}
     for code, series in chart_payload.items():
         dates = series.get("dates") or []
@@ -513,14 +511,29 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
                     )
                     for c in conds
                 ]
-            per_date[str(d)] = {
+            day_card = {
                 "changePct": change_pct,
                 "conditions": day_conds,
-                "mult": (
-                    change_multiplier(change_pct)
-                    if code in ("399006", "000688") else None
-                ),
             }
+            # 双创回撤加码：从 D 日真实「回撤加码」condition detail 取真实倍数（>20%→2、>30%→3），
+            # 仅 >1 时落 addonMult；小数建议倍数逻辑已整体移除。红利/美股无该行，不写字段。
+            if code in ("399006", "000688"):
+                for c in day_conds:
+                    if c.get("name") != "回撤加码":
+                        continue
+                    m = re.search(
+                        r"当前\s*([0-9]+(?:\.[0-9]+)?)\s*倍",
+                        str(c.get("detail") or ""),
+                    )
+                    if m:
+                        try:
+                            addon = float(m.group(1))
+                            if addon > 1:
+                                day_card["addonMult"] = addon
+                        except (TypeError, ValueError):
+                            pass
+                    break
+            per_date[str(d)] = day_card
         result[code] = per_date
     return result
 
@@ -1157,11 +1170,14 @@ def render_backtest_html(
       }};
     }}
 
-    function buildAdviceTipLines(code, date) {{
+    function buildAdviceTipLines(code, date, close) {{
       var byCode = ADVICE_BY_DATE[code];
       var card = byCode && date ? byCode[date] : null;
       if (!card) return [];
       var lines = [];
+      lines.push('日期  ' + date);
+      lines.push('点位  ' + (typeof close === 'number' && isFinite(close)
+        ? close.toLocaleString('zh-CN') : '—'));
       var cp = card.changePct;
       lines.push('涨跌幅  ' + (typeof cp === 'number' && isFinite(cp)
         ? (cp >= 0 ? '+' : '') + (cp * 100).toFixed(2) + '%' : '—'));
@@ -1170,9 +1186,12 @@ def render_backtest_html(
         var c = conds[i];
         lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
       }}
+      // 倍投仅双创按真实回撤阶梯显示整数倍数；红利/美股不显示。
       if (code === '399006' || code === '000688') {{
-        var m = card.mult;
-        lines.push('建议倍数 ' + (typeof m === 'number' && isFinite(m) ? m.toFixed(2) + '×' : '—'));
+        var am = card.addonMult;
+        if (typeof am === 'number' && isFinite(am) && am > 1) {{
+          lines.push('倍投  ' + (Number.isInteger(am) ? am : am.toFixed(2)) + '倍');
+        }}
       }}
       return lines;
     }}
@@ -1201,7 +1220,7 @@ def render_backtest_html(
         ma200: chartData.ma200,
         buyPoints: chartData.buyPoints,
         sellPoints: chartData.sellPoints,
-        tipLines: function (date) {{ return buildAdviceTipLines(code, date); }},
+        tipLines: function (date, close) {{ return buildAdviceTipLines(code, date, close); }},
       }});
 
     }}
