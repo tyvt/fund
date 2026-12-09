@@ -44,6 +44,10 @@ def resolve_simulate_amount(
     if base_amt <= 0:
         return 0
 
+    # 美股（NDX/SPX）不参与涨跌缩放/年度预算：固定基准金额，与图表口径一致。
+    if str(code).strip().upper() in {"NDX", "SPX"}:
+        return base_amt
+
     reference_base = base_amt
     if is_annual_budget_enabled(amounts):
         by_ref = amounts.get("reference_by_code") if amounts else None
