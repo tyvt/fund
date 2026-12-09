@@ -491,9 +491,9 @@ def test_render_html_advice_tooltip_hooks_by_date():
     assert "closes[idx2]" in html  # chart_canvas.js 透传当日点位
     assert "涨跌幅" in html
     assert "c.passed ? '✓' : '✗'" in html
-    assert "code === '399006' || code === '000688'" in html
-    # 小数建议倍数已移除，改为真实倍投 N倍
+    # 小数建议倍数与独立倍投行均已移除；倍数只在「回撤加码」明细的「当前 N倍」中展示
     assert "建议倍数" not in html
-    assert "倍投  " in html
-    assert "card.addonMult" in html
+    assert "倍投  " not in html
+    assert "card.addonMult" not in html
+    assert "倍投仅双创" not in html
     assert "white-space:pre-line" in html

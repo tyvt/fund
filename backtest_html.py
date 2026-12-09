@@ -1186,13 +1186,6 @@ def render_backtest_html(
         var c = conds[i];
         lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
       }}
-      // 倍投仅双创按真实回撤阶梯显示整数倍数；红利/美股不显示。
-      if (code === '399006' || code === '000688') {{
-        var am = card.addonMult;
-        if (typeof am === 'number' && isFinite(am) && am > 1) {{
-          lines.push('倍投  ' + (Number.isInteger(am) ? am : am.toFixed(2)) + '倍');
-        }}
-      }}
       return lines;
     }}
 
