@@ -20,7 +20,7 @@ CYB_HISTORICAL_GROWTH_MIN_DAYS = _env_int("CYB_HISTORICAL_GROWTH_MIN_DAYS", 756)
 CYB_HISTORICAL_GROWTH_FLOOR = _env_float("CYB_HISTORICAL_GROWTH_FLOOR", 0.1663)
 CYB_ROE_AVG = _env_float("CYB_ROE_AVG", 0.1229)
 # 创业板指：2016-2025 夏普偏低(0.41)且回撤大，收紧买入
-CYB_BUY_PEG_HIST_MAX = _env_float("CYB_BUY_PEG_HIST_MAX", 2.2)
+CYB_BUY_PEG_HIST_MAX = _env_float("CYB_BUY_PEG_HIST_MAX", 2.0)
 # 大盘绝对估值闸门：全市场(000906 中证全指)PE 分位上限，<=0 表示关闭闸门
 CYB_BUY_MARKET_PE_PCT_MAX = _env_float("CYB_BUY_MARKET_PE_PCT_MAX", 60.0)
 CYB_PERCENTILE_WINDOW = _env_int("CYB_PERCENTILE_WINDOW", 2520)
@@ -51,8 +51,11 @@ CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT = _env_float(
 
 # --- 卖出：单一粗移动止盈（A 方案，参数硬编码 0.15/0.50/90，见 cyb_signal）---
 CYB_SELL_ENABLED = _env_bool("CYB_SELL_ENABLED", True)
-# 双层极值止盈：默认启用并替代旧移动止盈；关闭时回退旧移动止盈。
-CYB_SELL_EXTREME_ENABLED = _env_bool("CYB_SELL_EXTREME_ENABLED", True)
+# 双层极值止盈：399006 默认关闭。8 终点敏感性回测中「不卖」更优 6/8 次（75%），
+# 估值极值卖点拖累收益；关闭后回退 cyb_signal.py:87 的 trailing(0.15/0.50/90) 兜底，
+# 故 CYB_SELL_ENABLED 保持 True，不得一刀切关闭整个卖出。000688 走 cn_broad 分支，不受此键影响。
+# 如需恢复旧行为：CYB_SELL_EXTREME_ENABLED=1。
+CYB_SELL_EXTREME_ENABLED = _env_bool("CYB_SELL_EXTREME_ENABLED", False)
 CYB_SELL_EXTREME_PE_SPLIT_PCT = _env_float("CYB_SELL_EXTREME_PE_SPLIT_PCT", 85.0)
 CYB_SELL_EXTREME_PE_CLEAR_PCT = _env_float("CYB_SELL_EXTREME_PE_CLEAR_PCT", 95.0)
 CYB_SELL_EXTREME_GAIN_MIN_PCT = _env_float("CYB_SELL_EXTREME_GAIN_MIN_PCT", 0.50)
