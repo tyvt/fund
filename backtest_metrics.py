@@ -181,12 +181,35 @@ def sharpe_ratio(
     return float(excess.mean() / std * math.sqrt(periods))
 
 
-def max_drawdown_pct(nav: pd.Series) -> float | None:
-    """最大回撤（%，负值表示回撤）。"""
+def unitized_nav(nav: pd.Series, cash_flows: pd.Series | None = None) -> pd.Series:
+    """剔除外部现金流后的单位化净值（起点 1）。
+
+    现金流按位置对齐：买入注资在当日计入 nav，须先从当日增量中扣除，
+    否则注资会被误当成收益、抬高峰值并低估回撤。
+    """
+    if nav is None or nav.empty:
+        return pd.Series(dtype=float)
+    if cash_flows is None or cash_flows.empty:
+        base = float(nav.iloc[0])
+        return nav / base if base > 0 else pd.Series(1.0, index=nav.index)
+    if len(cash_flows) != len(nav):
+        raise ValueError("cash_flows 与 nav 长度必须一致")
+    cf = pd.Series(cash_flows.to_numpy(), index=nav.index, dtype=float).fillna(0.0)
+    prev = nav.shift(1)
+    valid = prev > 0
+    daily = ((nav - cf - prev) / prev).where(valid, 0.0).fillna(0.0)
+    return (1.0 + daily).cumprod()
+
+
+def max_drawdown_pct(
+    nav: pd.Series, cash_flows: pd.Series | None = None
+) -> float | None:
+    """最大回撤（%，负值表示回撤）；提供 cash_flows 时按单位化净值计算。"""
     if nav is None or nav.empty:
         return None
-    peak = nav.cummax()
-    dd = (nav - peak) / peak
+    series = unitized_nav(nav, cash_flows) if cash_flows is not None else nav
+    peak = series.cummax()
+    dd = (series - peak) / peak
     if dd.empty:
         return None
     return float(dd.min() * 100)
@@ -289,7 +312,7 @@ def compute_strategy_metrics(
 
     strat_sharpe = sharpe_ratio(strat_returns)
     bench_sharpe = sharpe_ratio(bench_returns)
-    mdd = max_drawdown_pct(nav)
+    mdd = max_drawdown_pct(nav, flows)
     ann_ret = annualized_return_pct(total_return_pct, trading_days)
 
     return {

@@ -1236,7 +1236,7 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None):
     lines.extend([
         "",
         "**解读**：夏普越高，单位风险带来的超额收益越好；"
-        "最大回撤为策略持仓市值相对峰值的最大跌幅。",
+        "最大回撤为剔除现金流后的单位化净值相对峰值的最大跌幅。",
         "",
         "## 买卖日期",
         "",

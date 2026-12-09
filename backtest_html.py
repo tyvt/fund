@@ -895,15 +895,19 @@ def render_backtest_html(
         if (terminal > 0) {{ amounts.push(terminal); dates.push(lastDate); }}
         result.xirrPct = computeXirrPct(amounts, dates);
         const returns = [];
+        // 单位化净值：逐日剔除注资/提现，避免注资被当成收益抬高峰值。
+        const unitNavs = [1];
         for (let i = 1; i < navs.length; i++) {{
           const prev = navs[i - 1];
-          if (prev > 0) returns.push((navs[i] - flows[i] - prev) / prev);
+          const r = prev > 0 ? (navs[i] - flows[i] - prev) / prev : 0;
+          unitNavs.push(unitNavs[i - 1] * (1 + r));
+          if (prev > 0) returns.push(r);
         }}
         result.sharpe = computeSharpe(returns);
         let peak = -Infinity, peakIdx = -1;
         let mdd = 0, mddPeakIdx = -1, mddTroughIdx = -1;
-        for (let k = 0; k < navs.length; k++) {{
-          const nav = navs[k];
+        for (let k = 0; k < unitNavs.length; k++) {{
+          const nav = unitNavs[k];
           if (nav > peak) {{ peak = nav; peakIdx = k; }}
           if (peak > 0) {{
             const dd = (nav - peak) / peak;
@@ -915,13 +919,13 @@ def render_backtest_html(
           result.calmar = result.annualizedPct / Math.abs(result.maxDrawdownPct);
         }}
         if (mddPeakIdx >= 0 && mddTroughIdx >= 0) {{
-          const peakVal = navs[mddPeakIdx];
+          const peakVal = unitNavs[mddPeakIdx];
           let recoverIdx = -1;
-          for (let k = mddTroughIdx + 1; k < navs.length; k++) {{
-            if (navs[k] > peakVal) {{ recoverIdx = k; break; }}
+          for (let k = mddTroughIdx + 1; k < unitNavs.length; k++) {{
+            if (unitNavs[k] >= peakVal) {{ recoverIdx = k; break; }}
           }}
           if (recoverIdx >= 0) result.drawdownDays = recoverIdx - mddPeakIdx;
-          else {{ result.drawdownUnrecovered = true; result.drawdownDaysToEnd = navs.length - 1 - mddPeakIdx; }}
+          else {{ result.drawdownUnrecovered = true; result.drawdownDaysToEnd = unitNavs.length - 1 - mddPeakIdx; }}
         }}
       }}
 
@@ -1037,8 +1041,8 @@ def render_backtest_html(
       parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
       parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
       parts.push('回撤持续 ' + (stats.drawdownUnrecovered
-        ? '未收复（至样本末' + stats.drawdownDaysToEnd + '日）'
-        : (stats.drawdownDays != null ? stats.drawdownDays + '日' : '—')));
+        ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
+        : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—')));
       parts.push('触发-非触发后续差 ' + formatPct(stats.fwdGap6m) + '（有效' + stats.fwdValidCount + '次）');
       return parts.join(' · ');
     }}
