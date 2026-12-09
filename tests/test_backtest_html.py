@@ -164,6 +164,24 @@ def test_holding_avg_cost_metric():
     assert "Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'" in html
 
 
+def test_capital_metrics():
+    html = _rendered_html()
+    # result 初始化含三项资金指标字段，除零/空序列保持 null
+    assert "navMultiple: null, capitalUtilPct: null, maxFloatLoss: null," in html
+    # 绝对收益净值 = 期末市值 ÷ 累计投入
+    assert "result.navMultiple = (cash + units * lastClose) / totalBought;" in html
+    # 资金使用率 = 平均持仓市值 ÷ 累计投入（持仓市值排除已兑现现金）
+    assert "holdings.push(units * c);" in html
+    assert "result.capitalUtilPct = holdSum / holdings.length / totalBought * 100;" in html
+    # 最大浮亏 = 持仓期最大(成本 − 市值)，按真实买入金额；展示为负金额
+    assert "const floatLoss = costBasis - units * c;" in html
+    assert "if (floatLoss > maxFloatLoss) maxFloatLoss = floatLoss;" in html
+    assert "result.maxFloatLoss = maxFloatLoss;" in html
+    assert "parts.push('绝对收益净值 ' + formatRatio(stats.navMultiple));" in html
+    assert "parts.push('资金使用率 ' + formatPct(stats.capitalUtilPct));" in html
+    assert "Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—'" in html
+
+
 def _extract_is_trading_time(html):
     m = re.search(r"function isTradingTime\(now\) \{.*?\n    \}", html, re.S)
     assert m, "未找到 isTradingTime 函数"

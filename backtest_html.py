@@ -847,7 +847,8 @@ def render_backtest_html(
       const buyCount = vBuy.filter(Boolean).length;
 
       let units = 0, cash = 0, totalBought = 0, totalUnitsBought = 0;
-      const navs = [], flows = [], flowDates = [];
+      let costBasis = 0, maxFloatLoss = 0;
+      const navs = [], flows = [], flowDates = [], holdings = [];
       let lastClose = null, lastDate = null;
       for (let k = 0; k < vClose.length; k++) {{
         const c = vClose[k];
@@ -860,11 +861,15 @@ def render_backtest_html(
             units += amt / c;
             totalUnitsBought += amt / c;
             totalBought += amt;
+            costBasis += amt;
             cf = amt;
           }}
         }}
-        if (vSell[k] && units > 0) {{ cash += units * c; units = 0; }}
+        if (vSell[k] && units > 0) {{ cash += units * c; units = 0; costBasis = 0; }}
         navs.push(cash + units * c);
+        holdings.push(units * c);
+        const floatLoss = costBasis - units * c;
+        if (floatLoss > maxFloatLoss) maxFloatLoss = floatLoss;
         flows.push(cf);
         flowDates.push(lastDate);
       }}
@@ -874,10 +879,22 @@ def render_backtest_html(
         returnPct: null, annualizedPct: null, xirrPct: null, sharpe: null,
         maxDrawdownPct: null, calmar: null,
         avgCost: null, avgCostDiscountPct: null,
+        navMultiple: null, capitalUtilPct: null, maxFloatLoss: null,
         marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
         drawdownDays: null, drawdownUnrecovered: false, drawdownDaysToEnd: 0,
         fwdGap6m: null, fwdValidCount: 0,
       }};
+
+      // 绝对收益净值 = 期末市值 ÷ 累计投入（基金式净值倍数）
+      if (totalBought > 0) result.navMultiple = (cash + units * lastClose) / totalBought;
+      // 资金使用率 = 平均持仓市值 ÷ 累计投入；持仓市值排除已兑现的现金，仅 units*close
+      if (totalBought > 0 && holdings.length) {{
+        let holdSum = 0;
+        for (const h of holdings) holdSum += h;
+        result.capitalUtilPct = holdSum / holdings.length / totalBought * 100;
+      }}
+      // 最大浮亏金额 = 持仓期最大(成本 − 市值)，正值幅度，按真实买入金额（含双创倍投）
+      result.maxFloatLoss = maxFloatLoss;
 
       const tradingDays = navs.length;
       if (lastClose != null && totalBought > 0) {{
@@ -1044,6 +1061,10 @@ def render_backtest_html(
         ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
         : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—')));
       parts.push('触发-非触发后续差 ' + formatPct(stats.fwdGap6m) + '（有效' + stats.fwdValidCount + '次）');
+      parts.push('绝对收益净值 ' + formatRatio(stats.navMultiple));
+      parts.push('资金使用率 ' + formatPct(stats.capitalUtilPct));
+      parts.push('最大浮亏 ' + (stats.maxFloatLoss != null && Number.isFinite(stats.maxFloatLoss)
+        ? '-' + Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—'));
       return parts.join(' · ');
     }}
 
