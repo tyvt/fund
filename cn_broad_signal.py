@@ -41,10 +41,11 @@ from signal_format import (
 
 
 def _resolve_cn_broad_signal_short(is_buy, is_sell):
-    if is_buy:
-        return SIGNAL_BUY
+    # 估值清仓等卖出与回测 simulate_trades 一致：同日卖出优先于买入展示
     if is_sell:
         return SIGNAL_SELL
+    if is_buy:
+        return SIGNAL_BUY
     return SIGNAL_HOLD
 
 
@@ -333,7 +334,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         return {"is_buy": is_buy}
 
     sell_eval = evaluate_cn_broad_sell(snapshot)
-    is_sell = sell_eval["is_sell"] and not is_buy
+    is_sell = bool(sell_eval["is_sell"])
+    if is_sell:
+        is_buy = False
 
     failed = [c["name"] for c in applicable if not c["passed"]]
     if is_buy:
@@ -348,13 +351,27 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = "指标接近但未同时满足买入条件"
 
     display_criteria = sell_eval["sell_criteria"] if is_sell else applicable
-    display_score = sum(1 for c in display_criteria if c["passed"])
+    freeze_note = snapshot.get("pe_freeze_note")
+    if freeze_note:
+        # 调样日口径切换：分位沿用前值，作为展示项标注（不参与评分）。
+        display_criteria = [
+            *display_criteria,
+            make_criterion(
+                "调样估值口径保护",
+                True,
+                freeze_note,
+                applicable=False,
+                display_only=True,
+            ),
+        ]
+    scored_criteria = [c for c in display_criteria if not c.get("display_only")]
+    display_score = sum(1 for c in scored_criteria if c["passed"])
 
     return {
         "is_buy": is_buy,
         "is_sell": is_sell,
         "score": display_score,
-        "total": len(display_criteria),
+        "total": len(scored_criteria),
         "signal_short": _resolve_cn_broad_signal_short(is_buy, is_sell),
         "criteria": display_criteria,
         "summary": summary,

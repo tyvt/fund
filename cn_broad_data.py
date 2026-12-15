@@ -30,12 +30,37 @@ def read_cn_broad_indicator(index_code):
     return read_indicator_history(index_code)
 
 
-def _rolling_pe_calibration_scale(panel):
-    """用官方 PE 与行情 rolling_pe 重叠样本估计校准系数。"""
-    overlap = panel.dropna(subset=["official_pe", "rolling_pe"])
-    if overlap.empty:
-        return 1.0
-    return float((overlap["official_pe"] / overlap["rolling_pe"]).median())
+def _freeze_latest_pe_jump(panel, cfg):
+    """调样日口径切换保护：仅作用于最新信号，历史回测不调用。
+
+    最新一日 PE 相对前一日跳变超过阈值时，沿用前一交易日 PE 与 PE 分位，
+    返回用于条件明细的标注文本；否则返回 ``None``。连续冻结达到
+    ``pe_freeze_max_days`` 上限即接受新值并重置基准，避免真实口径切换长期卡旧值。
+    """
+    if not cfg.get("pe_jump_freeze_enabled", True):
+        return None
+    if panel is None or len(panel) < 2:
+        return None
+    threshold = float(cfg.get("pe_jump_freeze_pct", 30)) / 100.0
+    max_days = int(cfg.get("pe_freeze_max_days", 3))
+    pe = pd.to_numeric(panel["pe"], errors="coerce")
+    frozen_days = 0
+    for i in range(len(pe) - 1, 0, -1):
+        cur, prev = pe.iloc[i], pe.iloc[i - 1]
+        if pd.isna(cur) or pd.isna(prev) or prev == 0:
+            break
+        if abs(cur / prev - 1) > threshold:
+            frozen_days += 1
+        else:
+            break
+    if frozen_days == 0 or frozen_days >= max_days:
+        return None
+    last = panel.index[-1]
+    prev_idx = panel.index[-2]
+    panel.at[last, "pe"] = pe.iloc[-2]
+    if "pe_percentile" in panel.columns:
+        panel.at[last, "pe_percentile"] = panel.at[prev_idx, "pe_percentile"]
+    return "调样日估值口径切换，分位沿用前值"
 
 
 def build_cn_broad_valuation_history(
@@ -81,10 +106,9 @@ def build_cn_broad_valuation_history(
         panel["official_pe"] = pd.to_numeric(panel["official_pe"], errors="coerce")
         panel["rolling_pe"] = pd.to_numeric(panel["rolling_pe"], errors="coerce")
         panel["official_div"] = pd.to_numeric(panel["official_div"], errors="coerce")
-        scale = _rolling_pe_calibration_scale(panel)
-        panel["pe"] = panel["official_pe"].combine_first(
-            panel["rolling_pe"] * scale
-        )
+        # PE 统一为 perf(peg) 单源：官方 indicator P/E1 仅约 41 日历史，
+        # 无法支撑 2520 日分位；调样日两源口径同时切换会产生拼接假极值。
+        panel["pe"] = panel["rolling_pe"]
         if div_pe_ratio is not None:
             panel["dividend_yield"] = panel["official_div"].combine_first(
                 div_pe_ratio / panel["pe"]
@@ -174,8 +198,10 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         raise RuntimeError(f"无法构建 {meta['name']} 估值历史序列")
 
     panel = attach_cn_broad_percentiles(panel, index_code)
-    latest_row = panel.iloc[-1]
     cfg = get_cn_broad_signal_config(index_code)
+    # 调样日口径切换保护仅作用于最新信号；历史回测重放不调用本函数。
+    pe_freeze_note = _freeze_latest_pe_jump(panel, cfg)
+    latest_row = panel.iloc[-1]
     pe = float(latest_row["pe"])
     dividend_yield = float(latest_row["dividend_yield"])
     bond_yield = float(latest_row["bond_yield"])
@@ -191,6 +217,7 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "bond_yield": bond_yield,
         "spread": spread,
         "pe_percentile": latest_row["pe_percentile"],
+        "pe_freeze_note": pe_freeze_note,
         "dividend_percentile": latest_row["dividend_percentile"],
         "spread_percentile": latest_row["spread_percentile"],
         "market_pe_percentile": (

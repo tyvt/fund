@@ -112,7 +112,9 @@ def build_signal_history(
         panel["official_pe"] = pd.to_numeric(panel["official_pe"], errors="coerce")
         panel["rolling_pe"] = pd.to_numeric(panel["rolling_pe"], errors="coerce")
         panel["official_div"] = pd.to_numeric(panel["official_div"], errors="coerce")
-        panel["pe"] = panel["official_pe"].combine_first(panel["rolling_pe"])
+        # PE 派生链统一走 perf(peg) 单源，避免与官方 P/E1 口径混用产生假极值；
+        # 股息率仍以官方短序列为主、div_pe_ratio/pe 仅补历史（perf 无股息率字段）。
+        panel["pe"] = panel["rolling_pe"]
         if div_pe_ratio is not None:
             panel["dividend_yield"] = panel["official_div"].combine_first(
                 div_pe_ratio / panel["pe"]

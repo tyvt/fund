@@ -46,6 +46,9 @@ _CN_BROAD_CFG_SUFFIX = {
     "sell_extreme_gain_min_pct": "SELL_EXTREME_GAIN_MIN_PCT",
     "sell_extreme_trail_drawdown_pct": "SELL_EXTREME_TRAIL_DRAWDOWN_PCT",
     "buy_market_pe_pct_max": "BUY_MARKET_PE_PCT_MAX",
+    "pe_jump_freeze_pct": "PE_JUMP_FREEZE_PCT",
+    "pe_freeze_max_days": "PE_FREEZE_MAX_DAYS",
+    "pe_jump_freeze_enabled": "PE_JUMP_FREEZE_ENABLED",
 }
 
 _CN_BROAD_INT_KEYS = {
@@ -60,6 +63,7 @@ _CN_BROAD_INT_KEYS = {
     "buy_trend_slope_lookback_days",
     "sell_trailing_min_hold_days",
     "sell_cost_lookback_days",
+    "pe_freeze_max_days",
 }
 
 
@@ -100,6 +104,9 @@ def _cn_broad_index_defaults(**overrides):
         "sell_extreme_gain_min_pct": 0.50,
         "sell_extreme_trail_drawdown_pct": 0.15,
         "buy_market_pe_pct_max": 0.0,
+        "pe_jump_freeze_pct": 30.0,
+        "pe_freeze_max_days": 3,
+        "pe_jump_freeze_enabled": True,
     }
     cfg.update(overrides)
     return cfg
@@ -140,7 +147,7 @@ def get_cn_broad_signal_config(index_code):
     for key, suffix in _CN_BROAD_CFG_SUFFIX.items():
         default = per_index[key]
         env_names = [f"CN_BROAD_{index_code}_{suffix}"]
-        if key in ("buy_require_spread", "sell_extreme_enabled"):
+        if key in ("buy_require_spread", "sell_extreme_enabled", "pe_jump_freeze_enabled"):
             raw = None
             for name in env_names:
                 raw = os.environ.get(name)
