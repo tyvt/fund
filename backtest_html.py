@@ -111,6 +111,51 @@ def _parse_conditions(text):
     return conditions
 
 
+def _conditions_from_criteria(section):
+    """优先用结构化 criteria 生成条件，避免文本行被 strip 后丢项。
+
+    语义与 signal_format.append_signal_block 生成 ✓/✗ 文本行时逐字对齐：
+    过滤 applicable=false、展平 display_rows、尊重 mark_passed/show_if_buy、
+    缺 detail 回退占位符。criteria 缺失/为空时回退文本解析。
+    """
+    criteria = section.get("criteria")
+    if not isinstance(criteria, list) or not criteria:
+        return _parse_conditions(section.get("text"))
+    is_buy = bool(section.get("is_buy", False))
+    conditions = []
+    for c in criteria:
+        if not isinstance(c, dict) or not c.get("applicable", True):
+            continue
+        if c.get("show_if_buy") and not is_buy:
+            continue
+        rows = c.get("display_rows")
+        if rows:
+            for name, detail, passed in rows:
+                name = " ".join(str(name).split())
+                detail = " ".join(str(detail).split())
+                if not name:
+                    continue
+                cond = {"name": name, "passed": bool(passed), "detail": detail}
+                tip = _CONDITION_TIPS.get(name)
+                if tip:
+                    cond["tip"] = tip
+                conditions.append(cond)
+        else:
+            name = str(c.get("name") or "").strip()
+            if not name:
+                continue
+            cond = {
+                "name": name,
+                "passed": bool(c.get("mark_passed", c.get("passed", False))),
+                "detail": str(c.get("detail") or ""),
+            }
+            tip = _CONDITION_TIPS.get(name) or c.get("tip")
+            if tip:
+                cond["tip"] = tip
+            conditions.append(cond)
+    return conditions
+
+
 def _advice_intraday(intraday_warning):
     """盘中预警只保留结论与提示；无结论则返回 None，前端不渲染该行。"""
     if not intraday_warning:
@@ -153,7 +198,7 @@ def build_advice_by_code(sections) -> dict:
             "amount": amount,
             "reason": reason,
             "priceDisplay": price_display,
-            "conditions": _parse_conditions(text),
+            "conditions": _conditions_from_criteria(s),
             "intraday": _advice_intraday(s.get("intraday_warning")),
             "tencentSymbol": tencent_symbol_for_index(code),
         }

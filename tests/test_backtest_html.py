@@ -39,6 +39,74 @@ def test_build_advice_by_code_parses_realtime():
     assert by["399006"]["amount"] == 56
 
 
+def test_build_advice_by_code_structured_criteria_keeps_price_pullback():
+    """结构化 criteria 保留 B 闸「价格回撤」项，顶栏 signal 恒等 signal_short。"""
+    section = {
+        "code": "930955",
+        "name": "中证红利低波动100",
+        "signal_short": "观望",
+        "text": "930955\n✓ 利差分位: 30%（需≥20%）\n✓ PE 分位: 25%（需≤40%）",
+        "criteria": [
+            {"name": "利差分位", "passed": True, "detail": "30%（需≥20%）", "applicable": True},
+            {"name": "PE 分位", "passed": True, "detail": "25%（需≤40%）", "applicable": True},
+            {"name": "价格回撤", "passed": False, "detail": "5.0%（需≥10%）", "applicable": True},
+            {"name": "不适用项", "passed": False, "detail": "—", "applicable": False},
+        ],
+    }
+    by = build_advice_by_code([section])
+    card = by["930955"]
+    assert card["signal"] == "观望"  # 顶栏恒用 Python 权威信号
+    names = [c["name"] for c in card["conditions"]]
+    assert "价格回撤" in names  # 文本被 strip 的项由结构化 criteria 补回
+    assert "不适用项" not in names  # applicable=false 不当失败、不漏展示
+    pullback = next(c for c in card["conditions"] if c["name"] == "价格回撤")
+    assert pullback["passed"] is False
+
+
+def test_build_advice_by_code_criteria_flattens_display_rows():
+    """结构化 criteria 的 display_rows 展平为多条条件，与 append_signal_block 一致。"""
+    section = {
+        "code": "NDX",
+        "name": "纳斯达克100",
+        "signal_short": "买入",
+        "text": "",
+        "criteria": [{
+            "name": "趋势熔断", "passed": True, "detail": "距高点 -8%", "applicable": True,
+            "display_rows": [
+                ("近252高点回撤", "-8%", True),
+                ("收盘低于买入上限", "是", True),
+            ],
+        }],
+    }
+    names = [c["name"] for c in build_advice_by_code([section])["NDX"]["conditions"]]
+    assert names == ["近252高点回撤", "收盘低于买入上限"]
+
+
+def test_build_advice_by_code_criteria_fallback_to_text():
+    """无结构化 criteria 时回退文本解析，保持旧行为。"""
+    section = {
+        "code": "399006",
+        "name": "创业板指",
+        "signal_short": "买入",
+        "text": "✓ 距250日低点: 5%（需≥3%）",
+    }
+    card = build_advice_by_code([section])["399006"]
+    assert [c["name"] for c in card["conditions"]] == ["距250日低点"]
+
+
+def test_advice_engine_topbar_never_flips_signal():
+    """前端 computeCard 顶栏恒用 base.signal，无升格/美股翻转（源码守卫）。"""
+    import pathlib
+
+    src = (pathlib.Path(__file__).resolve().parents[1] / "web" / "advice_engine.js").read_text(
+        encoding="utf-8"
+    )
+    assert "staticAllPass" not in src  # 静态全绿升格已移除
+    assert "code === 'NDX' || code === 'SPX'" not in src  # 美股趋势翻转已移除
+    assert src.count("var signal = base.signal;") == 1
+    assert "signal = trend.passed" not in src
+
+
 def test_advice_amount_and_multiplier():
     up = _advice_change_and_amount({"text": "实时 1,221.19 +0.62% 20261117"})
     down = _advice_change_and_amount({"text": "实时 2,292.20 -1.20% 20261117"})

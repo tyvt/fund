@@ -134,27 +134,12 @@
     var conditions = (base.conditions || []).map(function (c) {
       return recomputeCondition(c, code, live.price, baseClose);
     });
-    // 信号：以静态信号为基准；美股趋势熔断随实时价可翻转。
+    // 顶栏信号恒用 Python 权威信号（base.signal/base.signalClass），不随实时价
+    // 做任何升格或翻转：静态全绿升格、NDX/SPX 趋势熔断翻转均已移除，以真正
+    // 保证 panel 顶栏与 Python signal_short 完全一致。conditions 仍照常重算，
+    // 仅供卡片明细展示，不参与顶栏判定。
     var signal = base.signal;
     var signalClass = base.signalClass;
-    if (code === 'NDX' || code === 'SPX') {
-      var trend = conditions.find(function (c) { return c.name === '趋势熔断'; });
-      if (trend) {
-        signal = trend.passed ? '买入' : '观望';
-        signalClass = trend.passed ? 'sig-buy' : 'sig-hold';
-      }
-    } else {
-      var failed = conditions.filter(function (c) { return c.passed === false; });
-      // 价格类条件实时翻转：若存在任何未达标项，保持/降级为观望；全部达标则买入。
-      var staticAllPass = (base.conditions || []).every(function (c) { return c.passed !== false; });
-      if (staticAllPass && failed.length === 0) {
-        signal = '买入'; signalClass = 'sig-buy';
-      } else if (!staticAllPass && failed.length === 0) {
-        signal = base.signal; signalClass = base.signalClass;
-      } else {
-        signal = '观望'; signalClass = 'sig-hold';
-      }
-    }
     return {
       code: code,
       name: base.name,

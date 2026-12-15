@@ -138,6 +138,8 @@ def build_section_dict(snapshot: dict, signal_eval: dict, lines: list[str]) -> d
         "signal_strength": signal_eval.get("signal_strength"),
         "strength_tier": signal_eval.get("strength_tier"),
         "criteria_met": signal_eval.get("criteria_met"),
+        "is_buy": signal_eval.get("is_buy", False),
+        "criteria": signal_eval.get("criteria"),
         "score": signal_eval.get("score"),
         "total": signal_eval.get("total"),
         "snapshot": snapshot,
