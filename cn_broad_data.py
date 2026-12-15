@@ -30,12 +30,12 @@ def read_cn_broad_indicator(index_code):
     return read_indicator_history(index_code)
 
 
-def _freeze_latest_pe_jump(panel, cfg):
-    """调样日口径切换保护：仅作用于最新信号，历史回测不调用。
+def _apply_pe_jump_freeze(panel, cfg, *, last_only=False):
+    """调样日口径切换保护：沿用前日 PE 与分位，避免拼接假极值触发清仓。
 
-    最新一日 PE 相对前一日跳变超过阈值时，沿用前一交易日 PE 与 PE 分位，
-    返回用于条件明细的标注文本；否则返回 ``None``。连续冻结达到
-    ``pe_freeze_max_days`` 上限即接受新值并重置基准，避免真实口径切换长期卡旧值。
+    ``last_only=True`` 仅处理最新一行（当日建议快照），并返回标注文案；
+    ``last_only=False`` 对全历史序列逐日应用（回测/图表与信号同源）。
+    连续跳变天数达到 ``pe_freeze_max_days`` 后接受新值，不再冻结。
     """
     if not cfg.get("pe_jump_freeze_enabled", True):
         return None
@@ -44,23 +44,51 @@ def _freeze_latest_pe_jump(panel, cfg):
     threshold = float(cfg.get("pe_jump_freeze_pct", 30)) / 100.0
     max_days = int(cfg.get("pe_freeze_max_days", 3))
     pe = pd.to_numeric(panel["pe"], errors="coerce")
-    frozen_days = 0
-    for i in range(len(pe) - 1, 0, -1):
+    freeze_note = "调样日估值口径切换，分位沿用前值"
+
+    if last_only:
+        frozen_days = 0
+        for i in range(len(pe) - 1, 0, -1):
+            cur, prev = pe.iloc[i], pe.iloc[i - 1]
+            if pd.isna(cur) or pd.isna(prev) or prev == 0:
+                break
+            if abs(cur / prev - 1) > threshold:
+                frozen_days += 1
+            else:
+                break
+        if frozen_days == 0 or frozen_days >= max_days:
+            return None
+        last = panel.index[-1]
+        prev_idx = panel.index[-2]
+        panel.at[last, "pe"] = pe.iloc[-2]
+        if "pe_percentile" in panel.columns:
+            panel.at[last, "pe_percentile"] = panel.at[prev_idx, "pe_percentile"]
+        return freeze_note
+
+    streak = 0
+    for i in range(1, len(pe)):
         cur, prev = pe.iloc[i], pe.iloc[i - 1]
         if pd.isna(cur) or pd.isna(prev) or prev == 0:
-            break
+            streak = 0
+            continue
         if abs(cur / prev - 1) > threshold:
-            frozen_days += 1
+            streak += 1
+            if 0 < streak < max_days:
+                prev_idx = panel.index[i - 1]
+                idx = panel.index[i]
+                panel.at[idx, "pe"] = pe.iloc[i - 1]
+                if "pe_percentile" in panel.columns:
+                    panel.at[idx, "pe_percentile"] = panel.at[
+                        prev_idx, "pe_percentile"
+                    ]
         else:
-            break
-    if frozen_days == 0 or frozen_days >= max_days:
-        return None
-    last = panel.index[-1]
-    prev_idx = panel.index[-2]
-    panel.at[last, "pe"] = pe.iloc[-2]
-    if "pe_percentile" in panel.columns:
-        panel.at[last, "pe_percentile"] = panel.at[prev_idx, "pe_percentile"]
-    return "调样日估值口径切换，分位沿用前值"
+            streak = 0
+    return None
+
+
+def _freeze_latest_pe_jump(panel, cfg):
+    """兼容别名：仅冻结最新信号一行。"""
+    return _apply_pe_jump_freeze(panel, cfg, last_only=True)
 
 
 def build_cn_broad_valuation_history(

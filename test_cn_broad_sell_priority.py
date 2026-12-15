@@ -126,6 +126,38 @@ class TestCnBroadSingleSourcePE(unittest.TestCase):
         hit, _ = pe_clear_sell_hit(50.0, 63.4, 95.0, True)
         self.assertFalse(hit)
 
+    def test_history_freeze_blocks_clear_sell_on_jump_day(self):
+        """全序列冻结：跳变日沿用前日分位，evaluate_cn_broad_sell 不触发清仓。"""
+        import pandas as pd
+
+        from cn_broad_data import _apply_pe_jump_freeze
+        from cn_broad_signal import evaluate_cn_broad_sell
+
+        panel = pd.DataFrame(
+            {
+                "pe": [61.54, 33.49, 157.54],
+                "pe_percentile": [63.4, 100.0, 100.0],
+                "spread_percentile": [80.0, 80.0, 80.0],
+                "market_pe_percentile": [50.0, 50.0, 50.0],
+            }
+        )
+        cfg = {
+            "pe_jump_freeze_enabled": True,
+            "pe_jump_freeze_pct": 30.0,
+            "pe_freeze_max_days": 3,
+        }
+        _apply_pe_jump_freeze(panel, cfg, last_only=False)
+        row = panel.iloc[-1]
+        snap = {
+            "code": "000688",
+            "pe_percentile": float(row["pe_percentile"]),
+            "market_pe_percentile": 50.0,
+        }
+        with patch("cn_broad_signal.cn_broad_sell_enabled", return_value=True):
+            ev = evaluate_cn_broad_sell(snap)
+        self.assertFalse(ev["is_sell"])
+        self.assertLess(float(row["pe_percentile"]), 90.0)
+
 
 if __name__ == "__main__":
     unittest.main()

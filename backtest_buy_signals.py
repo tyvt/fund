@@ -161,9 +161,14 @@ class BacktestPanels:
                 start_date=start,
                 bond_history=self.bond_history,
             )
-            self._cn_broad[index_code] = attach_cn_broad_percentiles(
-                panel, index_code
+            panel = attach_cn_broad_percentiles(panel, index_code)
+            from cn_broad_data import _apply_pe_jump_freeze
+            from config import get_cn_broad_signal_config
+
+            _apply_pe_jump_freeze(
+                panel, get_cn_broad_signal_config(index_code), last_only=False
             )
+            self._cn_broad[index_code] = panel
         return self._cn_broad[index_code]
 
     def us_index_panel(self, key):
