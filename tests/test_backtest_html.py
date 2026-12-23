@@ -19,6 +19,7 @@ from backtest_html import (
     DAILY_ADVICE_START,
     _advice_change_and_amount,
     _parse_conditions,
+    _sell_metrics_from_conditions,
     _table_to_series,
     _write_block,
     build_advice_by_code,
@@ -175,7 +176,10 @@ def test_export_hidden_buy_conditions_with_recompute_meta():
     assert hidden[0]["showIfBuy"] is True and hidden[0]["aux"] is True
     assert hidden[0]["recompute"] == {
         "kind": "addon", "lookback": 252, "high": 2207.86,
-        "ladder": [[0.3, 3.0], [0.2, 2.0]],
+        "ladder": [
+            [0.9, 9.0], [0.8, 8.0], [0.7, 7.0], [0.6, 6.0],
+            [0.5, 5.0], [0.4, 4.0], [0.3, 3.0], [0.2, 2.0],
+        ],
     }
 
 
@@ -210,7 +214,8 @@ def test_export_recompute_meta_and_decision_payload():
         {"name": "回撤加码", "passed": True, "detail": "", "recompute": addon},
         [11616.0, 2000.0, 1275.17], 1275.17,
     )
-    assert addon_out["passed"] is True and "当前 3倍" in addon_out["detail"]
+    assert addon_out["passed"] is True and "当前 8倍" in addon_out["detail"]
+    assert ">20%起每多跌10%加1倍（严格大于）" in addon_out["detail"]
 
     by_code, _ = _build_payload(sections=[{
         **section,
@@ -291,9 +296,11 @@ def _live_decision_fixture():
                 c("大盘PE分位", True, "47.2（需≤50）"),
             ],
             "buyConditions": [
-                c("回撤加码", True, "当前回撤 42.0%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍",
+                c("回撤加码", True, "当前回撤 42.0%；>20%起每多跌10%加1倍（严格大于）；当前 4倍",
                   {"kind": "addon", "lookback": 252, "high": 2207.86,
-                   "ladder": [[0.30, 3], [0.20, 2]]}, aux=True, show_if_buy=True),
+                   "ladder": [[0.9, 9], [0.8, 8], [0.7, 7], [0.6, 6],
+                              [0.5, 5], [0.4, 4], [0.3, 3], [0.2, 2]]},
+                  aux=True, show_if_buy=True),
             ],
             "decision": dec("enriched", cooldown_ok=True, score=4, total=5,
                             snapshot={"pe_percentile": 47.2, "spread_percentile": 80.2,
@@ -308,9 +315,11 @@ def _live_decision_fixture():
                 c("近30日低点", True, "收盘 2,284.84（近30日低 2,183.58，买入需≤2,401.94，=低点×1.10，较该低点涨幅≤10%）",
                   {"kind": "low", "lookback": 30, "low": 2183.584}),
                 c("大盘PE分位", True, "47.2（需≤60）"),
-                c("回撤加码", True, "当前回撤 47.7%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍",
+                c("回撤加码", True, "当前回撤 47.7%；>20%起每多跌10%加1倍（严格大于）；当前 4倍",
                   {"kind": "addon", "lookback": 252, "high": 4372.0,
-                   "ladder": [[0.30, 3], [0.20, 2]]}, aux=True, show_if_buy=True),
+                   "ladder": [[0.9, 9], [0.8, 8], [0.7, 7], [0.6, 6],
+                              [0.5, 5], [0.4, 4], [0.3, 3], [0.2, 2]]},
+                  aux=True, show_if_buy=True),
             ],
             "decision": dec("enriched", cooldown_ok=True, score=4, total=4,
                             snapshot={"pe_percentile": 47.2, "lookback_high_price": 4372.0,
@@ -406,9 +415,10 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
     }
     assert addons["000688"]["base"] is None
     assert "当前回撤 42.2%" in addons["000688"]["live"]
-    assert "当前 3倍" in addons["000688"]["live"]
+    assert "当前 4倍" in addons["000688"]["live"]
+    assert ">20%起每多跌10%加1倍（严格大于）" in addons["000688"]["live"]
     assert "当前回撤 47.7%" in addons["399006"]["base"]
-    assert "当前 3倍" in addons["399006"]["base"]
+    assert "当前 4倍" in addons["399006"]["base"]
     assert addons["399006"]["live"] is None
     for code in ("H30269", "000922", "930955", "NDX", "SPX"):
         assert addons[code] == {"base": None, "live": None}
@@ -823,14 +833,16 @@ def test_build_advice_by_date_addon_mult_from_detail():
     """双创倍投：仅从当日「回撤加码」detail 取整数倍数，>1 才落 addonMult；异常/缺失降级。"""
     from backtest_html import build_chart_payload
 
-    frame = _daily_frame([100.0, 90.0, 80.0, 95.0])
+    frame = _daily_frame([100.0, 90.0, 80.0, 85.0, 95.0])
     frame["cond_json"] = [
         json.dumps([{"name": "回撤加码", "passed": True,
-                     "detail": "当前回撤 10%；>20%→2倍、>30%→3倍（严格大于）；当前 1倍"}]),
+                     "detail": "当前回撤 10%；>20%起每多跌10%加1倍（严格大于）；当前 1倍"}]),
         json.dumps([{"name": "回撤加码", "passed": True,
-                     "detail": "当前回撤 25%；>20%→2倍、>30%→3倍（严格大于）；当前 2倍"}]),
+                     "detail": "当前回撤 25%；>20%起每多跌10%加1倍（严格大于）；当前 2倍"}]),
         json.dumps([{"name": "回撤加码", "passed": True,
-                     "detail": "当前回撤 35%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍"}]),
+                     "detail": "当前回撤 35%；>20%起每多跌10%加1倍（严格大于）；当前 3倍"}]),
+        json.dumps([{"name": "回撤加码", "passed": True,
+                     "detail": "当前回撤 45%；>20%起每多跌10%加1倍（严格大于）；当前 4倍"}]),
         json.dumps([{"name": "回撤加码", "passed": False, "detail": "无读数"}]),
     ]
     payload = build_chart_payload([{"code": "000688", "name": "科创50", "table": frame}])
@@ -839,7 +851,8 @@ def test_build_advice_by_date_addon_mult_from_detail():
     assert "addonMult" not in out["000688"][dates[0]]  # 1倍不落字段
     assert out["000688"][dates[1]]["addonMult"] == 2.0
     assert out["000688"][dates[2]]["addonMult"] == 3.0
-    assert "addonMult" not in out["000688"][dates[3]]  # detail 无读数降级
+    assert out["000688"][dates[3]]["addonMult"] == 4.0
+    assert "addonMult" not in out["000688"][dates[4]]  # detail 无读数降级
 
 
 def test_build_advice_by_date_recompute_and_lookback():
@@ -891,6 +904,42 @@ def test_build_advice_by_date_uses_daily_conditions():
     assert "85" in c2["detail"]
 
 
+def test_build_advice_by_date_sell_signal_and_metrics():
+    """卖出日：isSell/signal/sellMetrics 落盘；买入日不带卖出投影。"""
+    from backtest_html import build_chart_payload
+
+    frame = _daily_frame([100.0, 110.0, 120.0])
+    frame.loc[2, "sell"] = "卖出"
+    frame["cond_json"] = [
+        json.dumps([]),
+        json.dumps([]),
+        json.dumps([
+            {"name": "止盈回落", "passed": True, "detail": "已触发"},
+            {"name": "PE 分位", "passed": False, "detail": "60%"},
+        ]),
+    ]
+    payload = build_chart_payload([
+        {"code": "399006", "name": "创业板指", "table": frame},
+    ])
+    out = build_advice_by_date(payload, {})
+    dates = payload["399006"]["dates"]
+    assert out["399006"][dates[0]]["isSell"] is False
+    day2 = out["399006"][dates[2]]
+    assert day2["isSell"] is True
+    assert day2["signal"] == "卖出"
+    assert day2["signalClass"] == "sig-sell"
+    names = [m["name"] for m in day2["sellMetrics"]]
+    assert "止盈回落" in names
+
+
+def test_sell_metrics_from_conditions_fallback():
+    """卖出日无命名指标行时降级为卖出触发占位。"""
+    conds = [{"name": "PE 分位", "passed": True, "detail": "x"}]
+    rows = _sell_metrics_from_conditions(conds, is_sell=True)
+    assert len(rows) == 1
+    assert rows[0]["name"] == "卖出触发"
+
+
 def test_render_html_advice_tooltip_hooks_by_date():
     """HTML 逐日 tooltip 链路：ADVICE_BY_DATE / 带参 tipLines / 多行渲染。"""
     frame = _daily_frame([float(i + 1) for i in range(5)])
@@ -902,6 +951,13 @@ def test_render_html_advice_tooltip_hooks_by_date():
     assert "tipLines: function (date, close, isBuy, isSell)" in html
     assert "buildAdviceTipLines(code, date, close, isBuy, isSell)" in html
     assert "function buildAdviceTipLines(code, date, close, isBuy, isSell)" in html
+    assert "function buildHistoricalAdviceCard(code, date)" in html
+    assert "chartDaySelection" in html
+    assert "onSelectDay: function (date)" in html
+    assert "dates: filtered.dates," in html
+    assert "advice-sell-title" in html
+    assert "—— 卖出指标 ——" in html
+    assert "if (isChartDaySelected()) return;" in html
     assert "AE.getCurrentCard" not in html
     # 首两行日期+点位，涨跌幅与逐行条件保留
     assert "lines.push('日期  ' + date)" in html

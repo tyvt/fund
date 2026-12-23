@@ -20,6 +20,7 @@
     this.view = { start: 0, end: 0 };
     this.hover = null;
     this.drag = null;
+    this.selectedIdx = null;
     this.tip = document.createElement('div');
     this.tip.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:5;'
       + 'background:rgba(255,255,255,.97);border:1px solid #d9d9d9;border-radius:4px;'
@@ -46,7 +47,9 @@
     var ma200 = Array.isArray(o.ma200) ? o.ma200 : [];
     var buys = Array.isArray(o.buys) ? o.buys : [];
     var sells = Array.isArray(o.sells) ? o.sells : [];
+    var dates = Array.isArray(o.dates) ? o.dates : [];
     this.tipLines = typeof o.tipLines === 'function' ? o.tipLines : null;
+    this.onSelectDay = typeof o.onSelectDay === 'function' ? o.onSelectDay : null;
     this.opt = {
       title: o.title || '',
       labels: labels.slice(0, n),
@@ -54,41 +57,100 @@
       ma200: ma200.slice(0, n),
       buys: buys.slice(0, n),
       sells: sells.slice(0, n),
+      dates: dates.slice(0, n),
       buyPoints: Array.isArray(o.buyPoints) ? o.buyPoints : [],
       sellPoints: Array.isArray(o.sellPoints) ? o.sellPoints : [],
     };
     this.view = { start: 0, end: Math.max(1, n) };
     this.hover = null;
+    this.selectedIdx = null;
     this.tip.style.display = 'none';
     this.draw();
   };
 
   SelfChart.prototype.resize = function () { this.draw(); };
 
+  SelfChart.prototype._indexAtPlotX = function (plotX) {
+    var labels = this.opt.labels;
+    var n = labels.length;
+    if (!n) return null;
+    var v0 = this.view.start;
+    var span = Math.max(0.0001, this.view.end - v0);
+    var rect = this.el.getBoundingClientRect();
+    var w = Math.max(1, Math.floor(rect.width));
+    var plotW = Math.max(1, w - PAD.left - PAD.right);
+    var idx = Math.round(v0 + plotX / plotW * span);
+    if (idx < 0) idx = 0;
+    if (idx >= n) idx = n - 1;
+    return idx;
+  };
+
+  SelfChart.prototype._dateForIndex = function (idx) {
+    var dates = this.opt.dates;
+    if (Array.isArray(dates) && idx >= 0 && idx < dates.length && dates[idx]) {
+      return String(dates[idx]);
+    }
+    var labels = this.opt.labels;
+    if (idx >= 0 && idx < labels.length) return String(labels[idx]);
+    return null;
+  };
+
   SelfChart.prototype._bind = function () {
     var self = this;
     this.canvas.addEventListener('mousemove', function (e) {
       if (self.drag) {
-        var rect = self.canvas.getBoundingClientRect();
         var dx = e.clientX - self.drag.x;
-        var span = self.drag.end - self.drag.start;
-        var plotW = Math.max(1, rect.width - PAD.left - PAD.right);
-        var delta = -dx / plotW * span;
-        var n = self.opt.labels.length;
-        var start = self.drag.start + delta;
-        if (start < 0) { start = 0; }
-        if (start + span > n) { start = n - span; }
-        self.view = { start: start, end: start + span };
-        self.draw();
-        return;
+        var dy = e.clientY - self.drag.y;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) self.drag.moved = true;
+        if (self.drag.moved) {
+          var rect = self.canvas.getBoundingClientRect();
+          var span = self.drag.end - self.drag.start;
+          var plotW = Math.max(1, rect.width - PAD.left - PAD.right);
+          var delta = -dx / plotW * span;
+          var n = self.opt.labels.length;
+          var start = self.drag.start + delta;
+          if (start < 0) { start = 0; }
+          if (start + span > n) { start = n - span; }
+          self.view = { start: start, end: start + span };
+          self.draw();
+          return;
+        }
       }
       self.hover = { x: e.clientX, y: e.clientY };
       self.draw();
     });
     this.canvas.addEventListener('mousedown', function (e) {
-      self.drag = { x: e.clientX, start: self.view.start, end: self.view.end };
+      self.drag = {
+        x: e.clientX,
+        y: e.clientY,
+        start: self.view.start,
+        end: self.view.end,
+        moved: false,
+      };
     });
-    window.addEventListener('mouseup', function () { self.drag = null; });
+    window.addEventListener('mouseup', function (e) {
+      var d = self.drag;
+      if (d && !d.moved) {
+        var rect = self.canvas.getBoundingClientRect();
+        var hx = e.clientX - rect.left;
+        var hy = e.clientY - rect.top;
+        var plotW = Math.max(1, rect.width - PAD.left - PAD.right);
+        var plotH = Math.max(1, rect.height - PAD.top - PAD.bottom);
+        if (hx >= PAD.left && hx <= PAD.left + plotW
+          && hy >= PAD.top && hy <= PAD.top + plotH) {
+          var idx = self._indexAtPlotX(hx - PAD.left);
+          if (idx != null) {
+            self.selectedIdx = idx;
+            self.draw();
+            var date = self._dateForIndex(idx);
+            if (date && typeof self.onSelectDay === 'function') {
+              self.onSelectDay(date, idx);
+            }
+          }
+        }
+      }
+      self.drag = null;
+    });
     this.canvas.addEventListener('mouseleave', function () {
       self.hover = null;
       self.tip.style.display = 'none';
@@ -283,6 +345,29 @@
     }
     drawPoints(this.opt.buyPoints, false);
     drawPoints(this.opt.sellPoints, true);
+
+    if (this.selectedIdx != null && this.selectedIdx >= 0 && this.selectedIdx < n) {
+      var si = this.selectedIdx;
+      var sv = closes[si];
+      if (finite(sv)) {
+        var sx = X(si);
+        ctx.strokeStyle = 'rgba(22, 119, 255, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sx, PAD.top);
+        ctx.lineTo(sx, PAD.top + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#1677ff';
+        ctx.beginPath();
+        ctx.arc(sx, Y(sv), 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
 
     if (this.hover && !this.drag) {
       var hx = this.hover.x - rect.left;

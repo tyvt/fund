@@ -16,6 +16,7 @@ from config import (
     BUY_AMOUNT_CHANGE_SENSITIVITY,
     BUY_AMOUNT_DEFAULT,
 )
+from valuation_trend_sell import ADDON_RULE_TEXT
 
 DAILY_ADVICE_START = "<!--DAILY_ADVICE_START-->"
 DAILY_ADVICE_END = "<!--DAILY_ADVICE_END-->"
@@ -88,6 +89,9 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .cond-detail { color: #666; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
+  #daily-advice .advice-day-badge { margin: 0; padding: 6px 12px 0; font-size: 0.75rem; color: #6b7280; }
+  #daily-advice .advice-sell-title { margin: 0; padding: 6px 12px 0; font-size: 0.78rem; font-weight: 600; color: #dc2626; }
+  #daily-advice .advice-sell-metrics { list-style: none; margin: 0; padding: 2px 12px 8px; }
 """
 
 
@@ -601,18 +605,61 @@ def _advice_recompute_condition(cond: dict, closes: list, live) -> dict:
                 mult = m
         out["passed"] = True
         out["detail"] = (
-            f"当前回撤 {below * 100:.1f}%；>20%→2倍、>30%→3倍（严格大于）；"
+            f"当前回撤 {below * 100:.1f}%；{ADDON_RULE_TEXT}；"
             f"当前 {mult:g}倍"
         )
     return out
 
 
+_SELL_METRIC_NAME_RE = re.compile(r"卖出|止盈|清仓")
+
+
+def _day_signal_short(is_buy: bool, is_sell: bool) -> str:
+    if is_sell:
+        return "卖出"
+    if is_buy:
+        return "买入"
+    return "观望"
+
+
+def _day_signal_class(is_buy: bool, is_sell: bool) -> str:
+    if is_sell:
+        return "sig-sell"
+    if is_buy:
+        return "sig-buy"
+    return "sig-hold"
+
+
+def _sell_metrics_from_conditions(conditions, *, is_sell: bool) -> list[dict]:
+    if not is_sell:
+        return []
+    rows: list[dict] = []
+    for c in conditions or []:
+        name = str(c.get("name") or "")
+        if not _SELL_METRIC_NAME_RE.search(name):
+            continue
+        rows.append(
+            {
+                "name": name,
+                "passed": bool(c.get("passed")),
+                "detail": c.get("detail"),
+            }
+        )
+    if not rows:
+        rows.append(
+            {"name": "卖出触发", "passed": True, "detail": "图表当日标记为卖出信号"}
+        )
+    return rows
+
+
 def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
-    """逐交易日预生成建议快照 {code: {date: {changePct, conditions, addonMult}}}。"""
+    """逐交易日预生成建议快照（含买卖点、卖出指标投影）。"""
     result: dict = {}
     for code, series in chart_payload.items():
         dates = series.get("dates") or []
         closes = series.get("closes") or []
+        buys = series.get("buys") or []
+        sells = series.get("sells") or []
         conds = (inline_by_code.get(code) or {}).get("conditions") or []
         cond_by_date = series.get("cond_by_date") or {}
         per_date = {}
@@ -645,11 +692,21 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
                     )
                     for c in conds
                 ]
+            is_buy = i < len(buys) and bool(buys[i])
+            is_sell = i < len(sells) and bool(sells[i])
+            sell_metrics = _sell_metrics_from_conditions(day_conds, is_sell=is_sell)
             day_card = {
+                "date": str(d),
+                "close": float(live) if valid_live else None,
                 "changePct": change_pct,
                 "conditions": day_conds,
+                "isBuy": is_buy,
+                "isSell": is_sell,
+                "sellMetrics": sell_metrics,
+                "signal": _day_signal_short(is_buy, is_sell),
+                "signalClass": _day_signal_class(is_buy, is_sell),
             }
-            # 双创回撤加码：从 D 日真实「回撤加码」condition detail 取真实倍数（>20%→2、>30%→3），
+            # 双创回撤加码：从 D 日真实「回撤加码」condition detail 取真实倍数（>20% 起每多跌 10% 加 1 倍），
             # 仅 >1 时落 addonMult；小数建议倍数逻辑已整体移除。红利/美股无该行，不写字段。
             if code in ("399006", "000688"):
                 for c in day_conds:
@@ -1317,6 +1374,50 @@ def render_backtest_html(
       }};
     }}
 
+    var chartDaySelection = null;
+
+    function clearChartDaySelection() {{
+      chartDaySelection = null;
+    }}
+
+    function isChartDaySelected() {{
+      return !!(chartDaySelection
+        && chartDaySelection.code === indexSelect.value
+        && chartDaySelection.date);
+    }}
+
+    function buildHistoricalAdviceCard(code, date) {{
+      var byCode = ADVICE_BY_DATE[code];
+      var card = byCode && date ? byCode[date] : null;
+      var series = ALL_DATA[code];
+      if (!card || !series) return null;
+      var conds = (card.conditions || []).slice();
+      if (!card.isBuy) {{
+        conds = conds.filter(function (c) {{ return c.name !== '回撤加码'; }});
+      }}
+      var sellMetrics = card.isSell ? (card.sellMetrics || []) : [];
+      var closeVal = card.close;
+      if (closeVal == null && typeof date === 'string') {{
+        var idx = series.dates.indexOf(date);
+        if (idx >= 0 && series.closes[idx] != null) closeVal = series.closes[idx];
+      }}
+      return {{
+        code: code,
+        title: (series.name || code) + ' · ' + date,
+        signal: card.signal || (card.isSell ? '卖出' : (card.isBuy ? '买入' : '观望')),
+        signalClass: card.signalClass || 'sig-hold',
+        conditions: conds,
+        sellMetrics: sellMetrics,
+        historical: true,
+        selectedDate: date,
+        changePct: card.changePct,
+        close: closeVal,
+        priceDisplay: (typeof closeVal === 'number' && isFinite(closeVal))
+          ? closeVal.toLocaleString('zh-CN') : '—',
+        intraday: null,
+      }};
+    }}
+
     function buildAdviceTipLines(code, date, close, isBuy, isSell) {{
       var byCode = ADVICE_BY_DATE[code];
       var card = byCode && date ? byCode[date] : null;
@@ -1328,11 +1429,23 @@ def render_backtest_html(
       var cp = card.changePct;
       lines.push('涨跌幅  ' + (typeof cp === 'number' && isFinite(cp)
         ? (cp >= 0 ? '+' : '') + (cp * 100).toFixed(2) + '%' : '—'));
+      var sellRows = isSell ? (card.sellMetrics || []) : [];
+      var sellNameSet = {{}};
+      if (sellRows.length) {{
+        lines.push('—— 卖出指标 ——');
+        for (var s = 0; s < sellRows.length; s++) {{
+          var sm = sellRows[s];
+          if (sm.name) sellNameSet[sm.name] = true;
+          lines.push((sm.passed ? '✓' : '✗') + ' ' + (sm.name || '卖出')
+            + (sm.detail ? '  ' + sm.detail : ''));
+        }}
+      }}
       var conds = card.conditions || [];
       for (var i = 0; i < conds.length; i++) {{
         var c = conds[i];
         // 回撤加码仅买入日展示；非买入日（含卖出）隐藏
         if (!isBuy && c.name === '回撤加码') continue;
+        if (isSell && sellNameSet[c.name]) continue;
         lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
       }}
       return lines;
@@ -1364,10 +1477,27 @@ def render_backtest_html(
         sellPoints: chartData.sellPoints,
         buys: filtered.buys,
         sells: filtered.sells,
+        dates: filtered.dates,
         tipLines: function (date, close, isBuy, isSell) {{
           return buildAdviceTipLines(code, date, close, isBuy, isSell);
         }},
+        onSelectDay: function (date) {{
+          if (!date) return;
+          chartDaySelection = {{ code: code, date: date }};
+          var hist = buildHistoricalAdviceCard(code, date);
+          renderAdviceCard(hist);
+          if (adviceLive) {{
+            adviceLive.textContent = '图表选日 · ' + date + '（历史快照，不刷新盘中价）';
+          }}
+        }},
       }});
+      if (isChartDaySelected()) {{
+        var selHist = buildHistoricalAdviceCard(code, chartDaySelection.date);
+        renderAdviceCard(selHist);
+        if (adviceLive) {{
+          adviceLive.textContent = '图表选日 · ' + chartDaySelection.date + '（历史快照，不刷新盘中价）';
+        }}
+      }}
 
     }}
 
@@ -1393,7 +1523,11 @@ def render_backtest_html(
       const title = escapeHtml(data.title || data.code || '指数');
       const signal = escapeHtml(data.signal || '—');
       const sigClass = data.signalClass || 'sig-hold';
-      const conds = Array.isArray(data.conditions) ? data.conditions : [];
+      const sellRowsRaw = Array.isArray(data.sellMetrics) ? data.sellMetrics : [];
+      const sellNameSet = new Set(sellRowsRaw.map((c) => c.name).filter(Boolean));
+      const isSellCard = data.signal === '卖出' || data.signalClass === 'sig-sell';
+      const conds = (Array.isArray(data.conditions) ? data.conditions : [])
+        .filter((c) => !(isSellCard && sellNameSet.has(c.name)));
       const condHtml = conds.map((c) => {{
         const ok = !!c.passed;
         const mark = ok ? '✓' : '✗';
@@ -1410,6 +1544,26 @@ def render_backtest_html(
       const condBlock = condHtml
         ? `<ul class="advice-conditions">${{condHtml}}</ul>`
         : '<p class="advice-empty">暂无条件明细</p>';
+      const sellRows = sellRowsRaw;
+      const sellHtml = isSellCard && sellRows.length
+        ? sellRows.map((c) => {{
+            const ok = !!c.passed;
+            const mark = ok ? '✓' : '✗';
+            const name = escapeHtml(c.name || '卖出');
+            const detail = escapeHtml(c.detail || '');
+            return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
+              + `<span class="cond-mark">${{mark}}</span>`
+              + `<span class="cond-name">${{name}}</span>`
+              + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
+              + `</li>`;
+          }}).join('')
+        : '';
+      const sellBlock = sellHtml
+        ? `<p class="advice-sell-title">卖出指标</p><ul class="advice-sell-metrics">${{sellHtml}}</ul>`
+        : '';
+      const dayBadge = data.historical && data.selectedDate
+        ? `<p class="advice-day-badge">图表选日 · ${{escapeHtml(data.selectedDate)}}</p>`
+        : '';
       const intraday = data.intraday;
       const intradayBlock = (intraday && intraday.conclusion)
         ? `<p class="advice-intraday"><span class="intraday-label">盘中预警（仅供参考）</span>`
@@ -1417,9 +1571,10 @@ def render_backtest_html(
         : '';
       adviceHost.innerHTML =
         `<article class="advice-card ${{sigClass}}">`
+        + dayBadge
         + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
         + `<span class="advice-signal">${{signal}}</span></div>`
-        + condBlock + intradayBlock + `</article>`;
+        + sellBlock + condBlock + intradayBlock + `</article>`;
     }}
 
     function escapeHtml(s) {{
@@ -1427,12 +1582,20 @@ def render_backtest_html(
     }}
 
     function syncAdviceCard() {{
+      const code = indexSelect.value;
+      if (isChartDaySelected()) {{
+        const hist = buildHistoricalAdviceCard(code, chartDaySelection.date);
+        renderAdviceCard(hist);
+        if (adviceLive) {{
+          adviceLive.textContent = '图表选日 · ' + chartDaySelection.date + '（历史快照，不刷新盘中价）';
+        }}
+        return;
+      }}
       if (window.AdviceEngine && window.__ADVICE_INLINE__ && typeof AdviceEngine.refresh === 'function') {{
         AdviceEngine.refresh();
         return;
       }}
       if (typeof DAILY_ADVICE_BY_CODE === 'undefined') return;
-      const code = indexSelect.value;
       renderAdviceCard(DAILY_ADVICE_BY_CODE[code]);
       liveRefresh();
     }}
@@ -1466,6 +1629,7 @@ def render_backtest_html(
     let isRefreshing = false;
 
     function liveRefresh() {{
+      if (isChartDaySelected()) return;
       if (typeof DAILY_ADVICE_BY_CODE === 'undefined' || !adviceLive) return;
       const code = indexSelect.value;
       const data = DAILY_ADVICE_BY_CODE[code];
@@ -1531,6 +1695,7 @@ def render_backtest_html(
         .then((r) => (r.ok ? r.json() : null))
         .then((body) => {{
           if (!body || !body.byCode) return;
+          if (isChartDaySelected()) return;
           Object.assign(DAILY_ADVICE_BY_CODE, body.byCode);
           syncAdviceCard();
         }})
@@ -1548,6 +1713,7 @@ def render_backtest_html(
     }}
 
     indexSelect.addEventListener('change', () => {{
+      clearChartDaySelection();
       const series = ALL_DATA[indexSelect.value];
       if (periodSelect.value !== 'custom') {{
         applyPeriod(periodSelect.value, series);
@@ -1557,18 +1723,24 @@ def render_backtest_html(
     }});
     periodSelect.addEventListener('change', () => {{
       if (periodSelect.value === 'custom') return;
+      clearChartDaySelection();
       applyPeriod(periodSelect.value, ALL_DATA[indexSelect.value]);
       render();
+      syncAdviceCard();
     }});
     document.getElementById('applyBtn').addEventListener('click', () => {{
+      clearChartDaySelection();
       const series = ALL_DATA[indexSelect.value];
       periodSelect.value = detectPeriod(startInput.value, endInput.value, series);
       render();
+      syncAdviceCard();
     }});
     document.getElementById('resetBtn').addEventListener('click', () => {{
+      clearChartDaySelection();
       periodSelect.value = DEFAULT_PERIOD;
       applyPeriod(DEFAULT_PERIOD, ALL_DATA[indexSelect.value]);
       render();
+      syncAdviceCard();
     }});
     window.addEventListener('resize', () => {{ chart.resize(); }});
     applyPeriod(DEFAULT_PERIOD, ALL_DATA[DEFAULT_CODE]);
