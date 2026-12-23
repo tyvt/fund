@@ -54,12 +54,13 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-meta { color: #666; font-size: 0.8rem; margin-bottom: 10px; }
   #daily-advice .advice-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
   #daily-advice .advice-card { border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08);
-    overflow: hidden; border-left: 5px solid #9ca3af; align-self: start; max-width: 480px; }
+    width: fit-content; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+    border-left: 5px solid #9ca3af; align-self: start; }
   #daily-advice .sig-buy { border-left-color: #16a34a; }
   #daily-advice .sig-sell { border-left-color: #dc2626; }
   #daily-advice .sig-hold { border-left-color: #9ca3af; }
   #daily-advice .advice-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-    border-bottom: 1px solid #eef0f2; flex-wrap: wrap; }
+    border-bottom: 1px solid #eef0f2; flex-wrap: nowrap; white-space: nowrap; }
   #daily-advice .advice-title { font-weight: 600; font-size: 0.9rem; }
   #daily-advice .advice-signal { margin-left: 0; font-size: 0.78rem; font-weight: 600;
     padding: 2px 8px; border-radius: 10px; background: #f0f0f2; color: #555; }
@@ -72,7 +73,7 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-intraday .intraday-label { color: #b45309; font-weight: 600;
     margin-right: 6px; }
   #daily-advice .cond-row { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0;
-    border-bottom: 1px dashed #eef0f2; font-size: 0.82rem; line-height: 1.4; }
+    border-bottom: 1px dashed #eef0f2; font-size: 0.82rem; line-height: 1.4; white-space: nowrap; }
   #daily-advice .cond-row:last-child { border-bottom: none; }
   #daily-advice .cond-mark { font-weight: 700; flex: 0 0 auto; }
   #daily-advice .cond-ok .cond-mark { color: #16a34a; }
@@ -84,7 +85,7 @@ _DAILY_ADVICE_CSS = """
     position: absolute; left: -6px; top: 130%; z-index: 20; white-space: nowrap;
     background: #333; color: #fff; padding: 4px 8px; border-radius: 4px;
     font-size: 0.75rem; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
-  #daily-advice .cond-detail { color: #666; word-break: break-all; }
+  #daily-advice .cond-detail { color: #666; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
 """
