@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from buy_cooldown import (
     check_cooldown,
     estimate_cooldown_amount_multiplier,
@@ -143,4 +145,61 @@ def build_section_dict(snapshot: dict, signal_eval: dict, lines: list[str]) -> d
         "score": signal_eval.get("score"),
         "total": signal_eval.get("total"),
         "snapshot": snapshot,
+        "live_decision": _live_decision(snapshot, signal_eval),
+    }
+
+
+_LIVE_DECISION_SNAPSHOT_KEYS = (
+    "pe_percentile",
+    "pb_percentile",
+    "forward_pe_percentile",
+    "trailing_pe_percentile",
+    "spread_percentile",
+    "dividend_yield_percentile",
+    "us10y_percentile",
+    "year_range_position",
+    "pct_above_low",
+    "pct_below_high",
+    "ma_slope_pct",
+    "lookback_low_price",
+    "lookback_high_price",
+    "range_low_price",
+    "range_high_price",
+    "close",
+)
+
+
+def _live_decision(snapshot: dict, signal_eval: dict) -> dict:
+    """导出前端按盘中实时价重算顶栏建议所需的决策参数（只读快照，不改 Python 信号）。"""
+    enriched = "cooldown_ok" in signal_eval and "signal_strength" in signal_eval
+    if enriched:
+        mode = "enriched"
+    elif "intraday_warning" in signal_eval:
+        mode = "dividend_b"
+    else:
+        mode = "us"
+    snap = {}
+    for key in _LIVE_DECISION_SNAPSHOT_KEYS:
+        value = snapshot.get(key)
+        if value is None:
+            continue
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(num):
+            snap[key] = num
+    return {
+        "mode": mode,
+        "is_sell": bool(signal_eval.get("is_sell", False)),
+        "cooldown_ok": (
+            bool(signal_eval.get("cooldown_ok")) if "cooldown_ok" in signal_eval else None
+        ),
+        "strength": signal_eval.get("signal_strength"),
+        "score": signal_eval.get("score"),
+        "total": signal_eval.get("total"),
+        "strong_min": SIGNAL_STRENGTH_STRONG_MIN,
+        "eligible_min": SIGNAL_STRENGTH_ELIGIBLE_MIN,
+        "near_buy_margin": SIGNAL_NEAR_BUY_MARGIN_PCT,
+        "snapshot": snap,
     }

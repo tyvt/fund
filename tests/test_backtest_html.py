@@ -3,6 +3,7 @@
 import calendar
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -94,17 +95,237 @@ def test_build_advice_by_code_criteria_fallback_to_text():
     assert [c["name"] for c in card["conditions"]] == ["距250日低点"]
 
 
-def test_advice_engine_topbar_never_flips_signal():
-    """前端 computeCard 顶栏恒用 base.signal，无升格/美股翻转（源码守卫）。"""
-    import pathlib
+def test_conditions_from_criteria_marks_aux():
+    """仅展示/辅助条件打 aux，不参与盘中顶栏门槛判定。"""
+    from backtest_html import _conditions_from_criteria
 
-    src = (pathlib.Path(__file__).resolve().parents[1] / "web" / "advice_engine.js").read_text(
-        encoding="utf-8"
+    section = {
+        "is_buy": True,
+        "criteria": [
+            {"name": "趋势熔断", "passed": True, "detail": "10.7%（需≥5%）",
+             "display_rows": [("趋势熔断", "10.7%（需≥5%）", True),
+                              ("买入上限", "29,663.25（收盘≤此价方可定投）", True)]},
+            {"name": "回撤加码", "passed": True, "detail": "当前 3倍", "show_if_buy": True},
+            {"name": "调样估值口径保护", "passed": True, "detail": "仅展示", "display_only": True},
+            {"name": "近30日低点", "passed": True, "detail": "买入需≤2,401.94"},
+        ],
+    }
+    conds = {c["name"]: c for c in _conditions_from_criteria(section)}
+    assert conds["买入上限"].get("aux") is True
+    assert conds["回撤加码"].get("aux") is True
+    assert conds["调样估值口径保护"].get("aux") is True
+    assert "aux" not in conds["近30日低点"]
+
+
+def test_export_recompute_meta_and_decision_payload():
+    """红利价格回撤、双创回撤加码、美股买入上限均带重算元数据与决策参数。"""
+    from export_advice_sqlite import _build_payload, _recompute_meta
+
+    section = {
+        "code": "H30269",
+        "snapshot": {
+            "close": 11279.21, "lookback_high_price": 11616.0,
+            "high_lookback_days": 252, "spread_percentile": 24.6,
+        },
+        "live_decision": {
+            "mode": "dividend_b", "is_sell": False, "cooldown_ok": None,
+            "strength": None, "score": 1, "total": 3,
+            "strong_min": 60, "eligible_min": 40, "near_buy_margin": 5.0,
+            "snapshot": {"spread_percentile": 24.6, "close": 11279.21},
+        },
+    }
+    cond = {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥10%）"}
+    assert _recompute_meta(section, cond) == {
+        "kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.1
+    }
+    addon = _recompute_meta({**section, "code": "000688"},
+                            {"name": "回撤加码", "passed": True, "detail": "当前 3倍"})
+    assert addon["kind"] == "addon" and addon["high"] == 11616.0
+    ceil = _recompute_meta(section, {"name": "买入上限", "passed": True, "detail": "29,663.25"})
+    assert ceil["kind"] == "trend_ceil" and ceil["high"] == 11616.0
+    from backtest_html import _advice_recompute_condition
+    addon_out = _advice_recompute_condition(
+        {"name": "回撤加码", "passed": True, "detail": "", "recompute": addon},
+        [11616.0, 2000.0, 1275.17], 1275.17,
     )
-    assert "staticAllPass" not in src  # 静态全绿升格已移除
-    assert "code === 'NDX' || code === 'SPX'" not in src  # 美股趋势翻转已移除
-    assert src.count("var signal = base.signal;") == 1
-    assert "signal = trend.passed" not in src
+    assert addon_out["passed"] is True and "当前 3倍" in addon_out["detail"]
+
+    by_code, _ = _build_payload(sections=[{
+        **section,
+        "text": "✓ 利差分位: 24.6%（需≥20%）\n✗ 价格回撤: 2.9%（需≥10%）",
+        "signal_short": "观望",
+        "criteria": [
+            {"name": "利差分位", "passed": True, "detail": "24.6%（需≥20%）"},
+            {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥10%）"},
+        ],
+    }])
+    assert by_code["H30269"]["decision"]["mode"] == "dividend_b"
+    assert by_code["H30269"]["conditions"][1]["recompute"]["kind"] == "drawdown"
+
+
+def _live_decision_fixture():
+    """构造 7 指数盘中决策测试载荷（基准读数与当前内联面板一致）。"""
+    def c(name, passed, detail, recompute=None, aux=False):
+        out = {"name": name, "passed": passed, "detail": detail}
+        if recompute:
+            out["recompute"] = recompute
+        if aux:
+            out["aux"] = True
+        return out
+
+    def dec(mode, snap=None, **kw):
+        out = {
+            "mode": mode, "is_sell": False, "cooldown_ok": None,
+            "strength": None, "score": None, "total": None,
+            "strong_min": 60, "eligible_min": 40, "near_buy_margin": 5.0,
+            "snapshot": snap or {},
+        }
+        out.update(kw)
+        return out
+
+    basis = {
+        "H30269": {
+            "signal": "观望", "signalClass": "sig-hold", "baseClose": 11279.21,
+            "conditions": [
+                c("利差分位", True, "24.6%（需≥20%）"),
+                c("PE 分位", False, "93.7%（需≤90%）"),
+                c("价格回撤", False, "2.9%（需≥10%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.10}),
+            ],
+            "decision": dec("dividend_b"),
+        },
+        "000922": {
+            "signal": "观望", "signalClass": "sig-hold", "baseClose": 5564.41,
+            "conditions": [
+                c("利差分位", False, "8.7%（需≥20%）"),
+                c("PE 分位", False, "95.9%（需≤90%）"),
+                c("价格回撤", False, "6.9%（需≥10%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.10}),
+            ],
+            "decision": dec("dividend_b"),
+        },
+        "930955": {
+            "signal": "观望", "signalClass": "sig-hold", "baseClose": 11947.83,
+            "conditions": [
+                c("利差分位", True, "38.5%（需≥20%）"),
+                c("PE 分位", True, "80.8%（需≤90%）"),
+                c("价格回撤", False, "2.8%（需≥10%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 12291.0, "threshold": 0.10}),
+            ],
+            "decision": dec("dividend_b"),
+        },
+        "000688": {
+            "signal": "观望", "signalClass": "sig-hold", "baseClose": 1280.35,
+            "conditions": [
+                c("股债利差分位", True, "80.2%（需≥54%）"),
+                c("近120日低点", False, "收盘 1,280.35（近120日低 1,151.28，买入需≤1,277.92，=低点×1.11，较该低点涨幅≤11%）",
+                  {"kind": "low", "lookback": 120, "low": 1151.28}),
+                c("近252日高点", True, "收盘 1,280.35（近252日高 2,207.86，买入需≤1,898.76，=高点×0.86，距该高点回撤≥14%）",
+                  {"kind": "high", "lookback": 252, "high": 2207.86}),
+                c("近1年价格区间", True, "收盘 1,280.35（区间 1,151.28–2,207.86，买入需≤1,552.78，=区间低+38%×区间跨度）",
+                  {"kind": "range", "lookback": 252, "low": 1151.28, "high": 2207.86}),
+                c("大盘PE分位", True, "47.2（需≤50）"),
+            ],
+            "decision": dec("enriched", cooldown_ok=True, score=4, total=5,
+                            snapshot={"pe_percentile": 47.2, "spread_percentile": 80.2,
+                                      "lookback_low_price": 1151.28, "lookback_high_price": 2207.86,
+                                      "range_low_price": 1151.28, "range_high_price": 2207.86,
+                                      "close": 1280.35}),
+        },
+        "399006": {
+            "signal": "买入", "signalClass": "sig-buy", "baseClose": 2284.842,
+            "conditions": [
+                c("PEG(近5年增速)", True, "1.55（需≤2.0，增速 16.6%）"),
+                c("近30日低点", True, "收盘 2,284.84（近30日低 2,183.58，买入需≤2,401.94，=低点×1.10，较该低点涨幅≤10%）",
+                  {"kind": "low", "lookback": 30, "low": 2183.584}),
+                c("大盘PE分位", True, "47.2（需≤60）"),
+                c("回撤加码", True, "当前回撤 47.7%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍",
+                  {"kind": "addon", "lookback": 252, "high": 4372.0,
+                   "ladder": [[0.30, 3], [0.20, 2]]}, aux=True),
+            ],
+            "decision": dec("enriched", cooldown_ok=True, score=4, total=4,
+                            snapshot={"pe_percentile": 47.2, "lookback_high_price": 4372.0,
+                                      "pct_below_high": 0.477, "close": 2284.842}),
+        },
+        "NDX": {
+            "signal": "买入", "signalClass": "sig-buy", "baseClose": 27897.916,
+            "conditions": [
+                c("趋势熔断", True, "10.7%（需≥5%）",
+                  {"kind": "trend", "lookback": 252, "high": 31224.4727, "threshold": 0.05}),
+                c("买入上限", True, "29,663.25（收盘≤此价方可定投）",
+                  {"kind": "trend_ceil", "lookback": 252, "high": 31224.4727, "threshold": 0.05}, aux=True),
+            ],
+            "decision": dec("us"),
+        },
+        "SPX": {
+            "signal": "买入", "signalClass": "sig-buy", "baseClose": 7301.3301,
+            "conditions": [
+                c("趋势熔断", True, "6.6%（需≥5%）",
+                  {"kind": "trend", "lookback": 252, "high": 7818.93, "threshold": 0.05}),
+                c("买入上限", True, "7,427.98（收盘≤此价方可定投）",
+                  {"kind": "trend_ceil", "lookback": 252, "high": 7818.93, "threshold": 0.05}, aux=True),
+            ],
+            "decision": dec("us"),
+        },
+    }
+    quotes = {
+        "H30269": {"base": 11279.21, "live": 10440.0},
+        "000922": {"base": 5564.41, "live": 5564.41},
+        "930955": {"base": 11947.83, "live": 11000.0},
+        "000688": {"base": 1280.35, "live": 1275.17},
+        "399006": {"base": 2284.842, "live": 2450.0},
+        "NDX": {"base": 27897.916, "live": 30000.0},
+        "SPX": {"base": 7301.3301, "live": 7600.0},
+    }
+    return {"basis": basis, "config": {"BUY_AMOUNT_DEFAULT": 50,
+                                       "US_TREND_STOP_NEAR_HIGH_PCT": 0.05},
+            "quotes": quotes}
+
+
+def test_advice_engine_live_decisions_all_indices(tmp_path):
+    """盘中实时价驱动全部 7 指数顶栏信号（含 base 复现、升格与降格）。"""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    payload = _live_decision_fixture()
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    harness = tmp_path / "harness.cjs"
+    harness.write_text(
+        "var fs=require('fs');\n"
+        "var p=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));\n"
+        "global.window={}; global.document={readyState:'complete',"
+        "getElementById:function(){return null;},addEventListener:function(){},"
+        "body:{appendChild:function(){}}};\n"
+        "eval(fs.readFileSync(process.argv[3],'utf8'));\n"
+        "window.AdviceEngine._state.basis=p.basis; window.AdviceEngine._state.config=p.config;\n"
+        "var out={};\n"
+        "Object.keys(p.basis).forEach(function(code){\n"
+        "  var base=p.basis[code];\n"
+        "  out[code]={base:window.AdviceEngine.computeCard(code,{price:p.quotes[code].base,pct:0}).signal,"
+        "live:window.AdviceEngine.computeCard(code,{price:p.quotes[code].live,pct:0}).signal};\n"
+        "});\n"
+        "out._addon=window.AdviceEngine.computeCard('399006',{price:2284.842,pct:0})"
+        ".conditions.filter(function(c){return c.name==='回撤加码';})[0].detail;\n"
+        "console.log(JSON.stringify(out));\n",
+        encoding="utf-8",
+    )
+    node_env = dict(os.environ)
+    node_env.pop("NODE_OPTIONS", None)  # DSH 的 --import bootstrap 会把 eval 当 ESM
+    proc = subprocess.run(
+        ["node", str(harness), str(payload_path), str(root / "web" / "advice_engine.js")],
+        capture_output=True, text=True, encoding="utf-8", check=True, env=node_env,
+    )
+    got = json.loads(proc.stdout)
+    addon_detail = got.pop("_addon")
+    assert "当前 3倍" in addon_detail
+    assert got == {
+        "H30269": {"base": "观望", "live": "观望"},
+        "000922": {"base": "观望", "live": "观望"},
+        "930955": {"base": "观望", "live": "买入"},
+        "000688": {"base": "观望", "live": "买入"},
+        "399006": {"base": "买入", "live": "观望"},
+        "NDX": {"base": "买入", "live": "观望"},
+        "SPX": {"base": "买入", "live": "观望"},
+    }
 
 
 def test_advice_amount_and_multiplier():

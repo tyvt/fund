@@ -37,7 +37,7 @@ def _num(v):
         import math
 
         f = float(v)
-        return None if math.isnan(f) else f
+        return None if not math.isfinite(f) else f
     except (TypeError, ValueError):
         return None
 
@@ -135,9 +135,62 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
             "high": _num(sn.get("lookback_high_price")),
             "threshold": _num(sn.get("trend_fuse_threshold")),
         }
-    elif name in ("近252日高点", "买入上限"):
+    elif name == "买入上限":
+        cfg_meta = {
+            "kind": "trend_ceil",
+            "lookback": int(sn.get("high_lookback_days") or 252),
+            "high": _num(sn.get("lookback_high_price")),
+            "threshold": _num(sn.get("trend_fuse_threshold")),
+        }
+    elif name == "价格回撤":
+        # 红利 B 闸「价格回撤」= 1 - 实时价 / 近252日高点；阈值取详情中的「需≥X%」
+        pct = re.search(r"需≥\s*([\d.]+)\s*%", condition.get("detail") or "")
+        cfg_meta = {
+            "kind": "drawdown",
+            "lookback": int(sn.get("high_lookback_days") or 252),
+            "high": _num(sn.get("lookback_high_price")),
+            "threshold": (_num(pct.group(1)) / 100.0) if pct else None,
+        }
+    elif name == "回撤加码":
+        # 双创仅展示的条件：按实时价回撤重算加码倍数，不参与门槛判定
+        try:
+            from config import get_addon_ladder
+
+            ladder = [
+                [_num(t), _num(m)]
+                for t, m in (get_addon_ladder(section.get("code")) or [])
+            ]
+        except Exception:  # noqa: BLE001 - 配置缺失时前端沿用静态展示
+            ladder = []
+        cfg_meta = {
+            "kind": "addon",
+            "lookback": int(sn.get("high_lookback_days") or 252),
+            "high": _num(sn.get("lookback_high_price")),
+            "ladder": ladder,
+        }
+    elif name == "近252日高点":
         cfg_meta = {"kind": "trend_aux"}
     return cfg_meta
+
+
+def _decision_payload(section: dict) -> dict | None:
+    """导出 Python 决策参数，供前端按盘中实时价复现同一决策树。"""
+    dec = section.get("live_decision")
+    if not isinstance(dec, dict) or not dec:
+        return None
+    snap = dec.get("snapshot") or {}
+    return {
+        "mode": dec.get("mode"),
+        "is_sell": bool(dec.get("is_sell", False)),
+        "cooldown_ok": dec.get("cooldown_ok"),
+        "strength": dec.get("strength"),
+        "score": _num(dec.get("score")),
+        "total": _num(dec.get("total")),
+        "strong_min": _num(dec.get("strong_min")),
+        "eligible_min": _num(dec.get("eligible_min")),
+        "near_buy_margin": _num(dec.get("near_buy_margin")),
+        "snapshot": {k: _num(v) for k, v in snap.items()},
+    }
 
 
 def _build_payload(sections=None) -> tuple[dict, dict]:
@@ -162,6 +215,8 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
                 "detail": cond.get("detail"),
                 "tip": cond.get("tip"),
             }
+            if cond.get("aux"):
+                entry["aux"] = True
             rm = _recompute_meta(section, cond)
             if rm:
                 entry["recompute"] = rm
@@ -178,6 +233,7 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
             "baseClose": _num((section.get("snapshot") or {}).get("close")),
             "conditions": conditions,
             "intraday": card.get("intraday"),
+            "decision": _decision_payload(section),
         }
     return by_code, _config_payload()
 

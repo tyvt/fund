@@ -89,6 +89,40 @@
       // 只回显回撤读数与阈值；收盘价卡片头部已有、高点/买入上限由独立 detail 行展示，
       // 不再在此重复拼接，避免阈值归一错值与买入上限错显。
       out.detail = pctText(below * 100) + '（需≥' + (threshold * 100).toFixed(0) + '%）';
+    } else if (kind === 'trend_ceil') {
+      if (!isFinite(high) || high <= 0) return out;
+      var ceilT = high * (1 - threshold);
+      out.passed = live <= ceilT;
+      out.detail = fmtPrice(ceilT) + '（收盘≤此价方可定投）';
+    } else if (kind === 'drawdown') {
+      if (!isFinite(high) || high <= 0) return out;
+      var ddTh = num(rc.threshold);
+      if (ddTh == null) {
+        var mPct = String(entry.detail || '').match(/需≥\s*([\d.]+)\s*%/);
+        ddTh = mPct ? parseFloat(mPct[1]) / 100 : 0.10;
+      }
+      var belowD = 1 - live / high;
+      out.passed = belowD >= ddTh;
+      out.detail = (belowD * 100).toFixed(1) + '%（需≥' + (ddTh * 100).toFixed(0) + '%）';
+    } else if (kind === 'addon') {
+      if (!isFinite(high) || high <= 0) return out;
+      var belowAddon = 1 - live / high;
+      var ladder = Array.isArray(rc.ladder) ? rc.ladder : (function () {
+        var cfg = state.config || {};
+        return (cfg.cn_broad && cfg.cn_broad[code] && cfg.cn_broad[code].addon_ladder)
+          || (cfg.cyb && cfg.cyb.addon_ladder) || [];
+      })();
+      var multAddon = 1;
+      ladder.forEach(function (step) {
+        if (!Array.isArray(step) || step.length < 2) return;
+        // 配置阶梯可能按阈值降序（[[0.3,3],[0.2,2]]），取命中的最大倍数而非最后一项
+        if (belowAddon > Number(step[0]) && Number(step[1]) > multAddon) {
+          multAddon = Number(step[1]);
+        }
+      });
+      out.passed = true;
+      out.detail = '当前回撤 ' + (belowAddon * 100).toFixed(1) +
+        '%；>20%→2倍、>30%→3倍（严格大于）；当前 ' + multAddon + '倍';
     }
     return out;
   }
@@ -120,6 +154,145 @@
     return isFinite(v) ? v : null;
   }
 
+  function num(v) {
+    if (v == null || v === '') return null;
+    var n = Number(v);
+    return isFinite(n) ? n : null;
+  }
+  function clamp(v, lo, hi) {
+    if (lo == null) lo = 0;
+    if (hi == null) hi = 100;
+    return Math.max(lo, Math.min(hi, v));
+  }
+  function avgOf(values) {
+    var valid = values.filter(function (v) { return v != null; });
+    return valid.length ? valid.reduce(function (a, b) { return a + b; }, 0) / valid.length : null;
+  }
+
+  var REASON_SIGNALS = {
+    '强买入': '多项条件强达标，可考虑分批买入',
+    '买入': '条件达标，可考虑分批买入',
+    '可买': '条件达标，可考虑分批买入',
+    '观望': '条件未完全达标，暂观望',
+    '暂不买': '条件未达标，暂不买入'
+  };
+  function signalClassOf(signal) {
+    if (signal === '买入') return 'sig-buy';
+    if (signal === '波段卖出' || signal === '卖出') return 'sig-sell';
+    return 'sig-hold';
+  }
+  function signalResult(signal) {
+    return {
+      signal: signal,
+      signalClass: signalClassOf(signal),
+      reason: REASON_SIGNALS[signal] || '按信号与仓位自行决策'
+    };
+  }
+
+  // 与 Python signal_scoring.compute_signal_strength 同口径；价格位置按实时价刷新。
+  function computeStrength(base, conditions, livePrice, decision) {
+    var snap = Object.assign({}, (decision && decision.snapshot) || {});
+    var live = num(livePrice);
+    var low = num(snap.lookback_low_price);
+    var high = num(snap.lookback_high_price);
+    var rlow = num(snap.range_low_price);
+    var rhigh = num(snap.range_high_price);
+    if (live != null && live > 0) {
+      if (rlow != null && rhigh != null && rhigh > rlow) {
+        snap.year_range_position = (live - rlow) / (rhigh - rlow);
+      }
+      if (low != null && low > 0) snap.pct_above_low = live / low - 1;
+      if (high != null && high > 0) snap.pct_below_high = 1 - live / high;
+    }
+    var valuationScores = [];
+    ['pe_percentile', 'pb_percentile', 'forward_pe_percentile', 'trailing_pe_percentile']
+      .forEach(function (k) {
+        var v = num(snap[k]);
+        if (v != null) valuationScores.push(clamp(100 - v));
+      });
+    ['spread_percentile', 'dividend_yield_percentile'].forEach(function (k) {
+      var v = num(snap[k]);
+      if (v != null) valuationScores.push(clamp(v));
+    });
+    var us10y = num(snap.us10y_percentile);
+    if (us10y != null) valuationScores.push(clamp(100 - us10y));
+    var valAvg = avgOf(valuationScores);
+    if (valAvg == null) {
+      var valConds = conditions.filter(function (c) {
+        return !c.aux && /PE|PB|利差|股息|PEG|利率/.test(c.name || '');
+      });
+      valAvg = valConds.length
+        ? valConds.filter(function (c) { return c.passed; }).length / valConds.length * 100
+        : 50;
+    }
+    var positionScores = [];
+    var yr = num(snap.year_range_position);
+    var above = num(snap.pct_above_low);
+    var below = num(snap.pct_below_high);
+    if (yr != null) positionScores.push((1 - clamp(yr, 0, 1)) * 100);
+    if (above != null) positionScores.push(clamp((0.5 - above) / 0.5 * 100));
+    if (below != null) positionScores.push(clamp(below / 0.40 * 100));
+    var slope = num(snap.ma_slope_pct);
+    var trendBase = slope == null ? 50 : clamp((slope + 0.03) / 0.06 * 100);
+    if (yr != null && yr <= 0.25) trendBase = Math.max(trendBase, 60);
+
+    var gates = conditions.filter(function (c) { return !c.aux; });
+    var baseGates = (base.conditions || []).filter(function (c) { return !c.aux; });
+    var basePassed = baseGates.filter(function (c) { return c.passed; }).length;
+    var livePassed = gates.filter(function (c) { return c.passed; }).length;
+    var score = (num(decision.score) != null ? num(decision.score) : basePassed)
+      + (livePassed - basePassed);
+    var total = num(decision.total) != null ? num(decision.total) : gates.length;
+    var readiness = total > 0 ? clamp(score / total * 10, 0, 10) : 5;
+
+    return Math.round(clamp(valAvg * 0.40 + (avgOf(positionScores) == null ? 50 : avgOf(positionScores)) * 0.30
+      + trendBase * 0.20 + readiness, 0, 100));
+  }
+
+  // 与 Python signal_scoring.detect_near_buy 同口径（仅识别百分比读数，价格上限条件不误判）
+  function detectNearBuy(conditions, marginPct) {
+    var gates = conditions.filter(function (c) { return !c.aux; });
+    var failed = gates.filter(function (c) { return !c.passed; });
+    if (!gates.length || !failed.length) return false;
+    if ((gates.length - failed.length) / gates.length < 0.6) return false;
+    for (var i = 0; i < failed.length; i++) {
+      var detail = String(failed[i].detail || '').trim();
+      var t = detail.match(/需([≥≤<>]+)\s*([\d.]+)%/)
+        || detail.match(/需([≥≤<>]+)\s*([\d.]+)\)/);
+      var cur = detail.match(/^([\d.]+)%/) || detail.match(/^([\d.]+)（/);
+      if (!t || !cur) continue;
+      var op = t[1], threshold = parseFloat(t[2]), current = parseFloat(cur[1]);
+      if (op === '≤' || op === '<') { if (current - threshold <= marginPct) return true; }
+      else if (op === '≥' || op === '>') { if (threshold - current <= marginPct) return true; }
+    }
+    return false;
+  }
+
+  // 与 Python enrich_signal_eval / 红利 B 闸 / 美股 C3 同口径，按盘中实时条件判定顶栏信号。
+  function decideSignal(base, conditions, livePrice) {
+    var decision = base.decision;
+    if (!decision) return signalResult(base.signal || '观望');
+    if (decision.mode === 'us') {
+      var trend = conditions.filter(function (c) { return c.name === '趋势熔断' && !c.aux; })[0];
+      return signalResult(trend && trend.passed ? '买入' : '观望');
+    }
+    var gates = conditions.filter(function (c) { return !c.aux; });
+    var criteriaMet = gates.length > 0 && gates.every(function (c) { return c.passed; });
+    if (decision.mode === 'dividend_b') {
+      return signalResult(criteriaMet ? '买入' : '观望');
+    }
+    if (decision.is_sell) return signalResult('波段卖出');
+    var strength = computeStrength(base, conditions, livePrice, decision);
+    var cooldownOk = decision.cooldown_ok !== false;
+    var strongMin = num(decision.strong_min) != null ? num(decision.strong_min) : 60;
+    var eligibleMin = num(decision.eligible_min) != null ? num(decision.eligible_min) : 40;
+    var nearMargin = num(decision.near_buy_margin) != null ? num(decision.near_buy_margin) : 5;
+    if (criteriaMet && cooldownOk && strength >= strongMin) return signalResult('买入');
+    if (criteriaMet && (!cooldownOk || strength >= eligibleMin)) return signalResult('可买');
+    if (detectNearBuy(conditions, nearMargin)) return signalResult('接近买入');
+    return signalResult('观望');
+  }
+
   function computeCard(code, live) {
     var base = state.basis[code];
     if (!base) return null;
@@ -134,20 +307,15 @@
     var conditions = (base.conditions || []).map(function (c) {
       return recomputeCondition(c, code, live.price, baseClose);
     });
-    // 顶栏信号恒用 Python 权威信号（base.signal/base.signalClass），不随实时价
-    // 做任何升格或翻转：静态全绿升格、NDX/SPX 趋势熔断翻转均已移除，以真正
-    // 保证 panel 顶栏与 Python signal_short 完全一致。conditions 仍照常重算，
-    // 仅供卡片明细展示，不参与顶栏判定。
-    var signal = base.signal;
-    var signalClass = base.signalClass;
+    var decided = decideSignal(base, conditions, live.price);
     return {
       code: code,
       name: base.name,
       title: base.title,
       tencentSymbol: base.tencentSymbol,
-      signal: signal,
-      signalClass: signalClass,
-      reason: base.reason,
+      signal: decided.signal,
+      signalClass: decided.signalClass,
+      reason: decided.reason,
       priceDisplay: fmtPrice(live.price),
       changePct: pct,
       mult: Math.round(mult * 100) / 100,
@@ -218,7 +386,26 @@
     var symbol = base.tencentSymbol;
     function fallback() {
       setLiveLine('行情暂不可用，展示最近收盘基准');
-      renderCard(computeCard(code, { price: Number(base.baseClose), pct: 0 }));
+      var close = num(base.baseClose);
+      var card;
+      if (close != null && close > 0) {
+        card = computeCard(code, { price: close, pct: 0 });
+        if (card) {
+          card.signal = base.signal;
+          card.signalClass = base.signalClass;
+          card.reason = base.reason;
+        }
+      } else {
+        card = {
+          code: code, name: base.name, title: base.title,
+          tencentSymbol: base.tencentSymbol,
+          signal: base.signal, signalClass: base.signalClass, reason: base.reason,
+          priceDisplay: '—', changePct: null, mult: 1,
+          amount: Number((state.config || {}).BUY_AMOUNT_DEFAULT) || 50,
+          conditions: base.conditions || [], intraday: base.intraday
+        };
+      }
+      renderCard(card);
     }
     if (!symbol) { fallback(); return; }
     fetchQuote(symbol, function (raw) {

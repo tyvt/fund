@@ -63,9 +63,11 @@ _DAILY_ADVICE_CSS = """
 
 
 def _advice_signal_class(signal_short):
-    if signal_short == "买入":
+    from signal_format import SIGNAL_BUY, SIGNAL_SELL
+
+    if signal_short == SIGNAL_BUY:
         return "sig-buy"
-    if signal_short == "卖出":
+    if signal_short in (SIGNAL_SELL, "卖出"):
         return "sig-sell"
     return "sig-hold"
 
@@ -128,6 +130,7 @@ def _conditions_from_criteria(section):
             continue
         if c.get("show_if_buy") and not is_buy:
             continue
+        is_aux = bool(c.get("show_if_buy") or c.get("display_only"))
         rows = c.get("display_rows")
         if rows:
             for name, detail, passed in rows:
@@ -136,6 +139,8 @@ def _conditions_from_criteria(section):
                 if not name:
                     continue
                 cond = {"name": name, "passed": bool(passed), "detail": detail}
+                if is_aux or name == "买入上限":
+                    cond["aux"] = True
                 tip = _CONDITION_TIPS.get(name)
                 if tip:
                     cond["tip"] = tip
@@ -149,6 +154,8 @@ def _conditions_from_criteria(section):
                 "passed": bool(c.get("mark_passed", c.get("passed", False))),
                 "detail": str(c.get("detail") or ""),
             }
+            if is_aux:
+                cond["aux"] = True
             tip = _CONDITION_TIPS.get(name) or c.get("tip")
             if tip:
                 cond["tip"] = tip
@@ -254,11 +261,6 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
         f"{DAILY_ADVICE_START}\n"
         f"{script}"
         f'<section id="daily-advice">{inner}</section>'
-        + (
-            '<script>if (typeof window.syncAdviceCard === "function") window.syncAdviceCard();</script>'
-            if sections and not error
-            else ""
-        )
         + f"\n{DAILY_ADVICE_END}"
     )
 
@@ -515,6 +517,46 @@ def _advice_recompute_condition(cond: dict, closes: list, live) -> dict:
         below = 1 - live / high
         out["passed"] = below >= threshold
         out["detail"] = f"{below * 100:.1f}%（需≥{threshold * 100:.0f}%）"
+    elif kind == "drawdown":
+        threshold = rc.get("threshold")
+        if threshold is None or threshold == "":
+            threshold = 0.10
+        try:
+            threshold = float(threshold)
+        except (TypeError, ValueError):
+            threshold = 0.10
+        below = 1 - live / high
+        out["passed"] = below >= threshold
+        out["detail"] = f"{below * 100:.1f}%（需≥{threshold * 100:.0f}%）"
+    elif kind == "trend_ceil":
+        threshold = rc.get("threshold")
+        if threshold is None or threshold == "":
+            threshold = 0.05
+        try:
+            threshold = float(threshold)
+        except (TypeError, ValueError):
+            threshold = 0.05
+        ceil = high * (1 - threshold)
+        out["passed"] = live <= ceil
+        out["detail"] = f"{_advice_fmt_price(ceil)}（收盘≤此价方可定投）"
+    elif kind == "addon":
+        below = 1 - live / high
+        mult = 1.0
+        for step in rc.get("ladder") or []:
+            if len(step) < 2:
+                continue
+            try:
+                t, m = float(step[0]), float(step[1])
+            except (TypeError, ValueError):
+                continue
+            # 配置阶梯按阈值降序（如 [[0.3,3],[0.2,2]]），取命中阶梯的最大倍数
+            if below > t and m > mult:
+                mult = m
+        out["passed"] = True
+        out["detail"] = (
+            f"当前回撤 {below * 100:.1f}%；>20%→2倍、>30%→3倍（严格大于）；"
+            f"当前 {mult:g}倍"
+        )
     return out
 
 
@@ -927,7 +969,6 @@ def render_backtest_html(
         navMultiple: null, capitalUtilPct: null, maxFloatLoss: null,
         marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
         drawdownDays: null, drawdownUnrecovered: false, drawdownDaysToEnd: 0,
-        fwdGap6m: null, fwdValidCount: 0,
       }};
 
       // 绝对收益净值 = 期末市值 ÷ 累计投入（基金式净值倍数）
@@ -1035,16 +1076,6 @@ def render_backtest_html(
       if (addCnt.h12 && normCnt.h12) result.marginalReturn12m = addSums.h12 / addCnt.h12 - normSums.h12 / normCnt.h12;
       result.marginalValidCount = addCnt.h6 + normCnt.h6;
 
-      // 触发日 vs 非触发日 forward 6 个月收益差；末端不足则剔除
-      let trigSum = 0, trigCnt = 0, nonSum = 0, nonCnt = 0;
-      for (let k = 0; k < vClose.length; k++) {{
-        const r6 = fwdReturn(k, H6);
-        if (r6 == null) continue;
-        if (vBuy[k]) {{ trigSum += r6; trigCnt++; }} else {{ nonSum += r6; nonCnt++; }}
-      }}
-      result.fwdValidCount = trigCnt + nonCnt;
-      if (trigCnt && nonCnt) result.fwdGap6m = trigSum / trigCnt - nonSum / nonCnt;
-
       return result;
     }}
 
@@ -1105,7 +1136,6 @@ def render_backtest_html(
       parts.push('回撤持续 ' + (stats.drawdownUnrecovered
         ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
         : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—')));
-      parts.push('触发-非触发后续差 ' + formatPct(stats.fwdGap6m) + '（有效' + stats.fwdValidCount + '次）');
       parts.push('绝对收益净值 ' + formatRatio(stats.navMultiple));
       parts.push('资金使用率 ' + formatPct(stats.capitalUtilPct));
       parts.push('最大浮亏 ' + (stats.maxFloatLoss != null && Number.isFinite(stats.maxFloatLoss)
@@ -1344,6 +1374,10 @@ def render_backtest_html(
     }}
 
     function syncAdviceCard() {{
+      if (window.AdviceEngine && window.__ADVICE_INLINE__ && typeof AdviceEngine.refresh === 'function') {{
+        AdviceEngine.refresh();
+        return;
+      }}
       if (typeof DAILY_ADVICE_BY_CODE === 'undefined') return;
       const code = indexSelect.value;
       renderAdviceCard(DAILY_ADVICE_BY_CODE[code]);
@@ -1451,7 +1485,10 @@ def render_backtest_html(
     }}
 
     window.syncAdviceCard = syncAdviceCard;
-    if (typeof DAILY_ADVICE_BY_CODE !== 'undefined') {{
+    if (
+      typeof DAILY_ADVICE_BY_CODE !== 'undefined'
+      && !(window.__ADVICE_INLINE__ && window.__ADVICE_INLINE__.basis)
+    ) {{
       syncAdviceCard();
       setInterval(liveRefresh, 5000);
       setInterval(refreshAdviceSidecar, 120000);
