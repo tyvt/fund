@@ -19,6 +19,34 @@ from config import (
 
 DAILY_ADVICE_START = "<!--DAILY_ADVICE_START-->"
 DAILY_ADVICE_END = "<!--DAILY_ADVICE_END-->"
+ADVICE_ENGINE_START = "<!--ADVICE_ENGINE_START-->"
+ADVICE_ENGINE_END = "<!--ADVICE_ENGINE_END-->"
+
+
+def _render_advice_engine_block() -> str:
+    js = (Path(__file__).parent / "web" / "advice_engine.js").read_text(encoding="utf-8")
+    return f"{ADVICE_ENGINE_START}\n<script>{js}</script>\n{ADVICE_ENGINE_END}"
+
+
+_ADVICE_ENGINE_RE = re.compile(
+    re.escape(ADVICE_ENGINE_START) + r".*?" + re.escape(ADVICE_ENGINE_END),
+    re.DOTALL,
+)
+_LEGACY_ADVICE_ENGINE_RE = re.compile(
+    r"<script>\s*/\* 纯前端建议重算引擎.*?</script>", re.DOTALL
+)
+
+
+def _sync_advice_engine(src: str) -> str:
+    """刷新内嵌引擎，避免只换内联数据却继续运行旧版重算/显隐逻辑。"""
+    block = _render_advice_engine_block()
+    for pattern in (_ADVICE_ENGINE_RE, _LEGACY_ADVICE_ENGINE_RE):
+        matches = pattern.findall(src)
+        if len(matches) > 1:
+            raise RuntimeError("HTML 中存在多个建议重算引擎，拒绝写入")
+        if matches:
+            return pattern.sub(lambda _m: block, src, count=1)
+    return src
 
 _DAILY_ADVICE_CSS = """
   #daily-advice { margin-bottom: 18px; }
@@ -113,12 +141,15 @@ def _parse_conditions(text):
     return conditions
 
 
-def _conditions_from_criteria(section):
+def _conditions_from_criteria(section, *, include_buy_only=False):
     """优先用结构化 criteria 生成条件，避免文本行被 strip 后丢项。
 
     语义与 signal_format.append_signal_block 生成 ✓/✗ 文本行时逐字对齐：
     过滤 applicable=false、展平 display_rows、尊重 mark_passed/show_if_buy、
     缺 detail 回退占位符。criteria 缺失/为空时回退文本解析。
+
+    include_buy_only=True 时保留收盘未买入而被隐藏的 show_if_buy 条件，并打上
+    show_if_buy 标记，供前端按实时信号决定是否展示。
     """
     criteria = section.get("criteria")
     if not isinstance(criteria, list) or not criteria:
@@ -128,9 +159,10 @@ def _conditions_from_criteria(section):
     for c in criteria:
         if not isinstance(c, dict) or not c.get("applicable", True):
             continue
-        if c.get("show_if_buy") and not is_buy:
+        show_if_buy = bool(c.get("show_if_buy"))
+        if show_if_buy and not is_buy and not include_buy_only:
             continue
-        is_aux = bool(c.get("show_if_buy") or c.get("display_only"))
+        is_aux = bool(show_if_buy or c.get("display_only"))
         rows = c.get("display_rows")
         if rows:
             for name, detail, passed in rows:
@@ -141,6 +173,8 @@ def _conditions_from_criteria(section):
                 cond = {"name": name, "passed": bool(passed), "detail": detail}
                 if is_aux or name == "买入上限":
                     cond["aux"] = True
+                if show_if_buy:
+                    cond["show_if_buy"] = True
                 tip = _CONDITION_TIPS.get(name)
                 if tip:
                     cond["tip"] = tip
@@ -156,6 +190,8 @@ def _conditions_from_criteria(section):
             }
             if is_aux:
                 cond["aux"] = True
+            if show_if_buy:
+                cond["show_if_buy"] = True
             tip = _CONDITION_TIPS.get(name) or c.get("tip")
             if tip:
                 cond["tip"] = tip
@@ -194,6 +230,15 @@ def build_advice_by_code(sections) -> dict:
         pm = _REALTIME_PRICE_RE.search(text)
         price_display = pm.group(1) if pm else "—"
         name = str(s.get("name") or "")
+        all_conditions = _conditions_from_criteria(s, include_buy_only=True)
+        conditions = [
+            c for c in all_conditions
+            if not c.get("show_if_buy") or bool(s.get("is_buy", False))
+        ]
+        buy_conditions = [
+            c for c in all_conditions
+            if c.get("show_if_buy") and not bool(s.get("is_buy", False))
+        ]
         by_code[code] = {
             "code": code,
             "name": name,
@@ -205,7 +250,8 @@ def build_advice_by_code(sections) -> dict:
             "amount": amount,
             "reason": reason,
             "priceDisplay": price_display,
-            "conditions": _conditions_from_criteria(s),
+            "conditions": conditions,
+            "buyConditions": buy_conditions,
             "intraday": _advice_intraday(s.get("intraday_warning")),
             "tencentSymbol": tencent_symbol_for_index(code),
         }
@@ -309,7 +355,7 @@ def _write_block(target: Path, block: str, *, strict: bool, original: str | None
     else:
         out = _insert_block(src, block)
 
-    _atomic_write(target, out)
+    _atomic_write(target, _sync_advice_engine(out))
 
 
 def _insert_block(src: str, block: str) -> str:
@@ -706,7 +752,7 @@ def render_backtest_html(
         "</", "<\\/"
     )
     advice_block = render_daily_advice_block(daily_sections)
-    advice_engine_js = (Path(__file__).parent / "web" / "advice_engine.js").read_text(encoding="utf-8")
+    advice_engine_block = _render_advice_engine_block()
     chart_canvas_js = (Path(__file__).parent / "web" / "chart_canvas.js").read_text(encoding="utf-8")
     page_title = title
     page_subtitle = subtitle or "买入标准：当前 config 阈值"
@@ -754,7 +800,7 @@ def render_backtest_html(
 </head>
 <body>
   {advice_block}
-  <script>{advice_engine_js}</script>
+  {advice_engine_block}
   <script>{chart_canvas_js}</script>
   <div class="toolbar">
     <label>指数

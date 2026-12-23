@@ -13,6 +13,8 @@ import pandas as pd
 import pytest
 
 from backtest_html import (
+    ADVICE_ENGINE_END,
+    ADVICE_ENGINE_START,
     DAILY_ADVICE_END,
     DAILY_ADVICE_START,
     _advice_change_and_amount,
@@ -117,6 +119,66 @@ def test_conditions_from_criteria_marks_aux():
     assert "aux" not in conds["近30日低点"]
 
 
+def test_build_advice_by_code_keeps_buy_only_rows_for_live_display():
+    """收盘观望时仅买入行单独下发；收盘买入时带标记随基础条件展示。"""
+    criteria = [
+        {"name": "利差分位", "passed": True, "detail": "80.2%（需≥54%）"},
+        {"name": "回撤加码", "passed": True, "detail": "当前 3倍",
+         "show_if_buy": True, "mark_passed": True},
+    ]
+    section = {
+        "code": "000688", "name": "科创50", "signal_short": "观望",
+        "is_buy": False, "text": "", "criteria": criteria,
+    }
+    card = build_advice_by_code([section])["000688"]
+    assert [c["name"] for c in card["conditions"]] == ["利差分位"]
+    hidden = card["buyConditions"]
+    assert [c["name"] for c in hidden] == ["回撤加码"]
+    assert hidden[0]["show_if_buy"] is True and hidden[0]["aux"] is True
+
+    bought = build_advice_by_code([{**section, "signal_short": "买入", "is_buy": True}])
+    card = bought["000688"]
+    assert [c["name"] for c in card["conditions"]] == ["利差分位", "回撤加码"]
+    assert card["conditions"][1]["show_if_buy"] is True
+    assert card["buyConditions"] == []
+
+
+def test_export_hidden_buy_conditions_with_recompute_meta():
+    """收盘未触发的回撤加码也导出实时重算模板，且不混入普通条件。"""
+    from export_advice_sqlite import _build_payload
+
+    section = {
+        "code": "000688", "name": "科创50", "signal_short": "观望",
+        "is_buy": False, "text": "",
+        "snapshot": {
+            "close": 1280.35, "lookback_high_price": 2207.86,
+            "high_lookback_days": 252, "pct_below_high": 0.42,
+        },
+        "criteria": [
+            {"name": "股债利差分位", "passed": True, "detail": "80.2%（需≥54%）"},
+            {"name": "回撤加码", "passed": True, "detail": "当前 3倍",
+             "show_if_buy": True, "mark_passed": True},
+        ],
+        "live_decision": {
+            "mode": "enriched", "is_sell": False, "cooldown_ok": True,
+            "strength": 70, "score": 4, "total": 5, "strong_min": 60,
+            "eligible_min": 40, "near_buy_margin": 5.0,
+            "snapshot": {"close": 1280.35, "lookback_high_price": 2207.86},
+        },
+    }
+    by_code, _ = _build_payload([section])
+    card = by_code["000688"]
+    assert [c["name"] for c in card["conditions"]] == ["股债利差分位"]
+    hidden = card["buyConditions"]
+    assert len(hidden) == 1
+    assert hidden[0]["name"] == "回撤加码"
+    assert hidden[0]["showIfBuy"] is True and hidden[0]["aux"] is True
+    assert hidden[0]["recompute"] == {
+        "kind": "addon", "lookback": 252, "high": 2207.86,
+        "ladder": [[0.3, 3.0], [0.2, 2.0]],
+    }
+
+
 def test_export_recompute_meta_and_decision_payload():
     """红利价格回撤、双创回撤加码、美股买入上限均带重算元数据与决策参数。"""
     from export_advice_sqlite import _build_payload, _recompute_meta
@@ -165,12 +227,14 @@ def test_export_recompute_meta_and_decision_payload():
 
 def _live_decision_fixture():
     """构造 7 指数盘中决策测试载荷（基准读数与当前内联面板一致）。"""
-    def c(name, passed, detail, recompute=None, aux=False):
+    def c(name, passed, detail, recompute=None, aux=False, show_if_buy=False):
         out = {"name": name, "passed": passed, "detail": detail}
         if recompute:
             out["recompute"] = recompute
         if aux:
             out["aux"] = True
+        if show_if_buy:
+            out["showIfBuy"] = True
         return out
 
     def dec(mode, snap=None, **kw):
@@ -226,6 +290,11 @@ def _live_decision_fixture():
                   {"kind": "range", "lookback": 252, "low": 1151.28, "high": 2207.86}),
                 c("大盘PE分位", True, "47.2（需≤50）"),
             ],
+            "buyConditions": [
+                c("回撤加码", True, "当前回撤 42.0%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍",
+                  {"kind": "addon", "lookback": 252, "high": 2207.86,
+                   "ladder": [[0.30, 3], [0.20, 2]]}, aux=True, show_if_buy=True),
+            ],
             "decision": dec("enriched", cooldown_ok=True, score=4, total=5,
                             snapshot={"pe_percentile": 47.2, "spread_percentile": 80.2,
                                       "lookback_low_price": 1151.28, "lookback_high_price": 2207.86,
@@ -241,7 +310,7 @@ def _live_decision_fixture():
                 c("大盘PE分位", True, "47.2（需≤60）"),
                 c("回撤加码", True, "当前回撤 47.7%；>20%→2倍、>30%→3倍（严格大于）；当前 3倍",
                   {"kind": "addon", "lookback": 252, "high": 4372.0,
-                   "ladder": [[0.30, 3], [0.20, 2]]}, aux=True),
+                   "ladder": [[0.30, 3], [0.20, 2]]}, aux=True, show_if_buy=True),
             ],
             "decision": dec("enriched", cooldown_ok=True, score=4, total=4,
                             snapshot={"pe_percentile": 47.2, "lookback_high_price": 4372.0,
@@ -297,14 +366,23 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
         "body:{appendChild:function(){}}};\n"
         "eval(fs.readFileSync(process.argv[3],'utf8'));\n"
         "window.AdviceEngine._state.basis=p.basis; window.AdviceEngine._state.config=p.config;\n"
-        "var out={};\n"
+        "var out={}; var addons={};\n"
         "Object.keys(p.basis).forEach(function(code){\n"
         "  var base=p.basis[code];\n"
         "  out[code]={base:window.AdviceEngine.computeCard(code,{price:p.quotes[code].base,pct:0}).signal,"
         "live:window.AdviceEngine.computeCard(code,{price:p.quotes[code].live,pct:0}).signal};\n"
+        "  addons[code]={};\n"
+        "  ['base','live'].forEach(function(kind){\n"
+        "    var card=window.AdviceEngine.computeCard(code,{price:p.quotes[code][kind],pct:0});\n"
+        "    var rows=card.conditions.filter(function(c){return c.name==='回撤加码';});\n"
+        "    addons[code][kind]=rows.length?rows[0].detail:null;\n"
+        "  });\n"
         "});\n"
-        "out._addon=window.AdviceEngine.computeCard('399006',{price:2284.842,pct:0})"
-        ".conditions.filter(function(c){return c.name==='回撤加码';})[0].detail;\n"
+        "out._addons=addons;\n"
+        "var generic=JSON.parse(JSON.stringify(p.basis['000688'])); generic.code='GENERIC';\n"
+        "window.AdviceEngine._state.basis.GENERIC=generic;\n"
+        "out._genericAddon=window.AdviceEngine.computeCard('GENERIC',{price:1275.17,pct:0})"
+        ".conditions.some(function(c){return c.name==='回撤加码';});\n"
         "console.log(JSON.stringify(out));\n",
         encoding="utf-8",
     )
@@ -315,8 +393,8 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
         capture_output=True, text=True, encoding="utf-8", check=True, env=node_env,
     )
     got = json.loads(proc.stdout)
-    addon_detail = got.pop("_addon")
-    assert "当前 3倍" in addon_detail
+    addons = got.pop("_addons")
+    assert got.pop("_genericAddon") is True
     assert got == {
         "H30269": {"base": "观望", "live": "观望"},
         "000922": {"base": "观望", "live": "观望"},
@@ -326,6 +404,14 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
         "NDX": {"base": "买入", "live": "观望"},
         "SPX": {"base": "买入", "live": "观望"},
     }
+    assert addons["000688"]["base"] is None
+    assert "当前回撤 42.2%" in addons["000688"]["live"]
+    assert "当前 3倍" in addons["000688"]["live"]
+    assert "当前回撤 47.7%" in addons["399006"]["base"]
+    assert "当前 3倍" in addons["399006"]["base"]
+    assert addons["399006"]["live"] is None
+    for code in ("H30269", "000922", "930955", "NDX", "SPX"):
+        assert addons[code] == {"base": None, "live": None}
 
 
 def test_advice_amount_and_multiplier():
@@ -376,6 +462,31 @@ def test_write_block_insert_when_missing(tmp_path):
     out = path.read_text(encoding="utf-8")
     assert out.index(DAILY_ADVICE_START) < out.index('<div id="chart"></div>')
     assert "const ALL_DATA" in out
+
+
+def test_write_block_syncs_legacy_and_marked_advice_engine(tmp_path):
+    path = tmp_path / "engine.html"
+    legacy = (
+        '<script>/* 纯前端建议重算引擎：旧版本 */\n'
+        'window.AdviceEngine = { old: true };</script>'
+    )
+    original = _html().replace("</body>", legacy + "</body>")
+    path.write_text(original, encoding="utf-8")
+
+    _write_block(path, render_daily_advice_block(), strict=False, original=original)
+    first = path.read_text(encoding="utf-8")
+    assert first.count(ADVICE_ENGINE_START) == 1
+    assert first.count(ADVICE_ENGINE_END) == 1
+    assert "base.buyConditions" in first
+    assert "old: true" not in first
+    assert "const ALL_DATA" in first
+
+    # 第二次刷新命中新标记，不重复嵌入；同时仍可换入最新引擎。
+    _write_block(path, render_daily_advice_block(), strict=False)
+    second = path.read_text(encoding="utf-8")
+    assert second.count(ADVICE_ENGINE_START) == 1
+    assert second.count(ADVICE_ENGINE_END) == 1
+    assert "base.buyConditions" in second
 
 
 def test_write_block_abort_on_duplicate_markers(tmp_path):

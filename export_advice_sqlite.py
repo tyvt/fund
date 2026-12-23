@@ -193,6 +193,23 @@ def _decision_payload(section: dict) -> dict | None:
     }
 
 
+def _condition_payload(section: dict, cond: dict) -> dict:
+    entry = {
+        "name": cond.get("name"),
+        "passed": bool(cond.get("passed")),
+        "detail": cond.get("detail"),
+        "tip": cond.get("tip"),
+    }
+    if cond.get("aux"):
+        entry["aux"] = True
+    if cond.get("show_if_buy"):
+        entry["showIfBuy"] = True
+    rm = _recompute_meta(section, cond)
+    if rm:
+        entry["recompute"] = rm
+    return entry
+
+
 def _build_payload(sections=None) -> tuple[dict, dict]:
     """复用加工循环产出 by_code+cfg；sections 传入时跳过二次全量回测。"""
     from backtest_html import build_advice_by_code
@@ -207,20 +224,16 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
         card = advice.get(code)
         if not code or not card:
             continue
-        conditions = []
-        for cond in card.get("conditions") or []:
-            entry = {
-                "name": cond.get("name"),
-                "passed": bool(cond.get("passed")),
-                "detail": cond.get("detail"),
-                "tip": cond.get("tip"),
-            }
-            if cond.get("aux"):
-                entry["aux"] = True
-            rm = _recompute_meta(section, cond)
-            if rm:
-                entry["recompute"] = rm
-            conditions.append(entry)
+        conditions = [
+            _condition_payload(section, cond)
+            for cond in card.get("conditions") or []
+        ]
+        # 收盘未买入时 Python 不展示的仅买入条件（如双创回撤加码）仍下发模板，
+        # 前端仅在实时判定为「买入」时并入展示，避免漏行或降格后残留。
+        buy_conditions = [
+            _condition_payload(section, cond)
+            for cond in card.get("buyConditions") or []
+        ]
         by_code[code] = {
             "code": code,
             "name": card.get("name"),
@@ -232,6 +245,7 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
             "priceDisplay": card.get("priceDisplay"),
             "baseClose": _num((section.get("snapshot") or {}).get("close")),
             "conditions": conditions,
+            "buyConditions": buy_conditions,
             "intraday": card.get("intraday"),
             "decision": _decision_payload(section),
         }

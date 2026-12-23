@@ -304,10 +304,17 @@
     if (!isFinite(baseAmount)) baseAmount = 50;
     var amount = Math.max(10, Math.round(baseAmount * mult));
 
-    var conditions = (base.conditions || []).map(function (c) {
+    var allConditions = (base.conditions || []).concat(base.buyConditions || []);
+    var conditions = allConditions.map(function (c) {
       return recomputeCondition(c, code, live.price, baseClose);
     });
     var decided = decideSignal(base, conditions, live.price);
+    // 仅买入展示的条件（如回撤加码）与实时信号同源：升格为买入才出现，降格即隐藏。
+    // 是否带 showIfBuy 由后端按条件定义下发，不按指数硬编码。
+    var isBuy = decided.signal === '买入';
+    conditions = conditions.filter(function (c) {
+      return !c.showIfBuy || isBuy;
+    });
     return {
       code: code,
       name: base.name,
