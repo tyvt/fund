@@ -162,6 +162,20 @@ def build_cn_broad_valuation_history(
     return panel
 
 
+def _recent_pe_confirm_streak(panel, trim_pe_pct, confirm_days):
+    """从快照历史面板尾部计算连续多少个交易日自身 PE 分位≥阈值（跨进程恢复）。"""
+    if panel is None or panel.empty or "pe_percentile" not in panel.columns:
+        return 0
+    recent = pd.to_numeric(panel.tail(confirm_days)["pe_percentile"], errors="coerce")
+    streak = 0
+    for val in recent.iloc[::-1]:
+        if pd.notna(val) and float(val) >= float(trim_pe_pct):
+            streak += 1
+        else:
+            break
+    return streak
+
+
 def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
     """为 PE、股息率、股债利差计算滚动历史分位。"""
     if panel is None or panel.empty:
@@ -174,6 +188,10 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
     high_lookback_days = cfg.get("buy_high_lookback_days", 252)
 
     out = panel.copy()
+    close = pd.to_numeric(out["close"], errors="coerce")
+    out["ma20"] = close.rolling(20).mean()
+    out["ret20"] = close / close.shift(20) - 1
+    out["dd60"] = close / close.rolling(60).max() - 1
     out["pe_percentile"] = rolling_percentile_series(out["pe"], window, min_days)
     out["dividend_percentile"] = rolling_percentile_series(
         out["dividend_yield"], window, min_days
@@ -273,6 +291,20 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             if pd.notna(latest_row.get("ma_slope_pct"))
             else None
         ),
+        "ma20": (
+            float(latest_row["ma20"]) if pd.notna(latest_row.get("ma20")) else None
+        ),
+        "ret20": (
+            float(latest_row["ret20"]) if pd.notna(latest_row.get("ret20")) else None
+        ),
+        "dd60": (
+            float(latest_row["dd60"]) if pd.notna(latest_row.get("dd60")) else None
+        ),
+        "pe_confirm_streak": _recent_pe_confirm_streak(
+            panel,
+            float(cfg.get("sell_momentum_trim_pe_pct", 90.0)),
+            int(cfg.get("sell_momentum_confirm_days", 3)),
+        ),
         "below_ma": (
             bool(latest_row["below_ma"])
             if pd.notna(latest_row.get("below_ma"))
@@ -297,6 +329,7 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
     def _row_snap(row):
         return {
             "code": index_code,
+            "close": row_field(row, "close"),
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
             "spread_percentile": row_field(row, "spread_percentile"),
@@ -305,6 +338,9 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
             "ma_slope_pct": row_field(row, "ma_slope_pct"),
+            "ma20": row_field(row, "ma20"),
+            "ret20": row_field(row, "ret20"),
+            "dd60": row_field(row, "dd60"),
         }
 
     def _buy_eval(snap):

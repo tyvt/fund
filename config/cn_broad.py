@@ -45,6 +45,14 @@ _CN_BROAD_CFG_SUFFIX = {
     "sell_extreme_pe_clear_pct": "SELL_EXTREME_PE_CLEAR_PCT",
     "sell_extreme_gain_min_pct": "SELL_EXTREME_GAIN_MIN_PCT",
     "sell_extreme_trail_drawdown_pct": "SELL_EXTREME_TRAIL_DRAWDOWN_PCT",
+    "sell_momentum_confirm_enabled": "SELL_MOMENTUM_CONFIRM_ENABLED",
+    "sell_momentum_trim_pe_pct": "SELL_MOMENTUM_TRIM_PE_PCT",
+    "sell_momentum_clear_pe_pct": "SELL_MOMENTUM_CLEAR_PE_PCT",
+    "sell_momentum_confirm_days": "SELL_MOMENTUM_CONFIRM_DAYS",
+    "sell_momentum_trail_floor_pe_pct": "SELL_MOMENTUM_TRAIL_FLOOR_PE_PCT",
+    "sell_momentum_trail_drawdown_pct": "SELL_MOMENTUM_TRAIL_DRAWDOWN_PCT",
+    "sell_momentum_weak_ret20_pct": "SELL_MOMENTUM_WEAK_RET20_PCT",
+    "sell_momentum_weak_dd60_pct": "SELL_MOMENTUM_WEAK_DD60_PCT",
     "buy_market_pe_pct_max": "BUY_MARKET_PE_PCT_MAX",
     "pe_jump_freeze_pct": "PE_JUMP_FREEZE_PCT",
     "pe_freeze_max_days": "PE_FREEZE_MAX_DAYS",
@@ -63,6 +71,7 @@ _CN_BROAD_INT_KEYS = {
     "buy_trend_slope_lookback_days",
     "sell_trailing_min_hold_days",
     "sell_cost_lookback_days",
+    "sell_momentum_confirm_days",
     "pe_freeze_max_days",
 }
 
@@ -103,6 +112,14 @@ def _cn_broad_index_defaults(**overrides):
         "sell_extreme_pe_clear_pct": 95.0,
         "sell_extreme_gain_min_pct": 0.50,
         "sell_extreme_trail_drawdown_pct": 0.15,
+        "sell_momentum_confirm_enabled": False,
+        "sell_momentum_trim_pe_pct": 90.0,
+        "sell_momentum_clear_pe_pct": 95.0,
+        "sell_momentum_confirm_days": 3,
+        "sell_momentum_trail_floor_pe_pct": 80.0,
+        "sell_momentum_trail_drawdown_pct": 0.125,
+        "sell_momentum_weak_ret20_pct": 0.0,
+        "sell_momentum_weak_dd60_pct": -0.08,
         "buy_market_pe_pct_max": 0.0,
         "pe_jump_freeze_pct": 30.0,
         "pe_freeze_max_days": 3,
@@ -129,6 +146,7 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         sell_trailing_drawdown_pct=0.125,
         sell_min_unrealized_gain_pct=0.50,
         sell_trailing_min_hold_days=60,
+        sell_momentum_confirm_enabled=True,
         sell_stages=[
             {"gain_pct": 0.50, "fraction_of_initial": 1 / 3},
             {"gain_pct": 0.80, "fraction_of_initial": 1 / 3},
@@ -147,7 +165,12 @@ def get_cn_broad_signal_config(index_code):
     for key, suffix in _CN_BROAD_CFG_SUFFIX.items():
         default = per_index[key]
         env_names = [f"CN_BROAD_{index_code}_{suffix}"]
-        if key in ("buy_require_spread", "sell_extreme_enabled", "pe_jump_freeze_enabled"):
+        if key in (
+            "buy_require_spread",
+            "sell_extreme_enabled",
+            "sell_momentum_confirm_enabled",
+            "pe_jump_freeze_enabled",
+        ):
             raw = None
             for name in env_names:
                 raw = os.environ.get(name)
@@ -171,4 +194,3 @@ def cn_broad_valuation_sell_enabled(cfg):
     """宽基估值类卖点已移除。"""
     del cfg
     return False
-

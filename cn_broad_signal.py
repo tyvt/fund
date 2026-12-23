@@ -50,6 +50,147 @@ def _resolve_cn_broad_signal_short(is_buy, is_sell):
 
 
 _CN_BROAD_EXTREME_TRACKERS = {}
+_CN_BROAD_MOMENTUM_TRACKERS = {}
+
+
+class CnBroadMomentumSellTracker:
+    """宽基估值+转弱分层止盈：PE 连续确认且转弱分批/全清，分批后估值守卫回撤清仓。
+
+    回测与实盘共用；同一行重复求值返回缓存结果，避免重复推进 streak/stage。
+    """
+
+    def __init__(self, cfg):
+        self.trim_pe_pct = float(cfg["sell_momentum_trim_pe_pct"])
+        self.clear_pe_pct = float(cfg["sell_momentum_clear_pe_pct"])
+        self.confirm_days = int(cfg["sell_momentum_confirm_days"])
+        self.trail_floor_pe_pct = float(cfg["sell_momentum_trail_floor_pe_pct"])
+        self.trail_drawdown_pct = float(cfg["sell_momentum_trail_drawdown_pct"])
+        self.weak_ret20_pct = float(cfg["sell_momentum_weak_ret20_pct"])
+        self.weak_dd60_pct = float(cfg["sell_momentum_weak_dd60_pct"])
+        self._states = {}
+
+    @staticmethod
+    def _num(row, key):
+        val = row.get(key) if hasattr(row, "get") else getattr(row, key, None)
+        if val is None:
+            return None
+        try:
+            val = float(val)
+        except (TypeError, ValueError):
+            return None
+        return val if val == val else None
+
+    def evaluate(self, code, row):
+        empty = {"is_sell": False, "fraction": 0.0, "reason": None}
+        close = self._num(row, "close")
+        cost = self._num(row, "cost_basis")
+        if cost is None:
+            cost = self._num(row, "recent_signal_buy_avg")
+        # 缺少 close/cost 说明不是卖出评估上下文（如买入信号快照），不推进也不清状态
+        if close is None or cost is None:
+            return empty
+        if close <= 0 or cost <= 0:
+            self._states.pop(code, None)
+            return empty
+        pe = self._num(row, "pe_percentile")
+        peak = self._num(row, "peak_since_last_buy")
+        if peak is None:
+            peak = self._num(row, "peak_price")
+        ret20 = self._num(row, "ret20")
+        ma20 = self._num(row, "ma20")
+        dd60 = self._num(row, "dd60")
+        snap_streak = row.get("pe_confirm_streak") if hasattr(row, "get") else None
+        key = (close, cost, pe, peak, ret20, ma20, dd60, snap_streak)
+        state = self._states.setdefault(
+            code, {"stage": 0, "streak": 0, "last_key": None, "last": empty}
+        )
+        if state["last_key"] == key:
+            return state["last"]
+        state["last_key"] = key
+
+        def finish(result):
+            state["last"] = result
+            return result
+
+        if pe is None or pe < self.trim_pe_pct:
+            state["streak"] = 0
+        else:
+            state["streak"] = max(
+                state["streak"] + 1,
+                int(snap_streak) if snap_streak is not None else 0,
+            )
+        streak = state["streak"]
+        if pe is not None and pe < self.trail_floor_pe_pct:
+            state["stage"] = 0
+
+        weak = False
+        if ret20 is not None and ret20 < self.weak_ret20_pct:
+            weak = True
+        elif (
+            ma20 is not None
+            and dd60 is not None
+            and close < ma20
+            and dd60 <= self.weak_dd60_pct
+        ):
+            weak = True
+
+        confirmed = streak >= self.confirm_days
+        # 优先级：首档分批（stage0）> 极端估值全清（stage1）> 分批后估值守卫回撤全清
+        if (
+            state["stage"] == 0
+            and pe is not None
+            and pe >= self.trim_pe_pct
+            and weak
+            and confirmed
+        ):
+            state["stage"] = 1
+            return finish(
+                {
+                    "is_sell": True,
+                    "fraction": 1 / 3,
+                    "reason": "自身PE分位≥90且转弱连续3日确认，卖出1/3",
+                }
+            )
+        if pe is not None and pe >= self.clear_pe_pct and weak and confirmed:
+            state["stage"] = 0
+            state["streak"] = 0
+            return finish(
+                {
+                    "is_sell": True,
+                    "fraction": 1.0,
+                    "reason": "自身PE分位≥95且转弱连续3日确认，清仓",
+                }
+            )
+        if (
+            state["stage"] == 1
+            and pe is not None
+            and pe >= self.trail_floor_pe_pct
+            and peak is not None
+            and peak > 0
+            and close / peak - 1 <= -self.trail_drawdown_pct
+        ):
+            state["stage"] = 0
+            state["streak"] = 0
+            return finish(
+                {
+                    "is_sell": True,
+                    "fraction": 1.0,
+                    "reason": "分批后PE≥80且自买入峰值回撤≥12.5%，清仓",
+                }
+            )
+        return finish(empty)
+
+    def __call__(self, row):
+        return self.evaluate(row.get("code", "") if hasattr(row, "get") else "", row)
+
+
+def _cn_broad_momentum_tracker(index_code, cfg):
+    """按指数 code 缓存估值+转弱 tracker。"""
+    tracker = _CN_BROAD_MOMENTUM_TRACKERS.get(index_code)
+    if tracker is None:
+        tracker = CnBroadMomentumSellTracker(cfg)
+        _CN_BROAD_MOMENTUM_TRACKERS[index_code] = tracker
+    return tracker
 
 
 def _cn_broad_extreme_tracker(index_code, cfg):
@@ -71,6 +212,11 @@ def _cn_broad_extreme_tracker(index_code, cfg):
 
 def cn_broad_valuation_sell_fn(index_code, snapshot):
     """回测估值卖点：返回 ``{"is_sell", "fraction", "reason"}``。"""
+    cfg = get_cn_broad_signal_config(index_code)
+    if cfg.get("sell_momentum_confirm_enabled"):
+        return _cn_broad_momentum_tracker(index_code, cfg)(
+            {**snapshot, "code": index_code}
+        )
     if cn_broad_sell_enabled(index_code):
         pe_hit, pe_reason = pe_clear_sell_hit(
             snapshot.get("market_pe_percentile"),
@@ -80,7 +226,6 @@ def cn_broad_valuation_sell_fn(index_code, snapshot):
         )
         if pe_hit:
             return {"is_sell": True, "fraction": 1.0, "reason": pe_reason}
-    cfg = get_cn_broad_signal_config(index_code)
     if not cfg.get("sell_extreme_enabled"):
         return {"is_sell": False, "fraction": 0.0, "reason": None}
     return _cn_broad_extreme_tracker(index_code, cfg)({**snapshot, "code": index_code})
@@ -96,6 +241,26 @@ def evaluate_cn_broad_sell(snapshot):
             "is_sell": False,
             "sell_criteria": [],
             "sell_summary": None,
+        }
+
+    cfg = get_cn_broad_signal_config(index_code)
+    if cfg.get("sell_momentum_confirm_enabled"):
+        result = _cn_broad_momentum_tracker(index_code, cfg)(snapshot)
+        is_sell = bool(result["is_sell"])
+        reason = result["reason"] or "自身PE分位+转弱连续确认未达止盈"
+        sell_criteria = [
+            make_criterion(
+                "估值转弱分层止盈卖出",
+                is_sell,
+                reason if is_sell else "估值/转弱未达分层止盈",
+                "未达分层止盈条件",
+                applicable=True,
+            )
+        ]
+        return {
+            "is_sell": is_sell,
+            "sell_criteria": sell_criteria,
+            "sell_summary": f"触发卖出: {reason}" if is_sell else None,
         }
 
     pe_hit, pe_reason = pe_clear_sell_hit(
@@ -119,7 +284,6 @@ def evaluate_cn_broad_sell(snapshot):
             "sell_summary": f"触发卖出: {pe_reason}",
         }
 
-    cfg = get_cn_broad_signal_config(index_code)
     if cfg.get("sell_extreme_enabled"):
         result = _cn_broad_extreme_tracker(index_code, cfg)(snapshot)
         is_sell = result["is_sell"]

@@ -49,7 +49,11 @@ def test_cn_broad_sell_fields(monkeypatch):
     monkeypatch.setattr(
         cn_broad_signal,
         "get_cn_broad_signal_config",
-        lambda code: dict(get_cn_broad_signal_config(code), sell_extreme_enabled=False),
+        lambda code: dict(
+            get_cn_broad_signal_config(code),
+            sell_extreme_enabled=False,
+            sell_momentum_confirm_enabled=False,
+        ),
     )
 
     snap = {
@@ -91,3 +95,20 @@ def test_cyb_sell_decision_fields(monkeypatch):
     is_sell2, reasons2 = cyb_valuation_sell_decision(dict(snap, close=120.0))
     assert is_sell2 is False
     assert reasons2 == []
+
+
+def test_cyb_sell_divergence_defaults():
+    """分化落地：399006 默认关极值层（保留 trailing 兜底），000688 保持启用。
+
+    背景见 output/ablation/cyb_dual_sell_sensitivity.md 与 cyb_monthly_take_profit.md：
+    399006「不卖」在 8 终点中 6 次更优、月频三档止盈 Δ=-13.19pct；000688 卖出为正贡献。
+    """
+    from config.cyb import CYB_SELL_ENABLED, CYB_SELL_EXTREME_ENABLED
+    from config.cn_broad import get_cn_broad_signal_config
+
+    # 399006：极值层关，但总开关必须保持 True，否则连 trailing 兜底都没了。
+    assert CYB_SELL_ENABLED is True
+    assert CYB_SELL_EXTREME_ENABLED is False
+
+    # 000688：走 cn_broad 分支，极值卖出保持启用。
+    assert get_cn_broad_signal_config("000688")["sell_extreme_enabled"] is True
