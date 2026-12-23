@@ -152,6 +152,15 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
             {"gain_pct": 0.80, "fraction_of_initial": 1 / 3},
         ],
     ),
+    # 恒生科技 / 深证100：蛋卷周频估值前向填充，无中证调样日口径切换，关闭 PE 跳变冻结
+    "HKHSTECH": _cn_broad_index_defaults(
+        percentile_min_days=250,
+        pe_jump_freeze_enabled=False,
+    ),
+    "399330": _cn_broad_index_defaults(
+        percentile_min_days=250,
+        pe_jump_freeze_enabled=False,
+    ),
 }
 
 

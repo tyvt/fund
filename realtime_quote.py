@@ -17,6 +17,8 @@ TENCENT_SYMBOL_BY_INDEX: dict[str, str] = {
     "000922": "sh000922",
     "930955": "cs930955",
     "000688": "sh000688",
+    "HKHSTECH": "hkHSTECH",
+    "399330": "sz399330",
     "399006": "sz399006",
     "NDX": "usNDX",
     "SPX": "usINX",

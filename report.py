@@ -22,6 +22,8 @@ MODULE_CHOICES = (
 
 CN_BROAD_MODULE_BY_CODE = {
     "000688": "kc50",
+    "HKHSTECH": "hstech",
+    "399330": "sz100",
 }
 
 

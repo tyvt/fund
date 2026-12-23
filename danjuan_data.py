@@ -1,0 +1,343 @@
+"""蛋卷周频估值与非中证指数日频价格数据。
+
+数据源（公开、无需 Key）：
+- 蛋卷指数估值历史：``GET https://danjuanfunds.com/djapi/index_eva/{pe|pb|roe}_history/{code}?day=all``
+  返回 ``data.index_eva_{kind}_growths``（周频 ``[{kind, ts}]``，ts 为毫秒时间戳）。
+- 蛋卷估值详情：``GET https://danjuanfunds.com/djapi/index_eva/detail/{code}``
+  提供当日 ``pe/pb/yeild/roe/pe_percentile/pb_percentile``；``yeild`` 为小数（0.013 = 1.3%）。
+- 价格：深证100 取国证指数（akshare ``index_hist_cni``），恒生科技取新浪港股指数
+  （akshare ``stock_hk_index_daily_sina``）；东方财富 push2his 作为可选备源。
+
+口径说明：
+- 现有宽基 ``dividend_yield`` / ``bond_yield`` / ``spread`` 单位为百分数（2.5 = 2.5%）。
+  蛋卷未提供股息率历史，用当日 ``yeild * 100 * pe`` 作为派息率（百分数）代理，
+  再除以历史 PE 还原股息率历史；此为近似，且假设派息率在样本期相对稳定。
+- 无风险利率沿用中国 10 年期国债（与现有宽基同源）；港股存在币种/利率口径差异，
+  通过股债利差相对自身历史分位消化。
+- 周频估值按交易日前向对齐（backward merge_asof，容忍上限 14 天），不使用未来数据。
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import date
+
+import pandas as pd
+import requests
+
+from config import HEADERS
+from data_cache import (
+    cache_path,
+    is_fresh_today,
+    load_dataframe,
+    offline_mode_enabled,
+    save_dataframe,
+)
+from market_data import asof_datetime, attach_bond_yield, get_gov_bond_yield_history
+
+DANJUAN_BASE_URL = "https://danjuanfunds.com/djapi/index_eva"
+DANJUAN_HEADERS = {**HEADERS, "Referer": "https://danjuanfunds.com/"}
+
+# code -> (蛋卷代码, 显示名, 价格源标识)
+DANJUAN_INDEX_SPECS = {
+    "HKHSTECH": ("HKHSTECH", "恒生科技", "sina_hk"),
+    "399330": ("SZ399330", "深证100", "cni"),
+}
+DANJUAN_CODES = frozenset(DANJUAN_INDEX_SPECS)
+
+MAX_VALUATION_STALE_DAYS = 14
+_REQUEST_TIMEOUT = 20
+
+
+DANJUAN_CODE_ALIASES = {"SZ399330": "399330"}
+
+
+def is_danjuan_index(index_code) -> bool:
+    code = str(index_code).strip().upper()
+    return code in DANJUAN_CODES or code in DANJUAN_CODE_ALIASES
+
+
+def _danjuan_code(index_code) -> str:
+    code = str(index_code).strip().upper()
+    code = DANJUAN_CODE_ALIASES.get(code, code)
+    if code not in DANJUAN_INDEX_SPECS:
+        raise ValueError(f"未知蛋卷估值指数代码: {index_code}")
+    return DANJUAN_INDEX_SPECS[code][0]
+
+
+def _fetch_json(url, *, params=None, retries=2):
+    last_exc = None
+    for attempt in range(retries + 1):
+        try:
+            resp = requests.get(
+                url, params=params, headers=DANJUAN_HEADERS, timeout=_REQUEST_TIMEOUT
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            if isinstance(payload, dict) and payload.get("result_code") not in (None, 0, 200):
+                raise RuntimeError(
+                    f"蛋卷接口返回错误 {payload.get('result_code')}: {payload.get('message')}"
+                )
+            return payload
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if attempt < retries:
+                time.sleep(0.5 * (attempt + 1))
+    raise RuntimeError(f"蛋卷请求失败 {url}: {last_exc}")
+
+
+def _load_cached(path, parse_dates=None):
+    frame = load_dataframe(path, parse_dates=parse_dates or ["date"])
+    if frame is not None and not frame.empty:
+        return frame
+    if offline_mode_enabled():
+        from data_cache import _raise_missing_offline_cache
+
+        _raise_missing_offline_cache("danjuan", path.stem, path)
+    return None
+
+
+def fetch_danjuan_history(index_code, kind, *, force=False) -> pd.DataFrame:
+    """拉取并缓存周频 PE/PB/ROE 历史；返回 ``[date, kind]``。"""
+    if kind not in ("pe", "pb", "roe"):
+        raise ValueError(f"不支持的估值类型: {kind}")
+    dj_code = _danjuan_code(index_code)
+    path = cache_path(f"danjuan_{dj_code}_{kind}.csv")
+    cached = None if force else _load_cached(path)
+    if cached is not None:
+        return cached.sort_values("date").reset_index(drop=True)
+    if offline_mode_enabled():
+        return cached.sort_values("date").reset_index(drop=True) if cached is not None else None
+
+    payload = _fetch_json(f"{DANJUAN_BASE_URL}/{kind}_history/{dj_code}", params={"day": "all"})
+    rows = ((payload.get("data") or {}).get(f"index_eva_{kind}_growths")) or []
+    frame = pd.DataFrame(rows)
+    if frame.empty or kind not in frame.columns or "ts" not in frame.columns:
+        raise RuntimeError(f"蛋卷 {dj_code} {kind} 历史为空")
+    frame["date"] = (
+        pd.to_datetime(frame["ts"], unit="ms", utc=True)
+        .dt.tz_localize(None)
+        .dt.normalize()
+    )
+    frame[kind] = pd.to_numeric(frame[kind], errors="coerce")
+    frame = frame[["date", kind]].dropna().drop_duplicates("date").sort_values("date")
+
+    if cached is not None and not cached.empty:
+        frame = (
+            pd.concat([cached[["date", kind]], frame], ignore_index=True)
+            .dropna()
+            .drop_duplicates("date", keep="last")
+            .sort_values("date")
+            .reset_index(drop=True)
+        )
+    save_dataframe(path, frame)
+    return frame
+
+
+def fetch_danjuan_detail(index_code, *, force=False) -> dict:
+    """拉取并缓存蛋卷当日估值详情。"""
+    dj_code = _danjuan_code(index_code)
+    path = cache_path(f"danjuan_{dj_code}_detail.csv")
+    cached = None if force else _load_cached(path)
+    if cached is not None and not cached.empty and is_fresh_today(path):
+        return cached.iloc[-1].to_dict()
+    if offline_mode_enabled():
+        if cached is not None and not cached.empty:
+            return cached.iloc[-1].to_dict()
+        from data_cache import _raise_missing_offline_cache
+
+        _raise_missing_offline_cache("danjuan", path.stem, path)
+
+    payload = _fetch_json(f"{DANJUAN_BASE_URL}/detail/{dj_code}")
+    data = payload.get("data") or {}
+    if not data.get("pe"):
+        raise RuntimeError(f"蛋卷 {dj_code} 估值详情为空")
+    ts = pd.to_numeric(data.get("ts"), errors="coerce")
+    if pd.notna(ts) and ts > 1e11:
+        detail_date = pd.to_datetime(ts, unit="ms", utc=True).date()
+    else:
+        detail_date = date.today()
+    fields = {
+        "date": pd.Timestamp(detail_date),
+        "pe": pd.to_numeric(data.get("pe"), errors="coerce"),
+        "pb": pd.to_numeric(data.get("pb"), errors="coerce"),
+        "roe": pd.to_numeric(data.get("roe"), errors="coerce"),
+        "yeild": pd.to_numeric(data.get("yeild"), errors="coerce"),
+        "pe_percentile": pd.to_numeric(data.get("pe_percentile"), errors="coerce"),
+        "pb_percentile": pd.to_numeric(data.get("pb_percentile"), errors="coerce"),
+    }
+    frame = pd.DataFrame([fields])
+    save_dataframe(path, frame)
+    return frame.iloc[0].to_dict()
+
+
+def _fetch_price_online(index_code) -> pd.DataFrame:
+    dj_code = _danjuan_code(index_code)
+    source = DANJUAN_INDEX_SPECS[DANJUAN_CODE_ALIASES.get(dj_code, dj_code)][2]
+    import akshare as ak
+
+    if source == "cni":
+        raw = ak.index_hist_cni(
+            symbol="399330",
+            start_date="20150101",
+            end_date=date.today().strftime("%Y%m%d"),
+        )
+        raw = raw.rename(columns={"日期": "date", "收盘价": "close"})
+    elif source == "sina_hk":
+        raw = ak.stock_hk_index_daily_sina(symbol="HSTECH")
+        raw = raw.rename(columns={"date": "date", "close": "close"})
+    else:
+        raise ValueError(f"未知价格源: {source}")
+    if raw is None or raw.empty:
+        raise RuntimeError(f"{dj_code} 价格数据为空")
+    out = pd.DataFrame(
+        {
+            "date": pd.to_datetime(raw["date"], errors="coerce").dt.normalize(),
+            "close": pd.to_numeric(raw["close"], errors="coerce"),
+        }
+    )
+    return out.dropna().drop_duplicates("date").sort_values("date").reset_index(drop=True)
+
+
+def fetch_danjuan_price_history(index_code, *, force=False) -> pd.DataFrame:
+    """拉取并缓存日频价格（深证100 国证 / 恒生科技新浪）。"""
+    dj_code = _danjuan_code(index_code)
+    internal = DANJUAN_CODE_ALIASES.get(dj_code, dj_code)
+    path = cache_path(f"danjuan_{dj_code}_price.csv")
+    cached = None if force else _load_cached(path)
+    if cached is not None and not cached.empty and is_fresh_today(path):
+        return cached[["date", "close"]].sort_values("date").reset_index(drop=True)
+    if offline_mode_enabled():
+        if cached is not None and not cached.empty:
+            return cached[["date", "close"]].sort_values("date").reset_index(drop=True)
+        from data_cache import _raise_missing_offline_cache
+
+        _raise_missing_offline_cache("danjuan", path.stem, path)
+
+    fresh = _fetch_price_online(internal)
+    if cached is not None and not cached.empty:
+        fresh = (
+            pd.concat([cached[["date", "close"]], fresh], ignore_index=True)
+            .dropna()
+            .drop_duplicates("date", keep="last")
+            .sort_values("date")
+            .reset_index(drop=True)
+        )
+    save_dataframe(path, fresh)
+    return fresh
+
+
+def build_danjuan_valuation_history(
+    index_code, start_date=None, end_date=None, bond_history=None
+):
+    """构建与 ``build_cn_broad_valuation_history`` 同 schema 的日频估值面板。
+
+    返回列含 ``date / close / pe / pb / dividend_yield / bond_yield / spread``（及 roe）。
+    周频估值向后对齐最近交易日，超过 ``MAX_VALUATION_STALE_DAYS`` 的交易日丢弃。
+    """
+    dj_code = _danjuan_code(index_code)
+    if start_date is None:
+        from index_meta import get_index_base_date
+
+        start_date = get_index_base_date(index_code) or "20150101"
+    if end_date is None:
+        end_date = date.today().strftime("%Y%m%d")
+    if bond_history is None:
+        bond_history = get_gov_bond_yield_history()
+
+    prices = fetch_danjuan_price_history(dj_code)
+    if prices is None or prices.empty:
+        return None
+    panel = prices[
+        (pd.to_datetime(prices["date"]) >= pd.Timestamp(start_date))
+        & (pd.to_datetime(prices["date"]) <= pd.Timestamp(end_date))
+    ].sort_values("date").reset_index(drop=True)
+    if panel.empty:
+        return None
+    panel = attach_bond_yield(panel, bond_history)
+
+    valuation = None
+    for kind in ("pe", "pb", "roe"):
+        try:
+            series = fetch_danjuan_history(dj_code, kind)
+        except Exception:  # noqa: BLE001
+            series = None
+        if series is None or series.empty:
+            continue
+        series = series.rename(columns={kind: f"val_{kind}", "date": "val_date"})
+        valuation = (
+            series if valuation is None else valuation.merge(series, on="val_date", how="outer")
+        )
+    if valuation is None or valuation.empty:
+        return None
+    valuation = valuation.sort_values("val_date").reset_index(drop=True)
+
+    panel["_date_dt"] = asof_datetime(panel["date"])
+    valuation["_date_dt"] = asof_datetime(valuation["val_date"])
+    valuation["_val_asof_dt"] = asof_datetime(valuation["val_date"])
+    panel = pd.merge_asof(
+        panel.sort_values("_date_dt"),
+        valuation[["_date_dt", "_val_asof_dt", "val_pe", "val_pb", "val_roe"]].sort_values("_date_dt"),
+        on="_date_dt",
+        direction="backward",
+        tolerance=pd.Timedelta(days=MAX_VALUATION_STALE_DAYS),
+    )
+    stale_days = (panel["_date_dt"] - panel["_val_asof_dt"]).dt.days
+    # merge_asof(tolerance) 保证只用发布日之后的估值；再次显式剔除超出容忍窗口的行（无前视偏差）。
+    panel = panel[panel["val_pe"].notna() & (stale_days <= MAX_VALUATION_STALE_DAYS)]
+
+    panel["pe"] = pd.to_numeric(panel["val_pe"], errors="coerce")
+    panel["pb"] = pd.to_numeric(panel.get("val_pb"), errors="coerce")
+    panel["roe"] = pd.to_numeric(panel.get("val_roe"), errors="coerce")
+    panel.loc[panel["pe"] <= 0, "pe"] = float("nan")
+    panel.loc[panel["pb"] <= 0, "pb"] = float("nan")
+
+    detail = fetch_danjuan_detail(dj_code)
+    yeild = pd.to_numeric(detail.get("yeild"), errors="coerce")
+    detail_pe = pd.to_numeric(detail.get("pe"), errors="coerce")
+    if pd.isna(yeild) or pd.isna(detail_pe) or detail_pe <= 0:
+        raise RuntimeError(f"蛋卷 {dj_code} 详情缺少有效 yeild/pe，无法估算股息率")
+    # yeild 为小数，pe 为倍数；派息率（百分数） = yeild * 100 * pe，
+    # 与 dividend_data.calibrate_dividend_ratio 的单位口径一致。
+    payout_pct = float(yeild) * 100.0 * float(detail_pe)
+    panel["dividend_yield"] = payout_pct / panel["pe"]
+    panel["spread"] = panel["dividend_yield"] - panel["bond_yield"]
+    panel = panel.dropna(subset=["pe", "dividend_yield", "bond_yield", "spread"])
+
+    drop_cols = [c for c in (
+        "_date_dt", "_val_asof_dt", "val_date", "val_pe", "val_pb", "val_roe"
+    ) if c in panel.columns]
+    if drop_cols:
+        panel = panel.drop(columns=drop_cols)
+    return panel.sort_values("date").reset_index(drop=True)
+
+
+def sync_danjuan(force: bool = False, failures: list[str] | None = None) -> list[str]:
+    """同步蛋卷估值/详情/价格缓存，供 sync_data_cache 调用。"""
+    from sync_data_cache import _FAILED, _record_empty, _sync_step
+
+    failures = failures if failures is not None else []
+    lines = []
+    for code, (dj_code, name, _source) in DANJUAN_INDEX_SPECS.items():
+        for kind in ("pe", "pb", "roe"):
+            label = f"{name} {kind.upper()}历史"
+            value = _sync_step(
+                label, lambda code=code, kind=kind: fetch_danjuan_history(code, kind, force=force), failures
+            )
+            _record_empty(label, value, failures)
+        label = f"{name} 估值详情"
+        value = _sync_step(label, lambda code=code: fetch_danjuan_detail(code, force=force), failures)
+        _record_empty(label, value, failures)
+        label = f"{name} 价格"
+        value = _sync_step(
+            label, lambda code=code: fetch_danjuan_price_history(code, force=force), failures
+        )
+        _record_empty(label, value, failures)
+        panel = _sync_step(
+            f"{name} 估值面板",
+            lambda code=code: build_danjuan_valuation_history(code),
+            failures,
+        )
+        n = len(panel) if panel is not _FAILED and panel is not None and hasattr(panel, "__len__") else 0
+        lines.append(f"  {name} ({dj_code}): 面板 {n} 行")
+    return lines

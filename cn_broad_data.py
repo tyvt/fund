@@ -6,8 +6,11 @@ import pandas as pd
 
 from config import (
     get_cn_broad_signal_config,
+    HKHSTECH_INDEX,
     KC50_INDEX,
+    SZ100_INDEX,
 )
+from danjuan_data import build_danjuan_valuation_history, is_danjuan_index
 from market_data import (
     asof_datetime,
     attach_bond_yield,
@@ -22,6 +25,8 @@ from signal_format import merge_history_meta
 
 CN_BROAD_INDEX_BY_CODE = {
     KC50_INDEX["code"]: KC50_INDEX,
+    HKHSTECH_INDEX["code"]: HKHSTECH_INDEX,
+    SZ100_INDEX["code"]: SZ100_INDEX,
 }
 
 
@@ -95,6 +100,13 @@ def build_cn_broad_valuation_history(
     index_code, start_date=None, end_date=None, bond_history=None
 ):
     """构建含 PE、股息率、股债利差的历史序列。"""
+    if is_danjuan_index(index_code):
+        return build_danjuan_valuation_history(
+            index_code,
+            start_date=start_date,
+            end_date=end_date,
+            bond_history=bond_history,
+        )
     from index_meta import get_index_base_date
 
     if start_date is None:

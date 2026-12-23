@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from config import (
     CN_BROAD_INDICES,
+    CSINDEX_BROAD_INDICES,
     CYB_INDEX,
     INDICES,
     NDX_INDEX,
@@ -23,6 +24,8 @@ INDEX_BASE_DATES: dict[str, str] = {
     "H20955": "20051230",
     "000906": "20070115",
     "000688": "20200723",
+    "HKHSTECH": "20200726",
+    "399330": "20161222",
     "399006": "20100601",
     "NDX": NDX_MARKET_DATA_START.replace("-", ""),
     "SPX": SPX_MARKET_DATA_START.replace("-", ""),
@@ -50,7 +53,7 @@ def iter_tracked_csindex_perf_codes() -> list[str]:
         tr = get_dividend_total_return_code(item["code"])
         if tr:
             codes.append(tr)
-    for item in CN_BROAD_INDICES:
+    for item in CSINDEX_BROAD_INDICES:
         codes.append(item["code"])
     return list(dict.fromkeys(codes))
 

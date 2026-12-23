@@ -180,6 +180,7 @@ def sync_all(force: bool = False, check_local: bool = False) -> int:
         ("中证指标", sync_cn_indicators),
         ("中证行情 perf", sync_cn_perf),
         ("创业板", sync_cyb),
+        ("蛋卷估值（恒生科技/深证100）", sync_danjuan),
         ("美股", sync_us),
     )
     for title, sync_fn in groups:
