@@ -209,6 +209,7 @@ def simulate_trades_trailing(
     sell_count = 0
     buy_dates = []
     sell_dates = []
+    sold_since_buy = False
 
     trail = trailing_cfg or {}
     use_trailing = trail.get("trailing_drawdown_pct") is not None
@@ -238,6 +239,7 @@ def simulate_trades_trailing(
         day = dt.strftime("%Y-%m-%d")
         is_buy = buy_fn(row) if buy_fn else False
 
+        can_sell = units > 0 and not sold_since_buy
         if units > 0:
             peak_since_buy = max(peak_since_buy, price)
 
@@ -248,21 +250,22 @@ def simulate_trades_trailing(
         val_fraction = 0.0
         if valuation_sell_fn is not None:
             # 极值 tracker 依赖持仓成本/峰值；面板行无这些列，注入引擎内部口径。
-            # 空仓时传 cost=0 迫使 tracker 清除该 code 的 stage 状态，
+            # 空仓或卖出后未复买时传 cost=0 迫使 tracker 清除该 code 的 stage 状态，
             # 避免下一轮建仓后沿用旧的 A 后峰值误触发清仓。
-            val_cost = avg_cost if avg_cost is not None else 0.0
+            val_cost = avg_cost if can_sell and avg_cost is not None else 0.0
+            val_peak = peak_since_buy if can_sell else 0.0
             val_row = {
                 **row,
                 "recent_signal_buy_avg": val_cost,
-                "peak_since_last_buy": peak_since_buy,
+                "peak_since_last_buy": val_peak,
                 "cost_basis": val_cost,
-                "peak_price": peak_since_buy,
+                "peak_price": val_peak,
             }
             val_is_sell, val_fraction = _normalize_sell_result(
                 valuation_sell_fn(val_row)
             )
 
-        if units > 0:
+        if can_sell:
             days_since = (dt - last_buy_dt).days if last_buy_dt is not None else None
             gain = (price - avg_cost) / avg_cost if avg_cost and avg_cost > 0 else None
 
@@ -272,6 +275,8 @@ def simulate_trades_trailing(
                         is_sell = True
                     elif val_fraction > 0:
                         partial_sell_units = min(units, units * val_fraction)
+                        if units - partial_sell_units <= 1e-9:
+                            partial_sell_units = units
             else:
                 for stage in stages:
                     stage_key = float(stage["gain_pct"])
@@ -316,7 +321,7 @@ def simulate_trades_trailing(
         buy_amount = _resolve_buy_amount(amount, row) if is_buy else 0.0
         if is_buy and buy_amount > 0:
             new_units = buy_amount / price
-            if units <= 0:
+            if units <= 0 or sold_since_buy:
                 initial_units_at_position = 0.0
                 stages_triggered.clear()
             units += new_units
@@ -328,6 +333,7 @@ def simulate_trades_trailing(
             last_buy_dt = dt
             peak_since_buy = price
             trade_capital.record_buy(dt, buy_amount)
+            sold_since_buy = False
         elif partial_sell_units > 0 and units > 0:
             sold = partial_sell_units
             proceeds = sold * price
@@ -337,6 +343,18 @@ def simulate_trades_trailing(
             units -= sold
             sell_count += 1
             sell_dates.append(day)
+            sold_since_buy = True
+            if valuation_sell_fn is not None:
+                # 立即清空 tracker 状态，等待下一次真实买入后再评估。
+                valuation_sell_fn(
+                    {
+                        **row,
+                        "recent_signal_buy_avg": 0.0,
+                        "peak_since_last_buy": 0.0,
+                        "cost_basis": 0.0,
+                        "peak_price": 0.0,
+                    }
+                )
             if units <= 0:
                 cost_basis = 0.0
                 peak_since_buy = 0.0
@@ -353,6 +371,17 @@ def simulate_trades_trailing(
             stages_triggered.clear()
             sell_count += 1
             sell_dates.append(day)
+            sold_since_buy = True
+            if valuation_sell_fn is not None:
+                valuation_sell_fn(
+                    {
+                        **row,
+                        "recent_signal_buy_avg": 0.0,
+                        "peak_since_last_buy": 0.0,
+                        "cost_basis": 0.0,
+                        "peak_price": 0.0,
+                    }
+                )
 
         trade_capital.record_day(units * price)
 

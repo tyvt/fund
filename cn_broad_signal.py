@@ -233,6 +233,23 @@ def cn_broad_valuation_sell_fn(index_code, snapshot):
 
 def evaluate_cn_broad_sell(snapshot):
     """分层极值止盈：新开关走 tracker，关闭回退旧移动止盈。"""
+    override = snapshot.get("_sell_eval")
+    if override is not None:
+        is_sell = bool(override.get("is_sell"))
+        reason = override.get("reason") or "自身PE分位+转弱连续确认未达止盈"
+        return {
+            "is_sell": is_sell,
+            "sell_criteria": [
+                make_criterion(
+                    "估值转弱分层止盈卖出",
+                    is_sell,
+                    reason if is_sell else "估值/转弱未达分层止盈",
+                    "未达分层止盈条件",
+                    applicable=True,
+                )
+            ],
+            "sell_summary": f"触发卖出: {reason}" if is_sell else None,
+        }
     from sell_trailing import trailing_sell_hit
 
     index_code = snapshot.get("code")
@@ -439,10 +456,11 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
     total = len(applicable)
-    # 回撤加码仅展示，不参与评分/买入判定；双创阶梯 >20%→2倍、>30%→3倍。
+    # 回撤加码仅展示，不参与评分/买入判定；双创 >20% 起每多跌 10% 加 1 倍。
     # 插在 total 计算之后，避免改变 need/base_buy/is_buy。
     if snapshot.get("code") in ("399006", "000688"):
         from valuation_trend_sell import (
+            ADDON_RULE_TEXT,
             drawdown_amount_multiplier,
             format_drawdown_pct,
         )
@@ -454,7 +472,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 "回撤加码",
                 True,
                 f"当前回撤 {format_drawdown_pct(_dd_pct)}；"
-                f">20%→2倍、>30%→3倍（严格大于）；当前 {_dd_mult:g}倍",
+                f"{ADDON_RULE_TEXT}；当前 {_dd_mult:g}倍",
                 show_if_buy=True,
                 mark_passed=_dd_mult > 1,
             )
@@ -718,3 +736,84 @@ def format_cn_broad_section(snapshot, buy_eval, module="cn_broad"):
 
 def format_cn_broad_report(snapshot, section, title=None):
     return section["text"], section
+
+
+def evaluate_cn_broad_sell_from_panel(index_code, panel, buy_col, cfg=None):
+    """按历史买信号重放持仓门禁与卖出 tracker，返回末日实盘卖出判定。
+
+    与真实引擎一致：仅当存在尚未卖出的真实买入持仓时才允许触发卖点；
+    每次卖出后锁定至下一次买入信号，且立即清空 tracker 的阶段/确认状态。
+    """
+    empty = {"is_sell": False, "fraction": 0.0, "reason": None}
+    if panel is None or panel.empty or buy_col not in panel.columns:
+        return empty
+    cfg = cfg or get_cn_broad_signal_config(index_code)
+    if not cfg.get("sell_momentum_confirm_enabled"):
+        return empty
+    tracker = CnBroadMomentumSellTracker(cfg)
+    lookback = int(cfg.get("sell_cost_lookback_days", 252))
+    cols = panel.columns.tolist()
+
+    holding = False
+    sell_locked = False
+    peak_since_buy = 0.0
+    recent_buy_prices = []
+    result = empty
+
+    for i, tup in enumerate(panel.itertuples(index=False, name=None)):
+        row = dict(zip(cols, tup))
+        close = row.get("close")
+        try:
+            close = float(close)
+        except (TypeError, ValueError):
+            continue
+        is_buy = bool(row.get(buy_col))
+        if is_buy:
+            recent_buy_prices.append((i, close))
+            holding = True
+            sell_locked = False
+            peak_since_buy = close
+            tracker.evaluate(
+                index_code,
+                {"close": close, "cost_basis": 0.0, "peak_since_last_buy": 0.0},
+            )
+        recent_buy_prices = [p for p in recent_buy_prices if i - p[0] < lookback]
+        avg_cost = (
+            sum(p for _, p in recent_buy_prices) / len(recent_buy_prices)
+            if recent_buy_prices
+            else None
+        )
+        if holding:
+            peak_since_buy = max(peak_since_buy, close)
+        can_sell = holding and not sell_locked and avg_cost is not None
+        sell_row = {
+            "close": close,
+            "cost_basis": avg_cost if can_sell else 0.0,
+            "recent_signal_buy_avg": avg_cost if can_sell else 0.0,
+            "peak_since_last_buy": peak_since_buy if can_sell else 0.0,
+            "peak_price": peak_since_buy if can_sell else 0.0,
+            "pe_percentile": row.get("pe_percentile"),
+            "ret20": row.get("ret20"),
+            "ma20": row.get("ma20"),
+            "dd60": row.get("dd60"),
+        }
+        if can_sell:
+            decision = tracker.evaluate(index_code, sell_row)
+            if decision["is_sell"]:
+                result = decision
+                sell_locked = True
+                if decision["fraction"] >= 1.0:
+                    holding = False
+                tracker.evaluate(
+                    index_code,
+                    {"close": close, "cost_basis": 0.0, "peak_since_last_buy": 0.0},
+                )
+            else:
+                result = empty
+        else:
+            result = empty
+            tracker.evaluate(
+                index_code,
+                {"close": close, "cost_basis": 0.0, "peak_since_last_buy": 0.0},
+            )
+    return result

@@ -317,8 +317,12 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "panel": panel,
         **row_price_position_fields(latest_row),
     }
-    from cn_broad_signal import evaluate_cn_broad_buy
+    from cn_broad_signal import (
+        evaluate_cn_broad_buy,
+        evaluate_cn_broad_sell_from_panel,
+    )
     from sell_trailing import (
+        BUY_SIGNAL_COL,
         attach_buy_signal_column,
         compute_peak_since_last_buy_from_column,
         compute_recent_signal_buy_avg_from_column,
@@ -353,6 +357,14 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         lookback_days=lookback,
     )
     snapshot["peak_since_last_buy"] = compute_peak_since_last_buy_from_column(panel)
+    decision = evaluate_cn_broad_sell_from_panel(
+        index_code, panel, BUY_SIGNAL_COL, cfg=cfg
+    )
+    snapshot["_sell_eval"] = {
+        "is_sell": bool(decision["is_sell"]),
+        "fraction": float(decision["fraction"]),
+        "reason": decision.get("reason"),
+    }
     from sell_trailing import last_buy_signal_price_from_column
 
     snapshot["last_buy_signal_price"] = last_buy_signal_price_from_column(panel)
