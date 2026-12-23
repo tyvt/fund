@@ -899,15 +899,24 @@ def test_render_html_advice_tooltip_hooks_by_date():
         daily_tables=[{"code": "399006", "name": "创业板指", "table": frame}],
     )
     assert "const ADVICE_BY_DATE =" in html
-    assert "tipLines: function (date, close)" in html
-    assert "buildAdviceTipLines(code, date, close)" in html
-    assert "function buildAdviceTipLines(code, date, close)" in html
+    assert "tipLines: function (date, close, isBuy, isSell)" in html
+    assert "buildAdviceTipLines(code, date, close, isBuy, isSell)" in html
+    assert "function buildAdviceTipLines(code, date, close, isBuy, isSell)" in html
     assert "AE.getCurrentCard" not in html
     # 首两行日期+点位，涨跌幅与逐行条件保留
     assert "lines.push('日期  ' + date)" in html
     assert "lines.push('点位  '" in html
     assert "closes[idx2]" in html  # chart_canvas.js 透传当日点位
     assert "涨跌幅" in html
+    # 买卖信号由右上角徽标展示；非买入日隐藏回撤加码
+    assert "this.tipSignal = document.createElement('span')" in html
+    assert "top:5px;right:8px" in html
+    assert "#52c41a" in html and "#ff4d4f" in html and "#fa8c16" in html
+    assert "this.tipBody.textContent = tipLines.join('\\n')" in html
+    assert "lines.push('信号  ' + signal)" not in html
+    assert "if (!isBuy && c.name === '回撤加码') continue;" in html
+    assert "buys: filtered.buys," in html and "sells: filtered.sells," in html
+    assert "this.tipLines(labels[idx2], closes[idx2], isBuy, isSell)" in html
     assert "c.passed ? '✓' : '✗'" in html
     # 小数建议倍数与独立倍投行均已移除；倍数只在「回撤加码」明细的「当前 N倍」中展示
     assert "建议倍数" not in html
@@ -915,3 +924,21 @@ def test_render_html_advice_tooltip_hooks_by_date():
     assert "card.addonMult" not in html
     assert "倍投仅双创" not in html
     assert "white-space:pre-line" in html
+
+
+def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
+    """所有指数共用同一右上角买卖徽标与非买入隐藏回撤加码逻辑。"""
+    daily_tables = [
+        {"code": code, "name": name, "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+        for code, name in (("399006", "创业板指"), ("000688", "科创50"), ("000300", "沪深300"))
+    ]
+    html = render_backtest_html(title="测试", daily_tables=daily_tables)
+    # 单图表按 indexSelect.value 切换 code，所有指数共用同一徽标与条件过滤链路
+    assert "const code = indexSelect.value;" in html
+    assert html.count("tipLines: function (date, close, isBuy, isSell)") == 1
+    assert "buys: filtered.buys," in html and "sells: filtered.sells," in html
+    assert "var byCode = ADVICE_BY_DATE[code];" in html
+    assert "if (!isBuy && c.name === '回撤加码') continue;" in html
+    assert "this.tipSignal.textContent = badge;" in html
+    for code in ("399006", "000688", "000300"):
+        assert f'"{code}": {{' in html

@@ -23,7 +23,15 @@
     this.tip = document.createElement('div');
     this.tip.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:5;'
       + 'background:rgba(255,255,255,.97);border:1px solid #d9d9d9;border-radius:4px;'
-      + 'padding:4px 8px;font-size:12px;line-height:1.5;color:#1a1a1a;white-space:pre-line;box-shadow:0 2px 6px rgba(0,0,0,.15);';
+      + 'padding:6px 10px;font-size:12px;line-height:1.5;color:#1a1a1a;box-shadow:0 2px 6px rgba(0,0,0,.15);';
+    this.tipBody = document.createElement('div');
+    this.tipBody.style.cssText = 'white-space:pre-line;';
+    this.tip.appendChild(this.tipBody);
+    this.tipSignal = document.createElement('span');
+    this.tipSignal.style.cssText = 'position:absolute;top:5px;right:8px;display:none;'
+      + 'padding:2px 8px;border-radius:3px;color:#fff;font-size:12px;font-weight:700;'
+      + 'line-height:1.35;letter-spacing:.5px;box-shadow:0 1px 3px rgba(0,0,0,.18);';
+    this.tip.appendChild(this.tipSignal);
     el.style.position = 'relative';
     el.appendChild(this.tip);
 
@@ -36,12 +44,16 @@
     var closes = Array.isArray(o.closes) ? o.closes : [];
     var n = Math.min(labels.length, closes.length);
     var ma200 = Array.isArray(o.ma200) ? o.ma200 : [];
+    var buys = Array.isArray(o.buys) ? o.buys : [];
+    var sells = Array.isArray(o.sells) ? o.sells : [];
     this.tipLines = typeof o.tipLines === 'function' ? o.tipLines : null;
     this.opt = {
       title: o.title || '',
       labels: labels.slice(0, n),
       closes: closes.slice(0, n),
       ma200: ma200.slice(0, n),
+      buys: buys.slice(0, n),
+      sells: sells.slice(0, n),
       buyPoints: Array.isArray(o.buyPoints) ? o.buyPoints : [],
       sellPoints: Array.isArray(o.sellPoints) ? o.sellPoints : [],
     };
@@ -290,14 +302,28 @@
 
           var cv = closes[idx2];
           var mv2 = ma200[idx2];
-          var tipLines = typeof this.tipLines === 'function' ? this.tipLines(labels[idx2], closes[idx2]) : null;
+          var isBuy = idx2 < this.opt.buys.length && !!this.opt.buys[idx2];
+          var isSell = idx2 < this.opt.sells.length && !!this.opt.sells[idx2];
+          var tipLines = typeof this.tipLines === 'function'
+            ? this.tipLines(labels[idx2], closes[idx2], isBuy, isSell) : null;
+          var badge = isBuy && isSell ? '买入 / 卖出' : (isBuy ? '买入' : (isSell ? '卖出' : ''));
+          if (badge) {
+            this.tipSignal.textContent = badge;
+            this.tipSignal.style.background = isBuy && isSell ? '#fa8c16' : (isSell ? '#ff4d4f' : '#52c41a');
+            this.tipSignal.style.display = 'inline-block';
+          } else {
+            this.tipSignal.textContent = '';
+            this.tipSignal.style.display = 'none';
+          }
+          var hasAdvice = Array.isArray(tipLines) && tipLines.length > 0;
           if (Array.isArray(tipLines) && tipLines.length) {
-            this.tip.textContent = tipLines.join('\n');
+            this.tipBody.textContent = tipLines.join('\n');
           } else {
             var txt = labels[idx2] + (finite(cv) ? '  收盘 ' + cv.toLocaleString('zh-CN') : '  无数据');
             if (finite(mv2)) txt += '  MA200 ' + mv2.toLocaleString('zh-CN');
-            this.tip.textContent = txt;
+            this.tipBody.textContent = txt;
           }
+          this.tipBody.style.paddingRight = badge && !hasAdvice ? '72px' : '0px';
           this.tip.style.display = 'block';
           var tw = this.tip.offsetWidth || 120;
           var th = this.tip.offsetHeight || 40;

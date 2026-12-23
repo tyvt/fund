@@ -1317,7 +1317,7 @@ def render_backtest_html(
       }};
     }}
 
-    function buildAdviceTipLines(code, date, close) {{
+    function buildAdviceTipLines(code, date, close, isBuy, isSell) {{
       var byCode = ADVICE_BY_DATE[code];
       var card = byCode && date ? byCode[date] : null;
       if (!card) return [];
@@ -1331,6 +1331,8 @@ def render_backtest_html(
       var conds = card.conditions || [];
       for (var i = 0; i < conds.length; i++) {{
         var c = conds[i];
+        // 回撤加码仅买入日展示；非买入日（含卖出）隐藏
+        if (!isBuy && c.name === '回撤加码') continue;
         lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
       }}
       return lines;
@@ -1360,7 +1362,11 @@ def render_backtest_html(
         ma200: chartData.ma200,
         buyPoints: chartData.buyPoints,
         sellPoints: chartData.sellPoints,
-        tipLines: function (date, close) {{ return buildAdviceTipLines(code, date, close); }},
+        buys: filtered.buys,
+        sells: filtered.sells,
+        tipLines: function (date, close, isBuy, isSell) {{
+          return buildAdviceTipLines(code, date, close, isBuy, isSell);
+        }},
       }});
 
     }}
