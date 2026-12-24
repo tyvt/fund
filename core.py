@@ -5,6 +5,7 @@ import re
 
 from config import (
     DIVIDEND_SPREAD_HIGH_PERCENTILE_MIN,
+    format_dividend_gate_pct,
     get_dividend_signal_config,
     select_indices,
 )
@@ -58,7 +59,7 @@ def build_intraday_warning(buy_eval, gate):
         price_ok = False
     elif price_valid:
         price_text = (
-            f"{float(price_live):.1%}（需≥{gate['pct_below_high_floor']:.0%}，盘中推演）"
+            f"{float(price_live):.1%}（需≥{format_dividend_gate_pct(gate['pct_below_high_floor'])}，盘中推演）"
         )
         price_ok = float(price_live) >= gate["pct_below_high_floor"]
     else:
@@ -218,7 +219,7 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
                 "价格回撤",
                 price_ok_b,
                 (
-                    f"{float(price_below):.1%}（需≥{gate['pct_below_high_floor']:.0%}）"
+                    f"{float(price_below):.1%}（需≥{format_dividend_gate_pct(gate['pct_below_high_floor'])}）"
                     if price_valid
                     else "—（NaN 停投）"
                 ),

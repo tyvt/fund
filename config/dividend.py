@@ -191,10 +191,27 @@ DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
     "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
 }
-# 价格位置闸门（2026-12-07 锁定）：三指数统一，0-1 小数尺度，回撤不足即停投。
+# 价格位置闸门（2026-12-07 锁定）：0-1 小数尺度，回撤不足即停投。
+# 2026-12-24：仅 000922 单独收紧至 0.124（再减少约30%买点），其余 B 闸门指数沿用 0.10。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
 )
+
+
+def _env_ratio_or(names, default):
+    """读取 0-1 比例型 env；非数字/越界/NaN 回退默认值，避免闸门失效。"""
+    try:
+        value = _env_float_any(names, default)
+    except (TypeError, ValueError):
+        return default
+    if not isinstance(value, (int, float)) or not (0 < value <= 1):
+        return default
+    return float(value)
+
+
+DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
+    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.124),
+}
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
 
 # 红利三指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
@@ -223,11 +240,20 @@ def get_addon_ladder(index_code):
     return DUAL_INNOVATION_ADDON_LADDER.get(index_code)
 
 
+def format_dividend_gate_pct(value):
+    """回撤阈值 0-1 小数 → 百分比文案：0.10→「10%」、0.124→「12.4%」。"""
+    pct = round(float(value) * 100.0, 1)
+    if pct == int(pct):
+        return f"{int(pct)}%"
+    return f"{pct:.1f}%"
+
+
 def describe_dividend_b_gate(index_code):
     """返回 B 闸门的展示口径（单一真源，供面板文案与生产判定共用）。
 
     非白名单或显式 veto 模式返回 mode="veto"；否则返回 mode="B" 以及
-    B 闸门阈值（红利加码已移除，不再含加码阶梯字段）；pe_ceil 支持按指数覆盖。
+    B 闸门阈值（红利加码已移除，不再含加码阶梯字段）；pe_ceil 与
+    pct_below_high_floor 支持按指数覆盖（未知/None 代码走 veto 分支）。
     """
     if (
         index_code not in DIVIDEND_B_GATE_INDEX_CODES
@@ -236,11 +262,15 @@ def describe_dividend_b_gate(index_code):
         return {"mode": "veto"}
 
     pe_ceil = DIVIDEND_B_STOP_PE_PCT_CEIL
+    pct_below_high_floor = DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
     if isinstance(index_code, str):
         pe_ceil = DIVIDEND_B_PE_PCT_CEIL_OVERRIDES.get(index_code, pe_ceil)
+        pct_below_high_floor = DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES.get(
+            index_code, pct_below_high_floor
+        )
     return {
         "mode": "B",
         "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
         "pe_ceil": pe_ceil,
-        "pct_below_high_floor": DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH,
+        "pct_below_high_floor": pct_below_high_floor,
     }
