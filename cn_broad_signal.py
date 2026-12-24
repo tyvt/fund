@@ -369,11 +369,12 @@ def evaluate_cn_broad_sell(snapshot):
 
 
 def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
-    """股债利差 + 价格位置；买入需多数指标 favorable（PE/PB 门槛已移除）。"""
+    """估值分位（自身PE分位或股债利差）+ 价格位置；买入需多数指标 favorable。"""
     index_code = snapshot.get("code")
     cfg = get_cn_broad_signal_config(index_code)
 
     spread_pct = snapshot.get("spread_percentile")
+    pe_pct = snapshot.get("pe_percentile")
     year_range = snapshot.get("year_range_position")
     near_low = is_near_year_low(
         year_range, cfg.get("buy_near_year_low_range_pct")
@@ -403,6 +404,22 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and spread_pct >= spread_min
     )
 
+    # 自身 PE 分位口径（>0 启用）：取代股债利差分位作为首条判据与硬门；
+    # 阈值<=0 时完全保留原利差逻辑（含 buy_require_spread 回退门）。
+    pe_max = cfg.get("buy_pe_percentile_max", 0.0)
+    pe_mode = pe_max > 0
+    pe_limit = pe_max
+    if pe_mode and near_low:
+        pe_limit = min(100.0, pe_max + cfg.get("buy_near_year_low_pe_relax", 0.0))
+    pe_val = None
+    if pe_pct is not None and not isinstance(pe_pct, bool):
+        try:
+            pe_val = float(pe_pct)
+        except (TypeError, ValueError):
+            pe_val = None
+    pe_applicable = pe_val is not None and pe_val == pe_val  # NaN 与自身不等
+    pe_ok = pe_applicable and pe_val <= pe_limit
+
     # 大盘绝对估值闸门（000906 中证全指 PE 分位一票否决，与创业板指同口径）。
     # 阈值<=0 关闸：跳过否决、criterion 不适用（避免缺列/缺值全否决陷阱）。
     market_limit = cfg.get("buy_market_pe_pct_max", 0.0)
@@ -428,15 +445,23 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         )
         market_applicable = True
 
-    criteria = [
-        make_criterion(
+    if pe_mode:
+        first_criterion = make_criterion(
+            "自身PE分位",
+            pe_ok,
+            f"{pct_text(pe_val if pe_applicable else None)}（需≤{pe_limit:g}%）",
+            "自身PE分位偏高",
+            applicable=pe_applicable,
+        )
+    else:
+        first_criterion = make_criterion(
             "股债利差分位",
             spread_ok,
             f"{pct_text(spread_pct)}（需≥{spread_min:.0f}%）",
             "股息率相对国债优势不足",
             applicable=spread_pct is not None,
-        ),
-    ]
+        )
+    criteria = [first_criterion]
     price_criterion = make_price_position_criterion(
         snapshot.get("pct_above_low"),
         max_above_low,
@@ -503,8 +528,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         need = max(cfg["buy_min_pass_score_floor"], total - 1)
     else:
         need = max(1, total)
+    valuation_gate = pe_ok if pe_mode else (spread_ok or not cfg["buy_require_spread"])
     base_buy = (
-        (spread_ok or not cfg["buy_require_spread"])
+        valuation_gate
         and score >= need
         and total >= cfg["buy_min_applicable_criteria"]
     )
@@ -541,10 +567,16 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
 
     failed = [c["name"] for c in applicable if not c["passed"]]
     if is_buy:
-        summary = "股债利差与价格位置处历史有利区间"
+        summary = (
+            "自身PE分位与价格位置处历史有利区间"
+            if pe_mode
+            else "股债利差与价格位置处历史有利区间"
+        )
     elif is_sell:
         summary = sell_eval["sell_summary"]
-    elif not spread_ok:
+    elif pe_mode and not pe_ok:
+        summary = "自身PE分位未达买入门槛，是主要制约因素"
+    elif not pe_mode and not spread_ok:
         summary = "股债利差未达买入门槛，是主要制约因素"
     elif failed:
         summary = f"未达标项: {'、'.join(failed)}（需{need}/{total}项达标）"
@@ -592,6 +624,7 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         return pd.to_numeric(panel[name], errors="coerce")
 
     cfg = get_cn_broad_signal_config(index_code)
+    pe_pct = _col("pe_percentile")
     spread_pct = _col("spread_percentile")
     year_range = _col("year_range_position")
     pct_above_low = _col("pct_above_low")
@@ -600,17 +633,29 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
     near_thr = cfg.get("buy_near_year_low_range_pct", 0.15)
     near_low = year_range.notna() & (year_range <= near_thr)
 
-    spread_min = cfg["buy_spread_percentile_min"]
-    if cfg.get("buy_near_year_low_spread_relax", 0):
-        spread_min_arr = np.where(
-            near_low,
-            np.maximum(0.0, spread_min - cfg.get("buy_near_year_low_spread_relax", 0)),
-            spread_min,
+    pe_max = cfg.get("buy_pe_percentile_max", 0.0)
+    pe_mode = pe_max > 0
+    if pe_mode:
+        pe_relax = cfg.get("buy_near_year_low_pe_relax", 0.0)
+        pe_limit_arr = (
+            np.where(near_low, min(100.0, pe_max + pe_relax), pe_max)
+            if pe_relax
+            else pe_max
         )
+        first_ok = pe_pct.notna() & (pe_pct.to_numpy() <= pe_limit_arr)
+        first_applicable = pe_pct.notna()
     else:
-        spread_min_arr = spread_min
-
-    spread_ok = spread_pct.notna() & (spread_pct >= spread_min_arr)
+        spread_min = cfg["buy_spread_percentile_min"]
+        if cfg.get("buy_near_year_low_spread_relax", 0):
+            spread_min_arr = np.where(
+                near_low,
+                np.maximum(0.0, spread_min - cfg.get("buy_near_year_low_spread_relax", 0)),
+                spread_min,
+            )
+        else:
+            spread_min_arr = spread_min
+        first_ok = spread_pct.notna() & (spread_pct >= spread_min_arr)
+        first_applicable = spread_pct.notna()
 
     max_above = cfg["buy_max_above_low_pct"]
     if max_above is not None:
@@ -651,7 +696,7 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         yr_applicable = pd.Series(False, index=panel.index)
 
     criteria = [
-        (spread_ok, spread_pct.notna()),
+        (first_ok, first_applicable),
         (price_ok, price_applicable),
         (dd_ok, dd_applicable),
         (yr_ok, yr_applicable),
@@ -664,9 +709,17 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         np.maximum(cfg["buy_min_pass_score_floor"], total.to_numpy() - 1),
         np.maximum(1, total.to_numpy()),
     )
-    spread_gate = spread_ok if cfg["buy_require_spread"] else pd.Series(True, index=panel.index)
+    valuation_gate = (
+        first_ok
+        if pe_mode
+        else (
+            first_ok
+            if cfg["buy_require_spread"]
+            else pd.Series(True, index=panel.index)
+        )
+    )
     base_buy = (
-        spread_gate
+        valuation_gate
         & (score.to_numpy() >= need)
         & (total.to_numpy() >= cfg["buy_min_applicable_criteria"])
     )

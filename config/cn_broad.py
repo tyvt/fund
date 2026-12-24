@@ -16,6 +16,7 @@ from config.price_position import (
 _CN_BROAD_CFG_SUFFIX = {
     "buy_spread_percentile_min": "BUY_SPREAD_PERCENTILE_MIN",
     "buy_require_spread": "BUY_REQUIRE_SPREAD",
+    "buy_pe_percentile_max": "BUY_PE_PERCENTILE_MAX",
     "buy_min_applicable_criteria": "BUY_MIN_APPLICABLE_CRITERIA",
     "buy_min_pass_score_floor": "BUY_MIN_PASS_SCORE_FLOOR",
     "percentile_window": "PERCENTILE_WINDOW",
@@ -27,6 +28,7 @@ _CN_BROAD_CFG_SUFFIX = {
     "buy_max_year_range_pct": "BUY_MAX_YEAR_RANGE_PCT",
     "buy_near_year_low_range_pct": "BUY_NEAR_YEAR_LOW_RANGE_PCT",
     "buy_near_year_low_spread_relax": "BUY_NEAR_YEAR_LOW_SPREAD_RELAX",
+    "buy_near_year_low_pe_relax": "BUY_NEAR_YEAR_LOW_PE_RELAX",
     "buy_near_year_low_above_low_relax": "BUY_NEAR_YEAR_LOW_ABOVE_LOW_RELAX",
     "buy_near_year_low_drawdown_waive_pct": "BUY_NEAR_YEAR_LOW_DRAWDOWN_WAIVE_PCT",
     "buy_mid_range_position_pct": "BUY_MID_RANGE_POSITION_PCT",
@@ -81,6 +83,8 @@ def _cn_broad_index_defaults(**overrides):
     cfg = {
         "buy_spread_percentile_min": 55,
         "buy_require_spread": True,
+        # 自身 PE 分位上限：>0 时取代股债利差分位作为买入首判据与硬门；0 表示关闸、沿用利差逻辑
+        "buy_pe_percentile_max": 0.0,
         "buy_min_applicable_criteria": 2,
         "buy_min_pass_score_floor": 3,
         "percentile_window": 2520,
@@ -92,6 +96,8 @@ def _cn_broad_index_defaults(**overrides):
         "buy_max_year_range_pct": 0.48,
         "buy_near_year_low_range_pct": 0.20,
         "buy_near_year_low_spread_relax": 10.0,
+        # 近一年低位时对自身 PE 分位上限的放松量；0 表示不放松
+        "buy_near_year_low_pe_relax": 0.0,
         "buy_near_year_low_above_low_relax": 0.04,
         "buy_near_year_low_drawdown_waive_pct": 0.12,
         "buy_mid_range_position_pct": 0.45,
@@ -132,8 +138,8 @@ def _cn_broad_index_defaults(**overrides):
 _CN_BROAD_PER_INDEX_DEFAULTS = {
     # 科创50：夏普偏低但绝对收益高，轻度收紧
     "000688": _cn_broad_index_defaults(
-        # 50→37：历史回测（截至 2026-12-23）买入次数 321→286，削减约 10.9%；仅本指数覆盖
-        buy_market_pe_pct_max=37.0,
+        # 大盘 PE 分位闸门 37→33：2015 年以来回测买次 286→256（约 −10.5%，2026-12-24）；仅本指数覆盖
+        buy_market_pe_pct_max=33.0,
         percentile_min_days=250,
         buy_spread_percentile_min=64,
         buy_max_above_low_pct=0.07,
@@ -161,8 +167,15 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 再收紧利差分位下限 80→96：买次 392→315（−19.6%≈20%），
         # 收益 +59.9%→+71.4%、XIRR +9.35%→+9.62%、卖出 2 次不变；
         # 常规区间下限 96%，近一年低位按 −10 放松至 86%，多旋钮同向时收益更差故不选
+        # 近一年低位利差放松 10→5：买次 315→240，收益 +71.4%→+76.9%、XIRR 9.62%→9.42%，卖出 2 次不变
+        # 改为自身PE分位口径（利差由单日股息率反推、非真实历史股息率）：
+        # 自身PE分位≤11 买286、卖2、收益 +74.04%、XIRR 9.597%（全网格 XIRR 最优），
+        # 现利差≥96/近低91 为买240、卖2、+76.89%、XIRR 9.42%；
+        # 保留原利差阈值不动，env 将 PE 上限置 0 时精确回退原利差硬门
         buy_max_above_low_pct=0.037,
+        buy_pe_percentile_max=11.0,
         buy_spread_percentile_min=96,
+        buy_near_year_low_spread_relax=5.0,
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
         sell_trailing_drawdown_pct=0.15,
