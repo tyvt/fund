@@ -137,6 +137,50 @@ def make_criterion(name, passed, detail, fail_reason=None, applicable=True, **ex
     }
 
 
+def _weekly_pct_number(value):
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if num == num else None  # 排除 NaN
+
+
+def weekly_valuation_gate(snapshot, key, limit, name):
+    """蛋卷周频 PE/PB 分位闸门 criterion。
+
+    - ``limit <= 0``：关闸，不适用且通过。
+    - 两侧周频分位均缺失（历史未覆盖）：不适用且通过，不伪造历史值。
+    - 仅一侧缺失（覆盖期内断档）：fail-closed，适用且不通过。
+    - 正常：当前分位 ≤ limit 才通过。
+    """
+    if limit <= 0:
+        return make_criterion(
+            name, True, f"闸门关闭（阈值 {limit:g}）", "自身估值分位偏高",
+            applicable=False,
+        )
+    val = _weekly_pct_number(snapshot.get(key))
+    pe_missing = _weekly_pct_number(snapshot.get("weekly_pe_pct")) is None
+    pb_missing = _weekly_pct_number(snapshot.get("weekly_pb_pct")) is None
+    if val is None and pe_missing and pb_missing:
+        return make_criterion(
+            name, True, "周频估值未覆盖", "自身估值分位偏高", applicable=False
+        )
+    passed = val is not None and val <= limit
+    detail = f"{val:.1f}（需≤{limit:g}）" if val is not None else "缺失/无效"
+    return make_criterion(
+        name, passed, detail, "自身估值分位偏高", applicable=True
+    )
+
+
+def weekly_valuation_ok(snapshot, pe_limit, pb_limit):
+    """周频 PE/PB 分位双闸门：两项同时通过才放行。"""
+    gates = (
+        weekly_valuation_gate(snapshot, "weekly_pe_pct", pe_limit, "PE分位(周频)"),
+        weekly_valuation_gate(snapshot, "weekly_pb_pct", pb_limit, "PB分位(周频)"),
+    )
+    return all(g["passed"] for g in gates)
+
+
 def resolve_action_hint(signal, module):
     """按信号类型返回统一操作建议。"""
     generic_hold = "暂不买入；等待股债利差或估值指标进一步改善。"

@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,35 @@ def _num(v):
         return None if not math.isfinite(f) else f
     except (TypeError, ValueError):
         return None
+
+
+def _source_fingerprint() -> str:
+    """建议卡片依赖的配置与信号源码内容指纹；用于拒绝复用过期 __ADVICE_INLINE__。"""
+    sources = sorted(
+        (ROOT / "config").glob("*.py")
+    ) + [
+        ROOT / name
+        for name in (
+            "cyb_signal.py",
+            "cyb_data.py",
+            "cn_broad_signal.py",
+            "cn_broad_data.py",
+            "dividend_signal.py",
+            "dividend_data.py",
+            "signal_format.py",
+            "backtest_html.py",
+            "export_advice_sqlite.py",
+            "report.py",
+        )
+    ]
+    h = hashlib.sha256()
+    for path in sorted(sources, key=lambda p: str(p.relative_to(ROOT))):
+        if path.is_file():
+            h.update(str(path.relative_to(ROOT)).encode("utf-8"))
+            h.update(b"\0")
+            h.update(path.read_bytes())
+            h.update(b"\0")
+    return h.hexdigest()[:16]
 
 
 def _config_payload() -> dict:
@@ -88,18 +118,27 @@ def _config_payload() -> dict:
             [_num(t), _num(m)] for t, m in (get_addon_ladder(code) or [])
         ]
     try:
-        from config import CYB_BUY_MAX_ABOVE_LOW_PCT, CYB_BUY_PEG_HIST_MAX, CYB_BUY_MARKET_PE_PCT_MAX
+        from config import (
+            CYB_BUY_MAX_ABOVE_LOW_PCT,
+            CYB_BUY_PEG_HIST_MAX,
+            CYB_BUY_MARKET_PE_PCT_MAX,
+            CYB_BUY_WEEKLY_PE_PCT_MAX,
+            CYB_BUY_WEEKLY_PB_PCT_MAX,
+        )
 
         cfg["cyb"] = {
             "CYB_BUY_MAX_ABOVE_LOW_PCT": _num(CYB_BUY_MAX_ABOVE_LOW_PCT),
             "CYB_BUY_PEG_HIST_MAX": _num(CYB_BUY_PEG_HIST_MAX),
             "CYB_BUY_MARKET_PE_PCT_MAX": _num(CYB_BUY_MARKET_PE_PCT_MAX),
+            "CYB_BUY_WEEKLY_PE_PCT_MAX": _num(CYB_BUY_WEEKLY_PE_PCT_MAX),
+            "CYB_BUY_WEEKLY_PB_PCT_MAX": _num(CYB_BUY_WEEKLY_PB_PCT_MAX),
             "addon_ladder": [
                 [_num(t), _num(m)] for t, m in (get_addon_ladder("399006") or [])
             ],
         }
     except Exception:  # noqa: BLE001 - 配置项缺失时前端按静态条件展示
         cfg["cyb"] = {}
+    cfg["source_hash"] = _source_fingerprint()
     return cfg
 
 

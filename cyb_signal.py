@@ -8,9 +8,10 @@ from config import (
     CYB_BUY_MAX_ABOVE_LOW_PCT,
     CYB_BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
     CYB_BUY_MID_RANGE_POSITION_PCT,
-    CYB_BUY_MARKET_PE_PCT_MAX,
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
     CYB_BUY_PEG_HIST_MAX,
+    CYB_BUY_WEEKLY_PE_PCT_MAX,
+    CYB_BUY_WEEKLY_PB_PCT_MAX,
     CYB_SELL_ENABLED,
     CYB_SELL_EXTREME_ENABLED,
     CYB_SELL_EXTREME_GAIN_MIN_PCT,
@@ -46,6 +47,7 @@ from signal_format import (
     append_signal_block,
     format_data_meta_line,
     make_criterion,
+    weekly_valuation_gate,
 )
 
 
@@ -153,31 +155,15 @@ def evaluate_cyb_signal(snapshot):
 
     peg_hist_ok = peg_historical is not None and peg_historical <= CYB_BUY_PEG_HIST_MAX
 
-    # 大盘绝对估值闸门（000906 中证全指 PE 分位一票否决）。
-    # 阈值<=0 视为关闸：完全跳过否决，criterion 不适用（passed=true），
-    # 避免「缺列→缺值→全否决」回退陷阱。
-    market_limit = CYB_BUY_MARKET_PE_PCT_MAX
-    market_pct = snapshot.get("market_pe_percentile")
-    if market_limit <= 0:
-        market_ok = True
-        market_detail = f"闸门关闭（阈值 {market_limit:g}）"
-        market_applicable = False
-    else:
-        try:
-            market_val = float(market_pct)
-        except (TypeError, ValueError):
-            market_val = None
-        market_ok = (
-            market_val is not None
-            and market_val == market_val  # NaN 与自身不等，借此排除 NaN
-            and market_val <= market_limit
-        )
-        market_detail = (
-            f"{market_val:.1f}（需≤{market_limit:g}）"
-            if market_val is not None and market_val == market_val
-            else "缺失/无效"
-        )
-        market_applicable = True
+    # 蛋卷周频自身 PE/PB 历史分位双闸门（替代原大盘 000906 PE 分位一票否决）。
+    # 阈值<=0 关对应单闸；两侧周频分位均缺失视为未覆盖不适用，单侧缺失否决。
+    pe_gate = weekly_valuation_gate(
+        snapshot, "weekly_pe_pct", CYB_BUY_WEEKLY_PE_PCT_MAX, "PE分位(周频)"
+    )
+    pb_gate = weekly_valuation_gate(
+        snapshot, "weekly_pb_pct", CYB_BUY_WEEKLY_PB_PCT_MAX, "PB分位(周频)"
+    )
+    weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
     buy_criteria = [
         make_criterion(
@@ -202,15 +188,7 @@ def evaluate_cyb_signal(snapshot):
     )
     if price_criterion is not None:
         buy_criteria.append(price_criterion)
-    buy_criteria.append(
-        make_criterion(
-            "大盘PE分位",
-            market_ok,
-            market_detail,
-            "全市场估值偏贵，非系统性底部",
-            applicable=market_applicable,
-        )
-    )
+    buy_criteria.extend([pe_gate, pb_gate])
 
     criteria = [c for c in buy_criteria if c["applicable"]]
     score = sum(1 for c in criteria if c["passed"])
@@ -237,7 +215,7 @@ def evaluate_cyb_signal(snapshot):
     is_buy = (
         peg_hist_ok
         and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
-        and market_ok
+        and weekly_ok
     )
 
     if is_buy and not rebuy_allowed_after_take_profit(

@@ -40,6 +40,7 @@ from signal_format import (
     format_data_meta_line,
     make_criterion,
     pct_text,
+    weekly_valuation_gate,
 )
 
 
@@ -434,30 +435,17 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     pb_applicable = pb_val is not None and pb_val == pb_val  # NaN 与自身不等
     pb_ok = pb_applicable and pb_val <= pb_max
 
-    # 大盘绝对估值闸门（000906 中证全指 PE 分位一票否决，与创业板指同口径）。
-    # 阈值<=0 关闸：跳过否决、criterion 不适用（避免缺列/缺值全否决陷阱）。
-    market_limit = cfg.get("buy_market_pe_pct_max", 0.0)
-    market_pct = snapshot.get("market_pe_percentile")
-    if market_limit <= 0:
-        market_ok = True
-        market_detail = f"闸门关闭（阈值 {market_limit:g}）"
-        market_applicable = False
-    else:
-        try:
-            market_val = float(market_pct)
-        except (TypeError, ValueError):
-            market_val = None
-        market_ok = (
-            market_val is not None
-            and market_val == market_val  # NaN 与自身不等，借此排除
-            and market_val <= market_limit
-        )
-        market_detail = (
-            f"{market_val:.1f}（需≤{market_limit:g}）"
-            if market_val is not None and market_val == market_val
-            else "缺失/无效"
-        )
-        market_applicable = True
+    # 蛋卷周频自身 PE/PB 历史分位双闸门（替代原大盘 000906 PE 分位一票否决）。
+    # 阈值<=0 关对应单闸；两侧周频分位均缺失视为未覆盖不适用，单侧缺失否决。
+    weekly_pe_limit = cfg.get("buy_weekly_pe_pct_max", 0.0)
+    weekly_pb_limit = cfg.get("buy_weekly_pb_pct_max", 0.0)
+    pe_gate = weekly_valuation_gate(
+        snapshot, "weekly_pe_pct", weekly_pe_limit, "PE分位(周频)"
+    )
+    pb_gate = weekly_valuation_gate(
+        snapshot, "weekly_pb_pct", weekly_pb_limit, "PB分位(周频)"
+    )
+    weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
     if pe_mode:
         first_criterion = make_criterion(
@@ -504,15 +492,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     )
     if year_range_criterion is not None:
         criteria.append(year_range_criterion)
-    criteria.append(
-        make_criterion(
-            "大盘PE分位",
-            market_ok,
-            market_detail,
-            "全市场估值偏贵，非系统性底部",
-            applicable=market_applicable,
-        )
-    )
+    if weekly_pe_limit > 0 or weekly_pb_limit > 0:
+        criteria.extend([pe_gate, pb_gate])
 
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
@@ -555,7 +536,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
         and drawdown_from_high_ok(snapshot.get("pct_below_high"), min_drawdown)
         and year_range_ok(year_range, cfg.get("buy_max_year_range_pct"))
-        and market_ok
+        and weekly_ok
     )
 
     if is_buy and not buy_only:
@@ -598,6 +579,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = "自身PB分位未达买入门槛，是主要制约因素"
     elif not pe_mode and not spread_ok:
         summary = "股债利差未达买入门槛，是主要制约因素"
+    elif not weekly_ok:
+        summary = "自身周频PE/PB分位未达买入门槛，是主要制约因素"
     elif failed:
         summary = f"未达标项: {'、'.join(failed)}（需{need}/{total}项达标）"
     else:
@@ -756,6 +739,23 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
     if pb_max > 0:
         pb_ok = pb_pct.notna().to_numpy() & (pb_pct.to_numpy() <= pb_max)
         valuation_gate = valuation_gate & pb_ok
+    weekly_pe_limit = cfg.get("buy_weekly_pe_pct_max", 0.0)
+    weekly_pb_limit = cfg.get("buy_weekly_pb_pct_max", 0.0)
+    if weekly_pe_limit > 0 or weekly_pb_limit > 0:
+        w_pe = _col("weekly_pe_pct")
+        w_pb = _col("weekly_pb_pct")
+        both_missing = w_pe.isna() & w_pb.isna()
+        w_pe_ok = (
+            (weekly_pe_limit <= 0)
+            | both_missing
+            | (w_pe.notna() & (w_pe.to_numpy() <= weekly_pe_limit))
+        )
+        w_pb_ok = (
+            (weekly_pb_limit <= 0)
+            | both_missing
+            | (w_pb.notna() & (w_pb.to_numpy() <= weekly_pb_limit))
+        )
+        valuation_gate = valuation_gate & w_pe_ok & w_pb_ok
     base_buy = (
         valuation_gate
         & (score.to_numpy() >= need)

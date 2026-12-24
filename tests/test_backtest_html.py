@@ -1038,8 +1038,8 @@ def test_save_backtest_html_rebuilds_stale_advice_basis(monkeypatch, tmp_path):
     assert out != before
 
 
-def test_save_backtest_html_preserves_file_when_rebuild_fails(monkeypatch, tmp_path):
-    """重建建议区失败时不覆盖原 HTML，避免写入缺 basis 的半成品。"""
+def test_save_backtest_html_removes_stale_card_when_rebuild_fails(monkeypatch, tmp_path):
+    """重建建议区失败时移除旧卡片并抛错，避免页面残留与悬停不一致的过期判据。"""
     import report
 
     from backtest_html import (
@@ -1057,11 +1057,10 @@ def test_save_backtest_html_preserves_file_when_rebuild_fails(monkeypatch, tmp_p
     initial = render_backtest_html("测试", daily_tables)
     stale_block = (
         f"{DAILY_ADVICE_START}\n"
-        '<script>window.__ADVICE_INLINE__={"basis":{"000688":{}}};</script>'
+        '<script>window.__ADVICE_INLINE__={"basis":{"000688":{}},"config":{}};</script>'
         f'<section id="daily-advice">旧卡片</section>\n{DAILY_ADVICE_END}'
     )
-    before = _DAILY_ADVICE_RE.sub(lambda _m: stale_block, initial, count=1)
-    path.write_text(before, encoding="utf-8")
+    path.write_text(_DAILY_ADVICE_RE.sub(lambda _m: stale_block, initial, count=1), encoding="utf-8")
 
     def boom(modules):
         raise RuntimeError("重建失败")
@@ -1069,4 +1068,150 @@ def test_save_backtest_html_preserves_file_when_rebuild_fails(monkeypatch, tmp_p
     monkeypatch.setattr(report, "generate_reports", boom)
     with pytest.raises(RuntimeError, match="重建失败"):
         save_backtest_html(path, "测试", daily_tables)
-    assert path.read_text(encoding="utf-8") == before
+    out = path.read_text(encoding="utf-8")
+    assert "旧卡片" not in out
+    assert "生成失败：重建失败" in out
+    assert "window.__ADVICE_INLINE__=" not in out
+
+
+def _weekly_advice_sections():
+    return [
+        {
+            "code": code,
+            "name": name,
+            "signal_short": "观望",
+            "text": "",
+            "criteria": [
+                {"name": "PE分位(周频)", "passed": True, "detail": "14.3（需≤60）", "applicable": True},
+                {"name": "PB分位(周频)", "passed": False, "detail": "90.5（需≤10）", "applicable": True},
+            ],
+        }
+        for code, name in (("000688", "科创50"), ("399330", "深证100"))
+    ]
+
+
+@pytest.mark.parametrize(
+    "stale_kind",
+    ["stale_config", "missing_config", "parse_error", "stale_source_hash", "missing_weekly"],
+)
+def test_save_backtest_html_rebuilds_stale_advice_block(monkeypatch, tmp_path, stale_kind):
+    """旧建议区块配置/源码指纹/判据过期或无法解析时重建，保证左上角与悬停一致。"""
+    import copy
+    import json as _json
+
+    import report
+
+    from backtest_html import (
+        DAILY_ADVICE_END,
+        DAILY_ADVICE_START,
+        _DAILY_ADVICE_RE,
+        save_backtest_html,
+    )
+    from export_advice_sqlite import _config_payload
+
+    daily_tables = [
+        {"code": code, "name": name, "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+        for code, name in (("000688", "科创50"), ("399330", "深证100"))
+    ]
+    path = tmp_path / "backtest.html"
+    initial = render_backtest_html("测试", daily_tables)
+    cfg = copy.deepcopy(_config_payload())
+    basis = {
+        code: {
+            "code": code,
+            "signal": "观望",
+            "conditions": [
+                {"name": "PE分位(周频)", "passed": True, "detail": "x"},
+                {"name": "PB分位(周频)", "passed": False, "detail": "y"},
+            ],
+        }
+        for code in ("000688", "399330")
+    }
+    payload = {"generated_at": "2026-12-24 16:23:38", "basis": basis, "config": cfg}
+    if stale_kind == "stale_config":
+        payload["config"]["cyb"].pop("CYB_BUY_WEEKLY_PE_PCT_MAX", None)
+    elif stale_kind == "missing_config":
+        payload.pop("config")
+    elif stale_kind == "stale_source_hash":
+        payload["config"]["source_hash"] = "deadbeef"
+    elif stale_kind == "missing_weekly":
+        basis["000688"]["conditions"] = [{"name": "股债利差分位", "passed": True, "detail": "80%"}]
+    inline = "not-json" if stale_kind == "parse_error" else _json.dumps(payload, ensure_ascii=False)
+    stale_block = (
+        f"{DAILY_ADVICE_START}\n"
+        f"<script>window.__ADVICE_INLINE__={inline};</script>"
+        f'<section id="daily-advice">旧卡片</section>\n{DAILY_ADVICE_END}'
+    )
+    path.write_text(_DAILY_ADVICE_RE.sub(lambda _m: stale_block, initial, count=1), encoding="utf-8")
+
+    calls = []
+
+    def fake_generate(modules):
+        calls.append(modules)
+        return {}, _weekly_advice_sections()
+
+    monkeypatch.setattr(report, "generate_reports", fake_generate)
+    save_backtest_html(path, "测试", daily_tables)
+    assert calls == [["all"]]
+    out = path.read_text(encoding="utf-8")
+    assert "旧卡片" not in out
+    m = re.search(r"window\.__ADVICE_INLINE__=(\{.*?\});</script>", out, re.DOTALL)
+    assert m
+    rebuilt = _json.loads(m.group(1))
+    assert rebuilt["config"] == _config_payload()
+    for code in ("000688", "399330"):
+        names = {c["name"] for c in rebuilt["basis"][code]["conditions"]}
+        assert {"PE分位(周频)", "PB分位(周频)"}.issubset(names)
+    by_date = re.search(r"const ADVICE_BY_DATE = (\{.*?\});\n", out, re.DOTALL)
+    assert by_date
+    assert "PE分位(周频)" in by_date.group(1) and "PB分位(周频)" in by_date.group(1)
+
+
+def test_save_backtest_html_keeps_fresh_advice_block(monkeypatch, tmp_path):
+    """配置、源码指纹与周频判据均一致时复用旧建议区块，保持幂等。"""
+    import copy
+    import json as _json
+
+    import report
+
+    from backtest_html import (
+        DAILY_ADVICE_END,
+        DAILY_ADVICE_START,
+        _DAILY_ADVICE_RE,
+        save_backtest_html,
+    )
+    from export_advice_sqlite import _config_payload
+
+    daily_tables = [
+        {"code": code, "name": name, "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+        for code, name in (("000688", "科创50"), ("399330", "深证100"))
+    ]
+    path = tmp_path / "backtest.html"
+    initial = render_backtest_html("测试", daily_tables)
+    cfg = copy.deepcopy(_config_payload())
+    basis = {
+        code: {
+            "code": code,
+            "signal": "观望",
+            "conditions": [
+                {"name": "PE分位(周频)", "passed": True, "detail": "x"},
+                {"name": "PB分位(周频)", "passed": False, "detail": "y"},
+            ],
+        }
+        for code in ("000688", "399330")
+    }
+    fresh_block = (
+        f"{DAILY_ADVICE_START}\n"
+        f'<script>window.__ADVICE_INLINE__={_json.dumps({"generated_at": "2026-12-24 16:23:38", "basis": basis, "config": cfg}, ensure_ascii=False)};</script>'
+        f'<section id="daily-advice">新卡片</section>\n{DAILY_ADVICE_END}'
+    )
+    path.write_text(_DAILY_ADVICE_RE.sub(lambda _m: fresh_block, initial, count=1), encoding="utf-8")
+
+    def boom(modules):
+        raise AssertionError("不应重建建议区")
+
+    monkeypatch.setattr(report, "generate_reports", boom)
+    save_backtest_html(path, "测试", daily_tables)
+    out = path.read_text(encoding="utf-8")
+    assert '"generated_at": "2026-12-24 16:23:38"' in out
+    assert "新卡片" in out

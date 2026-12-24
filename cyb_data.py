@@ -343,6 +343,9 @@ def attach_percentiles(
         out["dividend_yield"], div_window, min_days
     )
     out = _attach_market_pe_percentile(out)
+    from danjuan_data import attach_weekly_valuation_percentiles
+
+    out = attach_weekly_valuation_percentiles(out, "399006")
     return out
 
 
@@ -410,6 +413,8 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         "pe_percentile": latest["pe_percentile"],
         "pb_percentile": latest["pb_percentile"],
         "market_pe_percentile": latest.get("market_pe_percentile"),
+        "weekly_pe_pct": latest.get("weekly_pe_pct"),
+        "weekly_pb_pct": latest.get("weekly_pb_pct"),
         "pb_equal_percentile": latest["pb_equal_percentile"],
         "pb_median_percentile": latest["pb_median_percentile"],
         "dividend_percentile": latest["dividend_percentile"],

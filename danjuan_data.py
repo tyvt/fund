@@ -20,6 +20,7 @@ from __future__ import annotations
 import time
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -141,6 +142,77 @@ def fetch_danjuan_history(index_code, kind, *, force=False) -> pd.DataFrame:
     """拉取并缓存周频 PE/PB/ROE 历史；返回 ``[date, kind]``。"""
     dj_code = _danjuan_code(index_code)
     return _fetch_eva_history(dj_code, kind, cache_path(f"danjuan_{dj_code}_{kind}.csv"), force=force)
+
+
+# 双创指数周频 PE/PB 估值代码；刻意不放进 DANJUAN_INDEX_SPECS，
+# 以免 is_danjuan_index() 改变 399006/000688 既有日频估值与价格路由。
+DANJUAN_WEEKLY_VALUATION_CODES = {
+    "399006": "SZ399006",
+    "000688": "SH000688",
+}
+WEEKLY_PERCENTILE_WINDOW = 252  # 约 5 年周点
+WEEKLY_PERCENTILE_MIN_PERIODS = 52  # 至少 1 年周点后才出分位
+
+
+def fetch_danjuan_weekly_valuation(index_code, kind, *, force=False) -> pd.DataFrame:
+    """拉取并缓存双创指数的蛋卷周频 PE/PB 历史；返回 ``[date, kind]``。"""
+    code = str(index_code).strip().upper()
+    dj_code = DANJUAN_WEEKLY_VALUATION_CODES.get(code)
+    if dj_code is None:
+        raise ValueError(f"未知双创周频估值指数代码: {index_code}")
+    return _fetch_eva_history(
+        dj_code, kind, cache_path(f"danjuan_{dj_code}_{kind}.csv"), force=force
+    )
+
+
+def attach_weekly_valuation_percentiles(
+    panel,
+    index_code,
+    *,
+    window=WEEKLY_PERCENTILE_WINDOW,
+    min_periods=WEEKLY_PERCENTILE_MIN_PERIODS,
+    max_stale_days=MAX_VALUATION_STALE_DAYS,
+):
+    """把蛋卷周频 PE/PB 历史分位按 asof 前向对齐到日频面板。
+
+    新增列 ``weekly_pe_pct`` / ``weekly_pb_pct``（0-100）；仅用估值发布日及之前数据，
+    容忍上限 ``max_stale_days`` 天，覆盖期之前留 NaN。接口失败直接抛出，不静默跳过。
+    """
+    if panel is None or panel.empty:
+        return panel
+    from market_data import rolling_percentile_series
+
+    out = panel.copy()
+    date_col = out["date_dt"] if "date_dt" in out.columns else out["date"]
+    base = pd.to_datetime(date_col)
+    weekly_cols = {}
+    for kind, col in (("pe", "weekly_pe_pct"), ("pb", "weekly_pb_pct")):
+        hist = fetch_danjuan_weekly_valuation(index_code, kind)
+        hist = hist.sort_values("date").drop_duplicates("date", keep="last")
+        pct = rolling_percentile_series(hist[kind], window, min_periods=min_periods)
+        weekly_cols[col] = pd.Series(
+            pct, index=pd.to_datetime(hist["date"])
+        ).dropna().sort_index()
+    weekly = pd.DataFrame(weekly_cols)
+    if weekly.empty:
+        out["weekly_pe_pct"] = np.nan
+        out["weekly_pb_pct"] = np.nan
+        return out
+    base_pos = pd.DataFrame(
+        {"_pos": np.arange(len(out)), "_date_dt": base.to_numpy()}
+    ).sort_values("_date_dt")
+    right = weekly.copy()
+    right["_date_dt"] = right.index
+    merged = pd.merge_asof(
+        base_pos,
+        right.sort_values("_date_dt"),
+        on="_date_dt",
+        direction="backward",
+        tolerance=pd.Timedelta(days=max_stale_days),
+    ).sort_values("_pos")
+    for col in ("weekly_pe_pct", "weekly_pb_pct"):
+        out[col] = merged[col].to_numpy(dtype=float)
+    return out
 
 
 def _dividend_pb_code(index_code) -> str:

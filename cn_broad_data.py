@@ -230,6 +230,10 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
     # 与 cyb_data._attach_market_pe_percentile 口径一致，否则整列 miss→全否决。
     _mkt_dates = pd.to_datetime(out["date"], errors="coerce").dt.strftime("%Y-%m-%d")
     out["market_pe_percentile"] = _mkt_dates.map(_market_pe_percentile_by_date())
+    if index_code in ("399006", "000688"):
+        from danjuan_data import attach_weekly_valuation_percentiles
+
+        out = attach_weekly_valuation_percentiles(out, index_code)
     return out
 
 
@@ -289,6 +293,16 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "market_pe_percentile": (
             float(latest_row["market_pe_percentile"])
             if pd.notna(latest_row.get("market_pe_percentile"))
+            else None
+        ),
+        "weekly_pe_pct": (
+            float(latest_row["weekly_pe_pct"])
+            if pd.notna(latest_row.get("weekly_pe_pct"))
+            else None
+        ),
+        "weekly_pb_pct": (
+            float(latest_row["weekly_pb_pct"])
+            if pd.notna(latest_row.get("weekly_pb_pct"))
             else None
         ),
         "pct_above_low": (
@@ -357,6 +371,8 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             "pb_percentile": row_field(row, "pb_percentile"),
             "spread_percentile": row_field(row, "spread_percentile"),
             "market_pe_percentile": row_field(row, "market_pe_percentile"),
+            "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
+            "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
             "pct_above_low": row_field(row, "pct_above_low"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),

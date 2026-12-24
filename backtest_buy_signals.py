@@ -543,6 +543,8 @@ def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
         "spread": _f("spread"),
         "spread_percentile": _f("spread_percentile"),
         "market_pe_percentile": _f("market_pe_percentile"),
+        "weekly_pe_pct": _f("weekly_pe_pct"),
+        "weekly_pb_pct": _f("weekly_pb_pct"),
         "pct_above_low": _f("pct_above_low"),
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
