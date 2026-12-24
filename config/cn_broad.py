@@ -175,12 +175,13 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 自身PE分位≤11 买286、卖2、收益 +74.04%、XIRR 9.597%（全网格 XIRR 最优），
         # 现利差≥96/近低91 为买240、卖2、+76.89%、XIRR 9.42%；
         # 保留原利差阈值不动，env 将 PE 上限置 0 时精确回退原利差硬门
-        # 叠加自身 PB 分位硬门≤11：PE≤11 且 PB≤11 买260、卖2、+76.59%、XIRR 9.6706%
-        # （全网格最优 PB≤11.5 为 9.6733%，差 0.0027pp；用户确认选择与 PE 对称的 11）
-        # PB≤10 买243/+38.86%/XIRR5.69%，PB≥18 对买点无过滤效果
+        # 放宽自身 PE/PB 分位上限至 25/15（用户 m01051，XIRR 影响≤1pp 前提下放宽）：
+        # 联合消融基线 PE≤11/PB≤11 买260、卖2、+76.59%、XIRR 9.6706%；
+        # PE≤25/PB≤15 买314、卖2、XIRR 9.6791%（Δ+0.0085pp，几乎无损）；
+        # 对称 60 仍 Δ-0.7565pp，对称 70 达 -1.2423pp（1pp 红线约对称 65）
         buy_max_above_low_pct=0.037,
-        buy_pe_percentile_max=11.0,
-        buy_pb_percentile_max=11.0,
+        buy_pe_percentile_max=25.0,
+        buy_pb_percentile_max=15.0,
         buy_spread_percentile_min=96,
         buy_near_year_low_spread_relax=5.0,
         percentile_min_days=250,
