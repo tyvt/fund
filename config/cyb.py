@@ -19,10 +19,12 @@ CYB_HISTORICAL_GROWTH_MIN_DAYS = _env_int("CYB_HISTORICAL_GROWTH_MIN_DAYS", 756)
 # 若希望按真实低增速收紧，可将 floor 调低（如 0.10）
 CYB_HISTORICAL_GROWTH_FLOOR = _env_float("CYB_HISTORICAL_GROWTH_FLOOR", 0.1663)
 CYB_ROE_AVG = _env_float("CYB_ROE_AVG", 0.1229)
-# 创业板指：2016-2025 夏普偏低(0.41)且回撤大，收紧买入（2026-12-24 两轮共减约 28%）；
-# 2026-12-24 再收紧：PEG 1.9→1.8 + 大盘PE分位 55→52，买次 544→490（−9.9%≈10%），
-# 收益 +90.3%→+93.4%、夏普 0.68→0.75、最大回撤 −26.2%→−21.3%
-CYB_BUY_PEG_HIST_MAX = _env_float("CYB_BUY_PEG_HIST_MAX", 1.8)
+# 创业板指：2016-2025 夏普偏低(0.41)且回撤大，2026-12-24 三轮收紧买入；
+# 第二轮：PEG 1.9→1.8 + 大盘PE分位 55→52，买次 544→490（−9.9%≈10%），
+# 收益 +90.3%→+93.4%、夏普 0.68→0.75、最大回撤 −26.2%→−21.3%；
+# 第三轮：PEG 1.8→1.7，买次 490→395（−19.4%≈20%），
+# 收益 +93.4%→+97.5%、XIRR +17.19%→+18.32%、夏普 0.75→0.82、最大回撤 −21.3%→−20.7%
+CYB_BUY_PEG_HIST_MAX = _env_float("CYB_BUY_PEG_HIST_MAX", 1.7)
 # 大盘绝对估值闸门：全市场(000906 中证全指)PE 分位上限，<=0 表示关闭闸门
 CYB_BUY_MARKET_PE_PCT_MAX = _env_float("CYB_BUY_MARKET_PE_PCT_MAX", 52.0)
 CYB_PERCENTILE_WINDOW = _env_int("CYB_PERCENTILE_WINDOW", 2520)

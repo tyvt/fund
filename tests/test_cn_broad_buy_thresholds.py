@@ -1,11 +1,11 @@
-"""深证100（399330）股债利差分位买入阈值（80）边界与 env 覆盖单测。"""
+"""深证100（399330）股债利差分位买入阈值（96）边界与 env 覆盖单测。"""
 
 from config.cn_broad import get_cn_broad_signal_config
 from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
 from price_position import effective_max_above_low_pct
 
 
-def _snapshot(spread_percentile=80.0, year_range_position=0.30, pct_above_low=0.01):
+def _snapshot(spread_percentile=96.0, year_range_position=0.30, pct_above_low=0.01):
     return {
         "code": "399330",
         "spread_percentile": spread_percentile,
@@ -23,7 +23,7 @@ def _spread_item(result):
 
 
 def test_399330_spread_min_override_only_this_index():
-    assert get_cn_broad_signal_config("399330")["buy_spread_percentile_min"] == 80
+    assert get_cn_broad_signal_config("399330")["buy_spread_percentile_min"] == 96
     assert get_cn_broad_signal_config("399330")["buy_max_above_low_pct"] == 0.037
     assert get_cn_broad_signal_config("000688")["buy_spread_percentile_min"] == 64
     assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.07
@@ -101,7 +101,7 @@ def test_399330_vectorized_mask_matches_scalar_above_low():
 
     panel = pd.DataFrame(
         {
-            "spread_percentile": [80.0, 80.0],
+            "spread_percentile": [96.0, 96.0],
             "year_range_position": [0.30, 0.30],
             "pct_above_low": [0.037, 0.038],
             "pct_below_high": [0.30, 0.30],
@@ -125,31 +125,31 @@ def test_399330_buy_max_above_low_env_override(monkeypatch):
 
 
 def test_399330_spread_boundary_normal_range():
-    """非近一年低位：有效下限 80，>= 放行、< 停投。"""
-    ok = evaluate_cn_broad_buy(_snapshot(spread_percentile=80.0))
+    """非近一年低位：有效下限 96，>= 放行、< 停投。"""
+    ok = evaluate_cn_broad_buy(_snapshot(spread_percentile=96.0))
     assert ok["is_buy"] is True
-    assert "需≥80%" in _spread_item(ok)["detail"]
+    assert "需≥96%" in _spread_item(ok)["detail"]
 
-    blocked = evaluate_cn_broad_buy(_snapshot(spread_percentile=79.9))
+    blocked = evaluate_cn_broad_buy(_snapshot(spread_percentile=95.9))
     assert blocked["is_buy"] is False
     assert _spread_item(blocked)["passed"] is False
-    assert "需≥80%" in _spread_item(blocked)["detail"]
+    assert "需≥96%" in _spread_item(blocked)["detail"]
 
 
 def test_399330_spread_boundary_near_year_low():
-    """近一年低位放松 10：有效下限 70，>= 放行、< 停投。"""
+    """近一年低位放松 10：有效下限 86，>= 放行、< 停投。"""
     ok = evaluate_cn_broad_buy(
-        _snapshot(spread_percentile=70.0, year_range_position=0.10)
+        _snapshot(spread_percentile=86.0, year_range_position=0.10)
     )
     assert ok["is_buy"] is True
-    assert "需≥70%" in _spread_item(ok)["detail"]
+    assert "需≥86%" in _spread_item(ok)["detail"]
 
     blocked = evaluate_cn_broad_buy(
-        _snapshot(spread_percentile=69.9, year_range_position=0.10)
+        _snapshot(spread_percentile=85.9, year_range_position=0.10)
     )
     assert blocked["is_buy"] is False
     assert _spread_item(blocked)["passed"] is False
-    assert "需≥70%" in _spread_item(blocked)["detail"]
+    assert "需≥86%" in _spread_item(blocked)["detail"]
 
 
 def test_399330_spread_min_env_override(monkeypatch):
@@ -163,4 +163,4 @@ def test_399330_spread_min_env_override(monkeypatch):
     finally:
         monkeypatch.delenv(key, raising=False)
         get_cn_broad_signal_config.cache_clear()
-    assert get_cn_broad_signal_config("399330")["buy_spread_percentile_min"] == 80
+    assert get_cn_broad_signal_config("399330")["buy_spread_percentile_min"] == 96

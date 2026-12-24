@@ -158,8 +158,11 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 再收紧距低点上限 0.07→0.037：买次 437→392（−10.3%≈10%），
         # 收益 +60.7%→+59.9%、XIRR +9.30%→+9.35%、卖出 2 次不变；
         # 常规区间上限 3.7%，近一年低位按 +0.04 放松至 7.7%，多旋钮同向时收益降幅更大故不选
+        # 再收紧利差分位下限 80→96：买次 392→315（−19.6%≈20%），
+        # 收益 +59.9%→+71.4%、XIRR +9.35%→+9.62%、卖出 2 次不变；
+        # 常规区间下限 96%，近一年低位按 −10 放松至 86%，多旋钮同向时收益更差故不选
         buy_max_above_low_pct=0.037,
-        buy_spread_percentile_min=80,
+        buy_spread_percentile_min=96,
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
         sell_trailing_drawdown_pct=0.15,
