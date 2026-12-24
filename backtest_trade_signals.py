@@ -17,6 +17,7 @@ from backtest_buy_signals import (
     is_ranking_excluded,
 )
 from cn_broad_signal import evaluate_cn_broad_buy
+from price_position import _format_pct_threshold
 from config import (
     BACKTEST_RISK_FREE_RATE,
     INDICES,
@@ -1110,13 +1111,13 @@ def _format_config_snapshot():
         lines.append(
             f"| {item['name']} | {item['code']} | "
             f"≥{cfg['buy_spread_percentile_min']:.0f}% | — | "
-            f"≤{cfg['buy_max_above_low_pct'] * 100:.0f}% | "
+            f"≤{_format_pct_threshold(cfg['buy_max_above_low_pct'])} | "
             f"≤{cfg['buy_max_year_range_pct'] * 100:.0f}% | 估值+均线 |"
         )
     lines.extend([
         f"| 创业板指 | {CYB_INDEX['code']} | — | "
         f"PEG≤{CYB_BUY_PEG_HIST_MAX:.1f} | "
-        f"≤{CYB_BUY_MAX_ABOVE_LOW_PCT * 100:.0f}% | — | "
+        f"≤{_format_pct_threshold(CYB_BUY_MAX_ABOVE_LOW_PCT)} | — | "
         f"估值分位(PE/PB≥85%)+PEG≥3.0+极值卖 |",
     ])
     for key in US_INDEX_KEYS:

@@ -1,10 +1,10 @@
-"""创业板买入阈值（PEG≤1.9、大盘PE分位≤55）边界单测。"""
+"""创业板买入阈值（PEG≤1.8、大盘PE分位≤52）边界单测。"""
 
 from config.cyb import CYB_BUY_MARKET_PE_PCT_MAX, CYB_BUY_PEG_HIST_MAX
 from cyb_signal import evaluate_cyb_signal
 
 
-def _snapshot(pe=47.5, market_pe_percentile=55.0):
+def _snapshot(pe=45.0, market_pe_percentile=52.0):
     return {
         "code": "399006",
         "pe": pe,
@@ -18,27 +18,27 @@ def _snapshot(pe=47.5, market_pe_percentile=55.0):
 
 
 def test_cyb_buy_constants():
-    assert CYB_BUY_PEG_HIST_MAX == 1.9
-    assert CYB_BUY_MARKET_PE_PCT_MAX == 55.0
+    assert CYB_BUY_PEG_HIST_MAX == 1.8
+    assert CYB_BUY_MARKET_PE_PCT_MAX == 52.0
 
 
 def test_cyb_buy_boundary_pass():
     result = evaluate_cyb_signal(_snapshot())
     assert result["is_buy"] is True
     joined = " ".join(c["detail"] for c in result["criteria"])
-    assert "需≤1.9" in joined
-    assert "需≤55" in joined
+    assert "需≤1.8" in joined
+    assert "需≤52" in joined
 
 
 def test_cyb_buy_peg_stop():
-    result = evaluate_cyb_signal(_snapshot(pe=48.0))  # PEG 1.92 > 1.9
+    result = evaluate_cyb_signal(_snapshot(pe=45.5))  # PEG 1.82 > 1.8
     assert result["is_buy"] is False
     peg = next(c for c in result["criteria"] if c["name"] == "PEG(近5年增速)")
     assert peg["passed"] is False
 
 
 def test_cyb_buy_market_pe_stop():
-    result = evaluate_cyb_signal(_snapshot(market_pe_percentile=55.1))
+    result = evaluate_cyb_signal(_snapshot(market_pe_percentile=53.0))
     assert result["is_buy"] is False
     market = next(c for c in result["criteria"] if c["name"] == "大盘PE分位")
     assert market["passed"] is False

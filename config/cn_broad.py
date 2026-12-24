@@ -155,6 +155,10 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     "399330": _cn_broad_index_defaults(
         # 55→80：历史回测（截至 2026-12-23）买入次数 542→437，削减约 19.4%；
         # 收益 +52.8%→+60.7%、卖出 2 次不变；仅本指数覆盖，近一年低位仍放松 10
+        # 再收紧距低点上限 0.07→0.037：买次 437→392（−10.3%≈10%），
+        # 收益 +60.7%→+59.9%、XIRR +9.30%→+9.35%、卖出 2 次不变；
+        # 常规区间上限 3.7%，近一年低位按 +0.04 放松至 7.7%，多旋钮同向时收益降幅更大故不选
+        buy_max_above_low_pct=0.037,
         buy_spread_percentile_min=80,
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
