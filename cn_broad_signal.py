@@ -613,7 +613,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 pb_ok,
                 f"{pct_text(pb_val if pb_applicable else None)}（需≤{pb_max:g}%）",
                 "自身PB分位偏高",
-                applicable=False,
+                applicable=True,
                 display_only=True,
             ),
         ]

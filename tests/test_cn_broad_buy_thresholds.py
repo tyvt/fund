@@ -244,7 +244,8 @@ def test_399330_pb_boundary_and_display_only():
     pb = _pb_item(ok)
     assert pb["passed"] is True
     assert "需≤11%" in pb["detail"]
-    assert pb["applicable"] is False and pb["display_only"] is True
+    # applicable=True 使逐日 HTML cond_json 保留该硬门；display_only=True 不参与评分
+    assert pb["applicable"] is True and pb["display_only"] is True
     # 展示项不参与评分/need/total：与 PB=5 时的基线一致
     baseline = evaluate_cn_broad_buy(_snapshot(pb_percentile=5.0))
     assert (ok["total"], ok["score"]) == (baseline["total"], baseline["score"])
