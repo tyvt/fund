@@ -55,4 +55,3 @@ def get_us_index_sell_config(key):
             f"{prefix}_SELL_TRAILING_MIN_HOLD_DAYS", 90
         ),
     }
-

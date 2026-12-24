@@ -911,6 +911,7 @@ def collect_trade_chart_tables(
     from backtest_buy_signals import (
         build_daily_table_range,
         daily_conditions_by_code,
+        patch_sell_day_cond_json_in_table,
         CYB_INDEX,
     )
 
@@ -971,6 +972,19 @@ def collect_trade_chart_tables(
         if sell_dates_fn:
             sell_dates = sell_dates_fn()
             table = _append_sell_dates_column(table, sell_dates)
+        if cond_kind:
+            table = patch_sell_day_cond_json_in_table(
+                table,
+                code,
+                panel,
+                cond_kind,
+                date_col=date_col,
+                historical_growth=cond_growth,
+                start_date=start_date,
+                end_date=end_date,
+                amounts=amounts,
+                buy_fn=buy_fn,
+            )
         tables.append({"name": name, "code": code, "table": table})
 
     # 红利低波底仓（如 H30269）：与 backtest_all 的 INDICES 分支保持一致，

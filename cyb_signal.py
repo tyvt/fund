@@ -17,7 +17,6 @@ from config import (
     CYB_SELL_EXTREME_PE_CLEAR_PCT,
     CYB_SELL_EXTREME_PE_SPLIT_PCT,
     CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT,
-    CYB_SELL_STAGES,
     DUAL_PE_CLEAR_SELL_ENABLED,
     DUAL_PE_CLEAR_SELL_PCT,
     SELL_REBUY_GATE_ENABLED,
@@ -117,7 +116,7 @@ def cyb_valuation_sell_fn(snapshot):
     """回测估值卖点函数：``snapshot(row) -> dict``。
 
     直接传给 ``simulate_trades_trailing(valuation_sell_fn=...)``；
-    返回 ``{"is_sell", "fraction", "reason"}``，由回测引擎按 fraction 部分卖出。
+    返回 ``{"is_sell", "fraction", "reason"}``，卖出即全部清仓（fraction=1.0）。
     """
     if not CYB_SELL_ENABLED:
         return {"is_sell": False, "fraction": 0.0, "reason": None}
@@ -215,9 +214,10 @@ def evaluate_cyb_signal(snapshot):
 
     criteria = [c for c in buy_criteria if c["applicable"]]
     score = sum(1 for c in criteria if c["passed"])
-    # 回撤加码仅展示，不参与评分/买入判定；双创阶梯 >20%→2倍、>30%→3倍
+    # 回撤加码仅展示，不参与评分/买入判定；双创 >20% 起每多跌 10% 加 1 倍
     if snapshot.get("code") in ("399006", "000688"):
         from valuation_trend_sell import (
+            ADDON_RULE_TEXT,
             drawdown_amount_multiplier,
             format_drawdown_pct,
         )
@@ -229,7 +229,7 @@ def evaluate_cyb_signal(snapshot):
                 "回撤加码",
                 True,
                 f"当前回撤 {format_drawdown_pct(_dd_pct)}；"
-                f">20%→2倍、>30%→3倍（严格大于）；当前 {_dd_mult:g}倍",
+                f"{ADDON_RULE_TEXT}；当前 {_dd_mult:g}倍",
                 show_if_buy=True,
                 mark_passed=_dd_mult > 1,
             )
@@ -245,9 +245,7 @@ def evaluate_cyb_signal(snapshot):
         cost_basis=snapshot.get("recent_signal_buy_avg"),
         peak_price=snapshot.get("peak_since_last_buy"),
         max_gain_pct=SELL_REBUY_MAX_GAIN_PCT,
-        first_stage_gain_pct=(
-            float(CYB_SELL_STAGES[0]["gain_pct"]) if CYB_SELL_STAGES else 0.50
-        ),
+        first_stage_gain_pct=0.50,
         gate_enabled=SELL_REBUY_GATE_ENABLED,
     ):
         is_buy = False
@@ -255,17 +253,52 @@ def evaluate_cyb_signal(snapshot):
     is_sell, sell_reasons = cyb_valuation_sell_decision(
         {**snapshot, "peg_historical": peg_historical}
     )
+    if is_sell:
+        is_buy = False
 
-    if is_buy:
-        signal_short = SIGNAL_BUY
-        summary = "PEG(5年) 可接受，且价格/趋势达标"
+    sell_criteria = []
+    if is_sell and sell_reasons:
+        reason_text = "；".join(sell_reasons)
+        if "PE分位" in reason_text or "全指PE" in reason_text:
+            from sell_criteria_display import pe_clear_sell_criteria_rows
+
+            sell_criteria = pe_clear_sell_criteria_rows(
+                snapshot,
+                threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
+                enabled=DUAL_PE_CLEAR_SELL_ENABLED,
+            )
+        if not sell_criteria:
+            sell_criteria = [
+                make_criterion(
+                    "波段卖出触发",
+                    True,
+                    reason_text,
+                    applicable=True,
+                )
+            ]
     elif is_sell:
+        sell_criteria = [
+            make_criterion(
+                "波段卖出触发",
+                True,
+                "满足回测卖出规则",
+                applicable=True,
+            )
+        ]
+
+    if is_sell:
         signal_short = SIGNAL_SELL
         summary = "触发波段卖出: " + "；".join(sell_reasons)
+        display_criteria = sell_criteria
+    elif is_buy:
+        signal_short = SIGNAL_BUY
+        summary = "PEG(5年) 可接受，且价格/趋势达标"
+        display_criteria = criteria
     else:
         signal_short = SIGNAL_HOLD
         failed = [c["name"] for c in criteria if not c["passed"]]
         summary = f"未达标项: {'、'.join(failed)}" if failed else "指标接近但未同时满足买入条件"
+        display_criteria = criteria
 
     return {
         "peg_historical": peg_historical,
@@ -274,7 +307,7 @@ def evaluate_cyb_signal(snapshot):
         "is_sell": is_sell,
         "score": score,
         "signal_short": signal_short,
-        "criteria": criteria,
+        "criteria": display_criteria,
         "summary": summary,
     }
 

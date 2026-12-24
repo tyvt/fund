@@ -15,6 +15,7 @@ from config import (
     BUY_AMOUNT_CHANGE_MIN_MULT,
     BUY_AMOUNT_CHANGE_SENSITIVITY,
     BUY_AMOUNT_DEFAULT,
+    get_addon_ladder,
 )
 from valuation_trend_sell import ADDON_RULE_TEXT
 
@@ -642,12 +643,13 @@ def _day_signal_class(is_buy: bool, is_sell: bool) -> str:
 
 
 def _sell_metrics_from_conditions(conditions, *, is_sell: bool) -> list[dict]:
+    """卖出日：cond_json 已为 sell_criteria，整表投影为 sellMetrics。"""
     if not is_sell:
         return []
     rows: list[dict] = []
     for c in conditions or []:
-        name = str(c.get("name") or "")
-        if not _SELL_METRIC_NAME_RE.search(name):
+        name = str(c.get("name") or "").strip()
+        if not name:
             continue
         rows.append(
             {
@@ -657,8 +659,23 @@ def _sell_metrics_from_conditions(conditions, *, is_sell: bool) -> list[dict]:
             }
         )
     if not rows:
+        for c in conditions or []:
+            name = str(c.get("name") or "")
+            if _SELL_METRIC_NAME_RE.search(name):
+                rows.append(
+                    {
+                        "name": name,
+                        "passed": bool(c.get("passed")),
+                        "detail": c.get("detail"),
+                    }
+                )
+    if not rows:
         rows.append(
             {"name": "卖出触发", "passed": True, "detail": "图表当日标记为卖出信号"}
+        )
+    if not any("全部清仓" in str(r.get("detail") or "") for r in rows):
+        rows.append(
+            {"name": "卖出比例", "passed": True, "detail": "100% 全部清仓（无分批止盈）"}
         )
     return rows
 
@@ -717,9 +734,9 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
                 "signal": _day_signal_short(is_buy, is_sell),
                 "signalClass": _day_signal_class(is_buy, is_sell),
             }
-            # 双创回撤加码：从 D 日真实「回撤加码」condition detail 取真实倍数（>20% 起每多跌 10% 加 1 倍），
+            # 回撤加码：从 D 日真实「回撤加码」condition detail 取真实倍数（>20% 起每多跌 10% 加 1 倍），
             # 仅 >1 时落 addonMult；小数建议倍数逻辑已整体移除。红利/美股无该行，不写字段。
-            if code in ("399006", "000688"):
+            if get_addon_ladder(code) is not None:
                 for c in day_conds:
                     if c.get("name") != "回撤加码":
                         continue
@@ -894,7 +911,7 @@ def render_backtest_html(
   <div id="statsText" class="stats-text"></div>
   <div id="statsSample" class="stats-sample"></div>
   <div id="chart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有，触发即100%全部清仓，无分批止盈）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
     const ADVICE_BY_DATE = {advice_by_date_json};
@@ -1402,11 +1419,15 @@ def render_backtest_html(
       var card = byCode && date ? byCode[date] : null;
       var series = ALL_DATA[code];
       if (!card || !series) return null;
-      var conds = (card.conditions || []).slice();
-      if (!card.isBuy) {{
-        conds = conds.filter(function (c) {{ return c.name !== '回撤加码'; }});
+      var conds = [];
+      if (card.isSell) {{
+        conds = (card.sellMetrics || []).slice();
+      }} else {{
+        conds = (card.conditions || []).slice();
+        if (!card.isBuy) {{
+          conds = conds.filter(function (c) {{ return c.name !== '回撤加码'; }});
+        }}
       }}
-      var sellMetrics = card.isSell ? (card.sellMetrics || []) : [];
       var closeVal = card.close;
       if (closeVal == null && typeof date === 'string') {{
         var idx = series.dates.indexOf(date);
@@ -1418,7 +1439,7 @@ def render_backtest_html(
         signal: card.signal || (card.isSell ? '卖出' : (card.isBuy ? '买入' : '观望')),
         signalClass: card.signalClass || 'sig-hold',
         conditions: conds,
-        sellMetrics: sellMetrics,
+        sellMetrics: card.isSell ? conds : [],
         historical: true,
         selectedDate: date,
         changePct: card.changePct,
@@ -1440,23 +1461,22 @@ def render_backtest_html(
       var cp = card.changePct;
       lines.push('涨跌幅  ' + (typeof cp === 'number' && isFinite(cp)
         ? (cp >= 0 ? '+' : '') + (cp * 100).toFixed(2) + '%' : '—'));
-      var sellRows = isSell ? (card.sellMetrics || []) : [];
-      var sellNameSet = {{}};
-      if (sellRows.length) {{
-        lines.push('—— 卖出指标 ——');
+      if (isSell) {{
+        var sellRows = card.sellMetrics || [];
         for (var s = 0; s < sellRows.length; s++) {{
           var sm = sellRows[s];
-          if (sm.name) sellNameSet[sm.name] = true;
           lines.push((sm.passed ? '✓' : '✗') + ' ' + (sm.name || '卖出')
             + (sm.detail ? '  ' + sm.detail : ''));
         }}
+        if (!sellRows.length) {{
+          lines.push('✓ 卖出  图表当日标记为卖出信号');
+        }}
+        return lines;
       }}
       var conds = card.conditions || [];
       for (var i = 0; i < conds.length; i++) {{
         var c = conds[i];
-        // 回撤加码仅买入日展示；非买入日（含卖出）隐藏
         if (!isBuy && c.name === '回撤加码') continue;
-        if (isSell && sellNameSet[c.name]) continue;
         lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
       }}
       return lines;
@@ -1534,11 +1554,12 @@ def render_backtest_html(
       const title = escapeHtml(data.title || data.code || '指数');
       const signal = escapeHtml(data.signal || '—');
       const sigClass = data.signalClass || 'sig-hold';
-      const sellRowsRaw = Array.isArray(data.sellMetrics) ? data.sellMetrics : [];
-      const sellNameSet = new Set(sellRowsRaw.map((c) => c.name).filter(Boolean));
       const isSellCard = data.signal === '卖出' || data.signalClass === 'sig-sell';
-      const conds = (Array.isArray(data.conditions) ? data.conditions : [])
-        .filter((c) => !(isSellCard && sellNameSet.has(c.name)));
+      const conds = isSellCard
+        ? (Array.isArray(data.sellMetrics) && data.sellMetrics.length
+          ? data.sellMetrics
+          : (Array.isArray(data.conditions) ? data.conditions : []))
+        : (Array.isArray(data.conditions) ? data.conditions : []);
       const condHtml = conds.map((c) => {{
         const ok = !!c.passed;
         const mark = ok ? '✓' : '✗';
@@ -1555,23 +1576,6 @@ def render_backtest_html(
       const condBlock = condHtml
         ? `<ul class="advice-conditions">${{condHtml}}</ul>`
         : '<p class="advice-empty">暂无条件明细</p>';
-      const sellRows = sellRowsRaw;
-      const sellHtml = isSellCard && sellRows.length
-        ? sellRows.map((c) => {{
-            const ok = !!c.passed;
-            const mark = ok ? '✓' : '✗';
-            const name = escapeHtml(c.name || '卖出');
-            const detail = escapeHtml(c.detail || '');
-            return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
-              + `<span class="cond-mark">${{mark}}</span>`
-              + `<span class="cond-name">${{name}}</span>`
-              + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
-              + `</li>`;
-          }}).join('')
-        : '';
-      const sellBlock = sellHtml
-        ? `<p class="advice-sell-title">卖出指标</p><ul class="advice-sell-metrics">${{sellHtml}}</ul>`
-        : '';
       const dayBadge = data.historical && data.selectedDate
         ? `<p class="advice-day-badge">图表选日 · ${{escapeHtml(data.selectedDate)}}</p>`
         : '';
@@ -1585,7 +1589,7 @@ def render_backtest_html(
         + dayBadge
         + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
         + `<span class="advice-signal">${{signal}}</span></div>`
-        + sellBlock + condBlock + intradayBlock + `</article>`;
+        + condBlock + intradayBlock + `</article>`;
     }}
 
     function escapeHtml(s) {{

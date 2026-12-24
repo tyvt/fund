@@ -63,8 +63,5 @@ CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT = _env_float(
     "CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT", 0.15
 )
 CYB_SELL_COST_LOOKBACK_DAYS = _env_int("CYB_SELL_COST_LOOKBACK_DAYS", 252)
-CYB_SELL_STAGES = [
-    {"gain_pct": 0.50, "fraction_of_initial": 1 / 3},
-    {"gain_pct": 1.00, "fraction_of_initial": 1 / 3},
-]
-
+# 卖出即全部清仓，无分批止盈档位；保留空列表以兼容旧导入
+CYB_SELL_STAGES = []

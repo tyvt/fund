@@ -193,11 +193,15 @@ DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
 
 # 红利三指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
-# 双创（创业板 399006 / 科创50 000688）回撤加码阶梯（2026-12-07 用户确认）。
-# 严格 > 阈值，单位 0-1 小数；明确不采纳 10 倍深坑重仓。
+# 双创与深证100（创业板 399006 / 科创50 000688 / 深证100 399330）回撤加码阶梯（2026-12-23 用户确认，2026-12-24 纳入 399330）：
+# 近252日高点回撤严格大于 20% 起，每多跌 10% 加 1 倍（>20%→2倍、>30%→3倍、>40%→4倍…）。
+# 阈值单位 0-1 小数、按降序排列；回撤不超过 100%，最高档 >90%→9倍。
+_DUAL_INNOVATION_ADDON_TIERS = tuple(range(90, 19, -10))
 DUAL_INNOVATION_ADDON_LADDER = {
-    "399006": ((0.30, 3.0), (0.20, 2.0)),
-    "000688": ((0.30, 3.0), (0.20, 2.0)),
+    code: tuple(
+        (pct / 100.0, float(pct // 10)) for pct in _DUAL_INNOVATION_ADDON_TIERS
+    )
+    for code in ("399006", "000688", "399330")
 }
 
 
@@ -210,7 +214,7 @@ def get_dividend_buy_gate_mode(index_code):
 
 
 def get_addon_ladder(index_code):
-    """回撤加码阶梯：仅双创两指数；红利已移除、其余返回 None。"""
+    """回撤加码阶梯：创业板/科创50/深证100；红利已移除、其余返回 None。"""
     return DUAL_INNOVATION_ADDON_LADDER.get(index_code)
 
 

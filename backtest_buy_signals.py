@@ -11,7 +11,11 @@ from cn_broad_data import (
     attach_cn_broad_percentiles,
     build_cn_broad_valuation_history,
 )
-from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
+from cn_broad_signal import (
+    evaluate_cn_broad_buy,
+    evaluate_cn_broad_sell,
+    vectorized_cn_broad_buy_mask,
+)
 from config import (
     BUY_RANGE_LOOKBACK_DAYS,
     BUY_TREND_MA_DAYS,
@@ -35,7 +39,8 @@ from index_meta import get_index_base_date
 from buy_amount_config import resolve_simulate_amount
 from cyb_data import attach_percentiles as attach_cyb_percentiles
 from cyb_data import build_cyb_valuation_panel, fetch_cyb_price_history
-from cyb_signal import evaluate_cyb_signal
+from cyb_signal import cyb_valuation_sell_decision, evaluate_cyb_signal
+from signal_format import make_criterion
 from market_data import configure_stdout_utf8, get_gov_bond_yield_history
 from us_index_data import (
     build_daily_valuation_panel,
@@ -553,6 +558,9 @@ def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
         "range_high_price": _f("range_high_price"),
         "recent_signal_buy_avg": _f("recent_signal_buy_avg"),
         "peak_since_last_buy": _f("peak_since_last_buy"),
+        "ret20": _f("ret20"),
+        "ma20": _f("ma20"),
+        "dd60": _f("dd60"),
         "forward_pe": _f("forward_pe"),
         "trailing_pe": _f("trailing_pe"),
         "forward_pe_percentile": _f("forward_pe_percentile"),
@@ -664,7 +672,7 @@ def daily_conditions_by_code(
         snap = _daily_criteria_snapshot(row, code, kind, historical_growth)
         try:
             if kind == "cn_broad":
-                criteria = evaluate_cn_broad_buy(snap)["criteria"]
+                criteria = evaluate_cn_broad_buy(snap, buy_only=False)["criteria"]
             elif kind == "cyb":
                 criteria = evaluate_cyb_signal(snap)["criteria"]
             elif kind == "us":
@@ -682,6 +690,429 @@ def daily_conditions_by_code(
             continue
         date_str = d[:10] if isinstance(d, str) else pd.to_datetime(d).strftime("%Y-%m-%d")
         out[date_str] = _criteria_to_rows(criteria)
+    return out
+
+
+def _panel_through_date(panel, date_str, date_col="date"):
+    if panel is None or panel.empty:
+        return None
+    work = panel.copy()
+    if "_dt" not in work.columns:
+        if date_col in work.columns:
+            work["_dt"] = pd.to_datetime(work[date_col], errors="coerce")
+        elif "date_only" in work.columns:
+            work["_dt"] = pd.to_datetime(work["date_only"], errors="coerce")
+        else:
+            return None
+    end = pd.Timestamp(date_str)
+    sub = work.loc[work["_dt"] <= end].sort_values("_dt")
+    return sub if not sub.empty else None
+
+
+def _criterion_name_from_sell_reason(reason: str) -> str:
+    if not reason:
+        return "卖出执行"
+    if "PE分位" in reason or "全指PE" in reason:
+        return "PE分位清仓卖出"
+    if "极端估值" in reason:
+        return "PE分位清仓卖出"
+    if "估值分层" in reason or "分层止盈" in reason:
+        return "分层止盈卖出"
+    if "回撤" in reason or "A后" in reason:
+        return "移动止盈全部卖出"
+    if "转弱" in reason:
+        return "估值转弱止盈全部卖出"
+    return "卖出执行"
+
+
+def _replay_chart_sell_reason(
+    code,
+    panel,
+    kind,
+    date_str,
+    *,
+    start_date,
+    end_date,
+    amounts,
+    buy_fn,
+    date_col="date",
+    price_col="close",
+):
+    """与 simulate_trades_trailing 同口径回放，取目标卖出日的 valuation reason。"""
+    from config.buy_amount import get_chart_buy_amount
+    from sell_trailing import _normalize_sell_result
+    from backtest_trade_signals import _resolve_buy_amount
+
+    target = str(date_str)[:10]
+    amt = get_chart_buy_amount(code, amounts)
+    if amt is None or amt <= 0:
+        return None
+
+    valuation_sell_fn = None
+    if kind == "cn_broad":
+        from config.backtest_risk import (
+            cn_broad_any_sell_enabled,
+            cn_broad_sell_enabled,
+        )
+        from backtest_trade_signals import _cn_broad_trailing_cfg
+
+        if not cn_broad_any_sell_enabled(code) or not _cn_broad_trailing_cfg(code):
+            return None
+        if cn_broad_sell_enabled(code):
+            from cn_broad_signal import cn_broad_valuation_sell_fn
+
+            valuation_sell_fn = lambda r, c=code: cn_broad_valuation_sell_fn(c, r)
+    elif kind == "cyb":
+        from config.cyb import CYB_SELL_ENABLED
+        from backtest_trade_signals import _cyb_trailing_cfg
+
+        if not CYB_SELL_ENABLED or not _cyb_trailing_cfg():
+            return None
+        from cyb_signal import cyb_valuation_sell_fn
+
+        valuation_sell_fn = cyb_valuation_sell_fn
+    else:
+        return None
+
+    from backtest_trade_signals import (
+        _cooldown_buy_fn,
+        _filter_panel,
+        _resolve_trade_amount,
+    )
+
+    sim_amt = _resolve_trade_amount(
+        code, amt, amounts, panel, start_date, end_date, buy_fn, date_col
+    )
+    if not sim_amt:
+        return None
+    sample = _filter_panel(panel, start_date, end_date, date_col=date_col)
+    if sample.empty:
+        return None
+    val_col = price_col if price_col in sample.columns else "close"
+    if val_col not in sample.columns:
+        val_col = "close"
+    buy_fn = _cooldown_buy_fn(
+        panel,
+        buy_fn,
+        code,
+        start_date,
+        end_date,
+        date_col=date_col,
+        price_col=val_col,
+    )
+    cols = sample.columns.tolist()
+
+    def _clear_tracker(row):
+        valuation_sell_fn(
+            {
+                **row,
+                "recent_signal_buy_avg": 0.0,
+                "peak_since_last_buy": 0.0,
+                "cost_basis": 0.0,
+                "peak_price": 0.0,
+            }
+        )
+
+    units = 0.0
+    cost_basis = 0.0
+    peak_since_buy = 0.0
+    last_buy_dt = None
+    sold_since_buy = False
+
+    for tup in sample.itertuples(index=False, name=None):
+        row = dict(zip(cols, tup))
+        price = float(row[val_col])
+        dt = row["_dt"]
+        day = dt.strftime("%Y-%m-%d")
+        is_buy = buy_fn(row) if buy_fn else False
+        can_sell = units > 0 and not sold_since_buy
+        if units > 0:
+            peak_since_buy = max(peak_since_buy, price)
+        avg_cost = cost_basis / units if units > 0 else None
+        val_cost = avg_cost if can_sell and avg_cost is not None else 0.0
+        val_peak = peak_since_buy if can_sell else 0.0
+        val_row = {
+            **row,
+            "recent_signal_buy_avg": val_cost,
+            "peak_since_last_buy": val_peak,
+            "cost_basis": val_cost,
+            "peak_price": val_peak,
+        }
+        sell_raw = valuation_sell_fn(val_row)
+        val_is_sell, val_fraction = _normalize_sell_result(sell_raw)
+        reason = sell_raw.get("reason") if isinstance(sell_raw, dict) else None
+
+        is_sell = False
+        if can_sell and valuation_sell_fn is not None and val_is_sell:
+            is_sell = val_is_sell
+
+        buy_amount = _resolve_buy_amount(sim_amt, row) if is_buy else 0.0
+        if is_buy and buy_amount > 0:
+            new_units = buy_amount / price
+            units += new_units
+            cost_basis += buy_amount
+            last_buy_dt = dt
+            peak_since_buy = price
+            sold_since_buy = False
+        elif is_sell and units > 0:
+            if day[:10] == target:
+                return reason or "回测在该日标记卖出"
+            units = 0.0
+            cost_basis = 0.0
+            peak_since_buy = 0.0
+            sold_since_buy = True
+            _clear_tracker(row)
+    return None
+
+
+def _sell_criteria_rows_for_chart_sell_day(
+    code,
+    panel,
+    kind,
+    date_str,
+    *,
+    date_col="date",
+    historical_growth=None,
+    start_date=None,
+    end_date=None,
+    amounts=None,
+    buy_fn=None,
+):
+    """与图表 sell 列对齐：优先回放引擎，再回退静态评估。"""
+    if start_date and amounts is not None and buy_fn is not None:
+        replay_reason = _replay_chart_sell_reason(
+            code,
+            panel,
+            kind,
+            date_str,
+            start_date=start_date,
+            end_date=end_date,
+            amounts=amounts,
+            buy_fn=buy_fn,
+            date_col=date_col,
+        )
+        if replay_reason:
+            hist = _panel_through_date(panel, date_str, date_col)
+            last_row = hist.iloc[-1] if hist is not None and not hist.empty else None
+            snap = (
+                _daily_criteria_snapshot(last_row, code, kind, historical_growth)
+                if last_row is not None
+                else {}
+            )
+            if kind == "cn_broad":
+                from config.cn_broad import get_cn_broad_signal_config
+                from cn_broad_signal import _cn_broad_momentum_tracker
+                from config import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
+                from sell_criteria_display import (
+                    momentum_sell_criteria_rows,
+                    pe_clear_sell_criteria_rows,
+                )
+
+                cfg = get_cn_broad_signal_config(code)
+                if cfg.get("sell_momentum_confirm_enabled") and "转弱" in replay_reason:
+                    snap_streak = None
+                    if hist is not None and "pe_percentile" in hist.columns:
+                        from cn_broad_data import _recent_pe_confirm_streak
+
+                        snap_streak = _recent_pe_confirm_streak(
+                            hist,
+                            cfg["sell_momentum_trim_pe_pct"],
+                            cfg["sell_momentum_confirm_days"],
+                        )
+                    snap = {**snap, "pe_confirm_streak": snap_streak, "code": code}
+                    fake_result = {"is_sell": True, "reason": replay_reason}
+                    rows = momentum_sell_criteria_rows(snap, fake_result, cfg)
+                    if rows:
+                        return rows
+            if kind == "cyb":
+                from config import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
+                from sell_criteria_display import pe_clear_sell_criteria_rows
+
+                rows = pe_clear_sell_criteria_rows(
+                    snap,
+                    threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
+                    enabled=DUAL_PE_CLEAR_SELL_ENABLED,
+                )
+                if rows and any(r.get("passed") for r in rows):
+                    return rows
+            name = _criterion_name_from_sell_reason(replay_reason)
+            return [make_criterion(name, True, replay_reason, applicable=True)]
+
+    hist = _panel_through_date(panel, date_str, date_col)
+    if hist is None or hist.empty:
+        return [
+            make_criterion(
+                "卖出执行", True, "回测在该日标记卖出", applicable=True
+            )
+        ]
+    last_row = hist.iloc[-1]
+    snap = _daily_criteria_snapshot(
+        last_row, code, kind, historical_growth
+    )
+    if kind == "cn_broad":
+        from config.cn_broad import get_cn_broad_signal_config
+        from cn_broad_signal import cn_broad_valuation_sell_fn
+
+        cfg = get_cn_broad_signal_config(code)
+        if cfg.get("sell_momentum_confirm_enabled"):
+            buy_col = "_chart_buy_tmp"
+            hist = hist.copy()
+            hist[buy_col] = vectorized_cn_broad_buy_mask(hist, code)
+            from cn_broad_signal import evaluate_cn_broad_sell_from_panel
+
+            decision = evaluate_cn_broad_sell_from_panel(
+                code, hist, buy_col, cfg=cfg
+            )
+            if decision.get("is_sell") and decision.get("reason"):
+                from sell_criteria_display import momentum_sell_criteria_rows
+
+                snap_row = {**snap, "code": code}
+                if "pe_confirm_streak" not in snap_row and "pe_percentile" in hist.columns:
+                    from cn_broad_data import _recent_pe_confirm_streak
+
+                    snap_row["pe_confirm_streak"] = _recent_pe_confirm_streak(
+                        hist,
+                        cfg["sell_momentum_trim_pe_pct"],
+                        cfg["sell_momentum_confirm_days"],
+                    )
+                rows = momentum_sell_criteria_rows(
+                    snap_row,
+                    {"is_sell": True, "reason": decision["reason"]},
+                    cfg,
+                )
+                if rows:
+                    return rows
+                return [
+                    make_criterion(
+                        "估值转弱止盈全部卖出",
+                        True,
+                        decision["reason"],
+                        applicable=True,
+                    )
+                ]
+        sell_raw = cn_broad_valuation_sell_fn(code, snap)
+        if isinstance(sell_raw, dict) and sell_raw.get("is_sell") and sell_raw.get(
+            "reason"
+        ):
+            from config import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
+            from sell_criteria_display import (
+                momentum_sell_criteria_rows,
+                pe_clear_sell_criteria_rows,
+            )
+
+            reason = sell_raw["reason"]
+            if cfg.get("sell_momentum_confirm_enabled"):
+                snap_row = {**snap, "code": code}
+                if "pe_confirm_streak" not in snap_row and "pe_percentile" in hist.columns:
+                    from cn_broad_data import _recent_pe_confirm_streak
+
+                    snap_row["pe_confirm_streak"] = _recent_pe_confirm_streak(
+                        hist,
+                        cfg["sell_momentum_trim_pe_pct"],
+                        cfg["sell_momentum_confirm_days"],
+                    )
+                rows = momentum_sell_criteria_rows(
+                    snap_row, sell_raw, cfg
+                )
+                if rows:
+                    return rows
+            if "PE分位" in reason or "全指PE" in reason:
+                rows = pe_clear_sell_criteria_rows(
+                    snap,
+                    threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
+                    enabled=DUAL_PE_CLEAR_SELL_ENABLED,
+                )
+                if rows:
+                    return rows
+            name = _criterion_name_from_sell_reason(reason)
+            return [make_criterion(name, True, reason, applicable=True)]
+        sell_eval = evaluate_cn_broad_sell(snap)
+        if sell_eval.get("is_sell") and sell_eval.get("sell_criteria"):
+            return sell_eval["sell_criteria"]
+        return [
+            make_criterion(
+                "卖出执行",
+                True,
+                sell_eval.get("sell_summary") or "回测在该日标记卖出",
+                applicable=True,
+            )
+        ]
+    if kind == "cyb":
+        from config import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
+        from sell_criteria_display import pe_clear_sell_criteria_rows
+
+        is_s, reasons = cyb_valuation_sell_decision(snap)
+        if reasons:
+            reason_text = "；".join(reasons)
+            if "PE分位" in reason_text or "全指PE" in reason_text:
+                rows = pe_clear_sell_criteria_rows(
+                    snap,
+                    threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
+                    enabled=DUAL_PE_CLEAR_SELL_ENABLED,
+                )
+                if rows and any(r.get("passed") for r in rows):
+                    return rows
+            return [
+                make_criterion(
+                    "波段卖出触发",
+                    True,
+                    reason_text,
+                    applicable=True,
+                )
+            ]
+        ev = evaluate_cyb_signal(snap)
+        if ev.get("is_sell"):
+            return ev["criteria"]
+    return [
+        make_criterion(
+            "卖出执行", True, "回测在该日标记卖出", applicable=True
+        )
+    ]
+
+
+def patch_sell_day_cond_json_in_table(
+    table,
+    code,
+    panel,
+    kind,
+    *,
+    date_col="date",
+    historical_growth=None,
+    start_date=None,
+    end_date=None,
+    amounts=None,
+    buy_fn=None,
+):
+    """卖出日行 cond_json 覆盖为卖出 criteria（与图表 sell 列一致）。"""
+    import json
+
+    if table is None or table.empty or "sell" not in table.columns:
+        return table
+    if "cond_json" not in table.columns:
+        return table
+    out = table.copy()
+    for idx, row in out.iterrows():
+        if row.get("sell") != "卖出":
+            continue
+        date_str = str(row["date"])
+        try:
+            criteria = _sell_criteria_rows_for_chart_sell_day(
+                code,
+                panel,
+                kind,
+                date_str,
+                date_col=date_col,
+                historical_growth=historical_growth,
+                start_date=start_date,
+                end_date=end_date,
+                amounts=amounts,
+                buy_fn=buy_fn,
+            )
+        except Exception:
+            continue
+        out.at[idx, "cond_json"] = json.dumps(
+            _criteria_to_rows(criteria), ensure_ascii=False
+        )
     return out
 
 

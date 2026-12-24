@@ -148,12 +148,14 @@ def rebuy_allowed_after_take_profit(
 def _normalize_sell_result(result):
     """把卖点函数返回值归一化为 ``(is_sell, fraction)``。
 
-    bool -> (b, 1.0)；dict -> (is_sell, fraction)；None -> (False, 0.0)。
+    卖出即全部清仓：bool -> (b, 1.0)；dict -> (is_sell, 1.0 if is_sell else 0.0)；
+    None -> (False, 0.0)。
     """
     if result is None:
         return False, 0.0
     if isinstance(result, dict):
-        return bool(result.get("is_sell")), float(result.get("fraction") or 0.0)
+        is_sell = bool(result.get("is_sell"))
+        return is_sell, 1.0 if is_sell else float(result.get("fraction") or 0.0)
     return bool(result), 1.0 if result else 0.0
 
 
@@ -169,7 +171,7 @@ def simulate_trades_trailing(
     valuation_price_col=None,
     index_code=None,
 ):
-    """按日模拟买入；卖出支持移动止盈（优先）+ 可选估值卖点。"""
+    """按日模拟买入；卖出支持移动止盈（优先）+ 可选估值卖点，触发即全部清仓。"""
     from backtest_trade_signals import (
         _cooldown_buy_fn,
         _filter_panel,
@@ -213,7 +215,6 @@ def simulate_trades_trailing(
 
     trail = trailing_cfg or {}
     use_trailing = trail.get("trailing_drawdown_pct") is not None
-    stages = trail.get("stages") or []
     stages_triggered: set[float] = set()
     rebuy_max_gain = trail.get("rebuy_max_gain_pct")
     if rebuy_max_gain is None:
@@ -225,7 +226,7 @@ def simulate_trades_trailing(
         from config import SELL_REBUY_GATE_ENABLED
 
         rebuy_gate = SELL_REBUY_GATE_ENABLED
-    first_stage_gain = float(stages[0]["gain_pct"]) if stages else 0.50
+    first_stage_gain = 0.50
 
     from backtest_metrics import CapitalTracker
 
@@ -244,10 +245,7 @@ def simulate_trades_trailing(
             peak_since_buy = max(peak_since_buy, price)
 
         is_sell = False
-        partial_sell_units = 0.0
         avg_cost = cost_basis / units if units > 0 else None
-        val_is_sell = False
-        val_fraction = 0.0
         if valuation_sell_fn is not None:
             # 极值 tracker 依赖持仓成本/峰值；面板行无这些列，注入引擎内部口径。
             # 空仓或卖出后未复买时传 cost=0 迫使 tracker 清除该 code 的 stage 状态，
@@ -261,50 +259,25 @@ def simulate_trades_trailing(
                 "cost_basis": val_cost,
                 "peak_price": val_peak,
             }
-            val_is_sell, val_fraction = _normalize_sell_result(
+            val_is_sell, _ = _normalize_sell_result(
                 valuation_sell_fn(val_row)
             )
 
         if can_sell:
             days_since = (dt - last_buy_dt).days if last_buy_dt is not None else None
-            gain = (price - avg_cost) / avg_cost if avg_cost and avg_cost > 0 else None
 
             if valuation_sell_fn is not None:
-                if val_is_sell:
-                    if val_fraction >= 1.0:
-                        is_sell = True
-                    elif val_fraction > 0:
-                        partial_sell_units = min(units, units * val_fraction)
-                        if units - partial_sell_units <= 1e-9:
-                            partial_sell_units = units
-            else:
-                for stage in stages:
-                    stage_key = float(stage["gain_pct"])
-                    if stage_key in stages_triggered:
-                        continue
-                    if gain is None or gain < stage_key:
-                        continue
-                    if min_hold_days := trail.get("min_hold_days"):
-                        if days_since is not None and days_since < min_hold_days:
-                            continue
-                    target = initial_units_at_position * float(
-                        stage["fraction_of_initial"]
-                    )
-                    partial_sell_units = min(units, target)
-                    if partial_sell_units > 0:
-                        stages_triggered.add(stage_key)
-                        break
-
-                if partial_sell_units <= 0 and use_trailing and avg_cost is not None:
-                    is_sell = trailing_sell_hit(
-                        close=price,
-                        cost_basis=avg_cost,
-                        peak_price=peak_since_buy,
-                        min_unrealized_gain_pct=trail.get("min_unrealized_gain_pct"),
-                        trailing_drawdown_pct=trail.get("trailing_drawdown_pct"),
-                        min_hold_days=trail.get("min_hold_days"),
-                        days_since_buy=days_since,
-                    )
+                is_sell = val_is_sell
+            elif use_trailing and avg_cost is not None:
+                is_sell = trailing_sell_hit(
+                    close=price,
+                    cost_basis=avg_cost,
+                    peak_price=peak_since_buy,
+                    min_unrealized_gain_pct=trail.get("min_unrealized_gain_pct"),
+                    trailing_drawdown_pct=trail.get("trailing_drawdown_pct"),
+                    min_hold_days=trail.get("min_hold_days"),
+                    days_since_buy=days_since,
+                )
 
         if is_buy and units > 0 and avg_cost is not None:
             if not rebuy_allowed_after_take_profit(
@@ -334,32 +307,6 @@ def simulate_trades_trailing(
             peak_since_buy = price
             trade_capital.record_buy(dt, buy_amount)
             sold_since_buy = False
-        elif partial_sell_units > 0 and units > 0:
-            sold = partial_sell_units
-            proceeds = sold * price
-            total_sold += proceeds
-            trade_capital.record_sell(dt, proceeds)
-            cost_basis *= 1.0 - sold / units
-            units -= sold
-            sell_count += 1
-            sell_dates.append(day)
-            sold_since_buy = True
-            if valuation_sell_fn is not None:
-                # 立即清空 tracker 状态，等待下一次真实买入后再评估。
-                valuation_sell_fn(
-                    {
-                        **row,
-                        "recent_signal_buy_avg": 0.0,
-                        "peak_since_last_buy": 0.0,
-                        "cost_basis": 0.0,
-                        "peak_price": 0.0,
-                    }
-                )
-            if units <= 0:
-                cost_basis = 0.0
-                peak_since_buy = 0.0
-                initial_units_at_position = 0.0
-                stages_triggered.clear()
         elif is_sell and units > 0:
             proceeds = units * price
             total_sold += proceeds
@@ -453,9 +400,9 @@ def pe_clear_sell_hit(market_pct, self_pct, threshold_pct, enabled):
 
 
 class ExtremeSellTracker:
-    """双创分层极值止盈：估值+浮盈卖一半，极端估值或 A 后回撤清仓。
+    """双创极值止盈：估值分位 + 浮盈达标即全部清仓（无分批止盈）。
 
-    返回 ``{"is_sell": bool, "fraction": float, "reason": str|None}``。
+    返回 ``{"is_sell": bool, "fraction": 1.0, "reason": str|None}``。
     同一行重复求值返回缓存结果，避免回测与面板重复推进状态。
     """
 
@@ -493,7 +440,7 @@ class ExtremeSellTracker:
             return empty
         key = (close, cost, pe, peak)
         state = self._states.setdefault(
-            code, {"stage": 0, "peak_after_a": None, "last_key": None, "last": empty}
+            code, {"last_key": None, "last": empty}
         )
         if state["last_key"] == key:
             return state["last"]
@@ -516,27 +463,11 @@ class ExtremeSellTracker:
             if pe_val is not None and pe_val != pe_val:
                 pe_val = None
 
-        if state["stage"] == 1 and state["peak_after_a"] is not None:
-            state["peak_after_a"] = max(state["peak_after_a"], close)
-
-        if (pe_val is not None and pe_val >= self.pe_clear_pct
+        if (pe_val is not None and pe_val >= self.pe_split_pct
                 and gain >= self.gain_min_pct):
             self._states.pop(code, None)
-            return finish({"is_sell": True, "fraction": 1.0, "reason": "极端估值清仓"})
-        if state["stage"] == 0:
-            if (pe_val is not None and pe_val >= self.pe_split_pct
-                    and gain >= self.gain_min_pct):
-                state["stage"] = 1
-                state["peak_after_a"] = close
-                return finish({"is_sell": True, "fraction": 0.5,
-                               "reason": "估值分层止盈50%"})
-        else:
-            if (state["peak_after_a"] is not None and state["peak_after_a"] > 0
-                    and (state["peak_after_a"] - close) / state["peak_after_a"]
-                    >= self.trail_drawdown_pct):
-                self._states.pop(code, None)
-                return finish({"is_sell": True, "fraction": 1.0,
-                               "reason": "A后高点回撤15%清仓"})
+            return finish({"is_sell": True, "fraction": 1.0,
+                           "reason": "极端估值清仓"})
         return finish(empty)
 
     def reset(self, code=None):

@@ -122,7 +122,7 @@
       });
       out.passed = true;
       out.detail = '当前回撤 ' + (belowAddon * 100).toFixed(1) +
-        '%；>20%→2倍、>30%→3倍（严格大于）；当前 ' + multAddon + '倍';
+        '%；>20%起每多跌10%加1倍（严格大于）；当前 ' + multAddon + '倍';
     }
     return out;
   }

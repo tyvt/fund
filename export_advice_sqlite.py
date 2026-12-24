@@ -74,16 +74,17 @@ def _config_payload() -> dict:
                 get_dividend_signal_config(code).get("buy_max_above_low_pct")
             ),
         }
-    kc = get_cn_broad_signal_config("000688")
-    cfg["cn_broad"]["000688"] = {
-        k: _num(v)
-        for k, v in kc.items()
-        if isinstance(v, (int, float)) and not isinstance(v, bool)
-    }
-    # 双创回撤加码阶梯下发前端，供实时金额重算按同一口径乘倍数
-    cfg["cn_broad"]["000688"]["addon_ladder"] = [
-        [_num(t), _num(m)] for t, m in (get_addon_ladder("000688") or [])
-    ]
+    for code in ("000688", "399330"):
+        kc = get_cn_broad_signal_config(code)
+        cfg["cn_broad"][code] = {
+            k: _num(v)
+            for k, v in kc.items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        }
+        # 回撤加码阶梯下发前端，供实时金额重算按同一口径乘倍数
+        cfg["cn_broad"][code]["addon_ladder"] = [
+            [_num(t), _num(m)] for t, m in (get_addon_ladder(code) or [])
+        ]
     try:
         from config import CYB_BUY_MAX_ABOVE_LOW_PCT, CYB_BUY_PEG_HIST_MAX, CYB_BUY_MARKET_PE_PCT_MAX
 

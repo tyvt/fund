@@ -11,6 +11,7 @@ from config import (
     cn_broad_any_sell_enabled,
     cn_broad_trailing_sell_enabled,
     get_cn_broad_signal_config,
+    get_addon_ladder,
 )
 from drop_to_buy import (
     cn_broad_drop_to_buy,
@@ -137,47 +138,22 @@ class CnBroadMomentumSellTracker:
             weak = True
 
         confirmed = streak >= self.confirm_days
-        # 优先级：首档分批（stage0）> 极端估值全清（stage1）> 分批后估值守卫回撤全清
-        if (
-            state["stage"] == 0
-            and pe is not None
-            and pe >= self.trim_pe_pct
-            and weak
-            and confirmed
-        ):
-            state["stage"] = 1
-            return finish(
-                {
-                    "is_sell": True,
-                    "fraction": 1 / 3,
-                    "reason": "自身PE分位≥90且转弱连续3日确认，卖出1/3",
-                }
-            )
-        if pe is not None and pe >= self.clear_pe_pct and weak and confirmed:
+        # 估值+转弱确认后一次性清仓（图表卖点=全部卖出，不做 1/3 分批）
+        if pe is not None and pe >= self.trim_pe_pct and weak and confirmed:
             state["stage"] = 0
             state["streak"] = 0
+            tier = (
+                f"≥{self.clear_pe_pct:.0f}%"
+                if pe >= self.clear_pe_pct
+                else f"≥{self.trim_pe_pct:.0f}%"
+            )
             return finish(
                 {
                     "is_sell": True,
                     "fraction": 1.0,
-                    "reason": "自身PE分位≥95且转弱连续3日确认，清仓",
-                }
-            )
-        if (
-            state["stage"] == 1
-            and pe is not None
-            and pe >= self.trail_floor_pe_pct
-            and peak is not None
-            and peak > 0
-            and close / peak - 1 <= -self.trail_drawdown_pct
-        ):
-            state["stage"] = 0
-            state["streak"] = 0
-            return finish(
-                {
-                    "is_sell": True,
-                    "fraction": 1.0,
-                    "reason": "分批后PE≥80且自买入峰值回撤≥12.5%，清仓",
+                    "reason": (
+                        f"自身PE分位{tier}且转弱连续{self.confirm_days}日确认，清仓"
+                    ),
                 }
             )
         return finish(empty)
@@ -234,7 +210,7 @@ def cn_broad_valuation_sell_fn(index_code, snapshot):
 
 
 def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
-    """高波动指数的分指数移动止盈：参数与回测口径同源，不走估值清仓/分档卖出。"""
+    """高波动指数的分指数移动止盈：参数与回测口径同源，触发即全部卖出。"""
     from sell_trailing import trailing_sell_hit
 
     min_gain = cfg["sell_min_unrealized_gain_pct"]
@@ -249,12 +225,12 @@ def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
         min_hold_days=hold,
         days_since_buy=snapshot.get("days_since_last_buy"),
     )
-    reason = f"浮盈≥{min_gain:.0%}后自峰值回撤≥{dd:.0%}，移动止盈"
+    reason = f"浮盈≥{min_gain:.0%}后自峰值回撤≥{dd:.0%}，移动止盈全部卖出"
     return {
         "is_sell": bool(is_sell),
         "sell_criteria": [
             make_criterion(
-                "移动止盈卖出",
+                "移动止盈全部卖出",
                 bool(is_sell),
                 reason if is_sell else "浮盈/回撤未达移动止盈",
                 "未达移动止盈条件",
@@ -286,7 +262,7 @@ def evaluate_cn_broad_sell(snapshot):
             "is_sell": is_sell,
             "sell_criteria": [
                 make_criterion(
-                    "估值转弱分层止盈卖出",
+                    "估值转弱止盈全部卖出",
                     is_sell,
                     reason if is_sell else "估值/转弱未达分层止盈",
                     "未达分层止盈条件",
@@ -297,28 +273,25 @@ def evaluate_cn_broad_sell(snapshot):
         }
     from sell_trailing import trailing_sell_hit
 
-    index_code = snapshot.get("code")
-    if not cn_broad_sell_enabled(index_code):
-        return {
-            "is_sell": False,
-            "sell_criteria": [],
-            "sell_summary": None,
-        }
-
     cfg = get_cn_broad_signal_config(index_code)
     if cfg.get("sell_momentum_confirm_enabled"):
+        from sell_criteria_display import momentum_sell_criteria_rows
+
         result = _cn_broad_momentum_tracker(index_code, cfg)(snapshot)
         is_sell = bool(result["is_sell"])
         reason = result["reason"] or "自身PE分位+转弱连续确认未达止盈"
-        sell_criteria = [
-            make_criterion(
-                "估值转弱分层止盈卖出",
-                is_sell,
-                reason if is_sell else "估值/转弱未达分层止盈",
-                "未达分层止盈条件",
-                applicable=True,
-            )
-        ]
+        if is_sell:
+            sell_criteria = momentum_sell_criteria_rows(snapshot, result, cfg)
+        else:
+            sell_criteria = [
+                make_criterion(
+                    "估值转弱止盈全部卖出",
+                    False,
+                    "估值/转弱未达分层止盈",
+                    "未达分层止盈条件",
+                    applicable=True,
+                )
+            ]
         return {
             "is_sell": is_sell,
             "sell_criteria": sell_criteria,
@@ -332,7 +305,13 @@ def evaluate_cn_broad_sell(snapshot):
         DUAL_PE_CLEAR_SELL_ENABLED,
     )
     if pe_hit:
-        sell_criteria = [
+        from sell_criteria_display import pe_clear_sell_criteria_rows
+
+        sell_criteria = pe_clear_sell_criteria_rows(
+            snapshot,
+            threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
+            enabled=DUAL_PE_CLEAR_SELL_ENABLED,
+        ) or [
             make_criterion(
                 "PE分位清仓卖出",
                 True,
@@ -377,7 +356,7 @@ def evaluate_cn_broad_sell(snapshot):
     reason = "浮盈≥50%后自峰值回撤≥15%，移动止盈"
     sell_criteria = [
         make_criterion(
-            "移动止盈卖出",
+            "移动止盈全部卖出",
             bool(is_sell),
             reason if is_sell else "浮盈/回撤未达移动止盈",
             "未达移动止盈条件",
@@ -501,9 +480,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
     total = len(applicable)
-    # 回撤加码仅展示，不参与评分/买入判定；双创 >20% 起每多跌 10% 加 1 倍。
+    # 回撤加码仅展示，不参与评分/买入判定；有阶梯的指数 >20% 起每多跌 10% 加 1 倍。
     # 插在 total 计算之后，避免改变 need/base_buy/is_buy。
-    if snapshot.get("code") in ("399006", "000688"):
+    if get_addon_ladder(snapshot.get("code")) is not None:
         from valuation_trend_sell import (
             ADDON_RULE_TEXT,
             drawdown_amount_multiplier,
@@ -543,10 +522,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         from config import SELL_REBUY_GATE_ENABLED, SELL_REBUY_MAX_GAIN_PCT
         from sell_trailing import rebuy_allowed_after_take_profit
 
-        stages = cfg.get("sell_stages") or []
-        first_stage = float(stages[0]["gain_pct"]) if stages else float(
-            cfg.get("sell_min_unrealized_gain_pct") or 0.50
-        )
+        first_stage = 0.50
         if not rebuy_allowed_after_take_profit(
             close=snapshot.get("close"),
             cost_basis=snapshot.get("recent_signal_buy_avg"),

@@ -230,9 +230,9 @@ def format_backtest_amount_note(amounts):
     )
     from config import get_addon_ladder
 
-    if get_addon_ladder("399006"):
+    if get_addon_ladder("399330"):
         change_suffix += (
-            " + 双创回撤加码（近252日高点回撤>20%→2倍、>30%→3倍，严格大于）"
+            " + 回撤加码（近252日高点回撤>20%起每多跌10%加1倍，严格大于）"
         )
     if amounts.get("unified"):
         return f"每次买入 **{amounts['cn_broad']:.0f}** 元{change_suffix}"

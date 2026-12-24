@@ -933,11 +933,15 @@ def test_build_advice_by_date_sell_signal_and_metrics():
 
 
 def test_sell_metrics_from_conditions_fallback():
-    """卖出日无命名指标行时降级为卖出触发占位。"""
+    """卖出日无条件行时降级为卖出触发占位，并附全仓卖出口径。"""
     conds = [{"name": "PE 分位", "passed": True, "detail": "x"}]
     rows = _sell_metrics_from_conditions(conds, is_sell=True)
-    assert len(rows) == 1
-    assert rows[0]["name"] == "卖出触发"
+    assert [r["name"] for r in rows] == ["PE 分位", "卖出比例"]
+    assert rows[1]["detail"] == "100% 全部清仓（无分批止盈）"
+
+    rows2 = _sell_metrics_from_conditions([], is_sell=True)
+    assert rows2[0]["name"] == "卖出触发"
+    assert rows2[1]["name"] == "卖出比例"
 
 
 def test_render_html_advice_tooltip_hooks_by_date():
@@ -955,8 +959,9 @@ def test_render_html_advice_tooltip_hooks_by_date():
     assert "chartDaySelection" in html
     assert "onSelectDay: function (date)" in html
     assert "dates: filtered.dates," in html
-    assert "advice-sell-title" in html
-    assert "—— 卖出指标 ——" in html
+    assert "—— 卖出指标 ——" not in html
+    assert "<p class=\"advice-sell-title\">" not in html
+    assert "card.isSell" in html or "card.sellMetrics" in html
     assert "if (isChartDaySelected()) return;" in html
     assert "AE.getCurrentCard" not in html
     # 首两行日期+点位，涨跌幅与逐行条件保留
@@ -998,6 +1003,7 @@ def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
     assert "this.tipSignal.textContent = badge;" in html
     for code in ("399006", "000688", "000300"):
         assert f'"{code}": {{' in html
+
 
 def test_save_backtest_html_rebuilds_stale_advice_basis(monkeypatch, tmp_path):
     """旧建议区块 basis 与图表代码不一致时重建内联基准，避免切换指数卡片回退。"""

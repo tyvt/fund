@@ -23,14 +23,14 @@ def _panel(closes, buy_flags=None):
 
 
 def test_engine_no_sell_without_new_buy_after_partial_sell():
-    # 只在第 1 天买入；估值卖出函数此后持续返回 1/3 分批卖，不应连续每天记卖点
+    # 只在第 1 天买入；估值卖出函数此后持续返回清仓，不应连续每天记卖点
     panel = _panel([100.0] * 6, [True, False, False, False, False, False])
     calls = []
 
     def sell_fn(row):
         calls.append(row["cost_basis"])
         if row["cost_basis"] > 0:
-            return {"is_sell": True, "fraction": 1 / 3, "reason": "test"}
+            return {"is_sell": True, "fraction": 1.0, "reason": "test"}
         return {"is_sell": False, "fraction": 0.0, "reason": None}
 
     stats = simulate_trades_trailing(
@@ -41,10 +41,10 @@ def test_engine_no_sell_without_new_buy_after_partial_sell():
         valuation_sell_fn=sell_fn,
         trailing_cfg={"trailing_drawdown_pct": None, "stages": []},
     )
-    # 仅第 2 天一次 1/3 卖出；无新买入则后续不再有任何卖点
+    # 仅第 2 天一次清仓卖出；无新买入则后续不再有任何卖点
     assert stats["sell_count"] == 1
     assert stats["sell_dates"] == ["2026-01-02"]
-    assert stats["final_units"] > 0
+    assert stats["final_units"] == 0
     assert calls == [0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
 
@@ -67,5 +67,5 @@ def test_snapshot_sell_eval_override():
     out = evaluate_cn_broad_sell(snap)
     assert out["is_sell"] is True
     assert out["sell_summary"] == "触发卖出: gate"
-    assert out["sell_criteria"][0]["name"] == "估值转弱分层止盈卖出"
+    assert out["sell_criteria"][0]["name"] == "估值转弱止盈全部卖出"
     assert out["sell_criteria"][0]["passed"] is True
