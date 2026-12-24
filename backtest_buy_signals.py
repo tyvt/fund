@@ -601,49 +601,29 @@ def _criteria_to_rows(criteria):
 
 
 def _dividend_daily_criteria(row, code, snap):
-    """红利 evaluator 仅 bool：逐条件 passed/detail 从 panel 行指标与门槛自组。"""
-    from config import format_dividend_gate_pct
-    from dividend_data import describe_dividend_b_gate, get_dividend_signal_config, is_buy_signal_row
-    from signal_format import make_criterion
+    """红利 evaluator 仅 bool：逐条件 passed/detail 与面板共用 B 闸构造源。"""
+    from dividend_data import (
+        build_dividend_b_criteria,
+        describe_dividend_b_gate,
+        get_dividend_signal_config,
+    )
 
     sp = snap.get("spread_percentile")
     pe_pct = snap.get("pe_percentile")
-    pbh = snap.get("pct_below_high")
 
     def _valid(v):
         return v is not None and not pd.isna(v)
 
-    def _pct(v):
-        return f"{float(v) * 100:.1f}%" if _valid(v) and abs(float(v)) <= 1.5 else (
-            f"{float(v):.1f}%" if _valid(v) else "—"
-        )
-
     gate = describe_dividend_b_gate(code)
     if gate["mode"] == "B":
-        floor = gate["spread_floor"]
-        ceil = gate["pe_ceil"]
-        dd_floor = gate["pct_below_high_floor"]
-        return [
-            make_criterion(
-                "股债利差分位",
-                _valid(sp) and float(sp) >= floor,
-                f"{float(sp):.1f}%（需≥{floor:g}%）" if _valid(sp) else "—",
-            ),
-            make_criterion(
-                "PE分位",
-                _valid(pe_pct) and float(pe_pct) <= ceil,
-                f"{float(pe_pct):.1f}%（需≤{ceil:g}%）" if _valid(pe_pct) else "—",
-            ),
-            make_criterion(
-                "近252日回撤",
-                _valid(pbh) and float(pbh) >= dd_floor,
-                (
-                    f"{_pct(pbh)}（需≥{format_dividend_gate_pct(dd_floor)}）"
-                    if _valid(pbh)
-                    else "—"
-                ),
-            ),
-        ]
+        return build_dividend_b_criteria(
+            code,
+            sp,
+            pe_pct,
+            snap.get("pb_percentile"),
+            snap.get("pct_below_high"),
+            include_fail_reason=False,
+        )
     cfg = get_dividend_signal_config(code)
     sp_min = cfg["buy_spread_percentile_min"]
     pe_max = cfg["buy_pe_percentile_max"]

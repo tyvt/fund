@@ -384,6 +384,67 @@ def is_buy_signal_row(row, index_code):
     )
 
 
+def build_dividend_b_criteria(
+    index_code, spread_pct, pe_pct, pb_pct, pct_below_high, *, include_fail_reason=True
+):
+    """红利 B 闸四条条件的唯一构造源：当日面板与逐日回测快照必须共用。"""
+    from config import format_dividend_gate_pct
+    from signal_format import make_criterion, pct_text
+
+    gate = describe_dividend_b_gate(index_code)
+
+    def _valid(v):
+        return v is not None and not pd.isna(v)
+
+    reasons = (
+        ("股债利差分位低于闸门下限", "PE分位高于闸门上限",
+         "PB分位高于闸门上限", "距252日高点回撤不足")
+        if include_fail_reason else (None, None, None, None)
+    )
+    return [
+        make_criterion(
+            "股债利差分位",
+            _valid(spread_pct) and float(spread_pct) >= gate["spread_floor"],
+            (
+                f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%）"
+                if _valid(spread_pct) else "—（NaN 不触发）"
+            ),
+            reasons[0],
+            applicable=_valid(spread_pct),
+        ),
+        make_criterion(
+            "PE分位",
+            _valid(pe_pct) and float(pe_pct) <= gate["pe_ceil"],
+            (
+                f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%）"
+                if _valid(pe_pct) else "—（NaN 不触发）"
+            ),
+            reasons[1],
+            applicable=_valid(pe_pct),
+        ),
+        make_criterion(
+            "PB分位",
+            _valid(pb_pct) and float(pb_pct) <= gate["pb_ceil"],
+            (
+                f"{pct_text(pb_pct)}（需≤{gate['pb_ceil']:.0f}%）"
+                if _valid(pb_pct) else "—（NaN 不触发）"
+            ),
+            reasons[2],
+            applicable=_valid(pb_pct),
+        ),
+        make_criterion(
+            "近252日回撤",
+            _valid(pct_below_high) and float(pct_below_high) >= gate["pct_below_high_floor"],
+            (
+                f"{float(pct_below_high):.1%}（需≥{format_dividend_gate_pct(gate['pct_below_high_floor'])}）"
+                if _valid(pct_below_high) else "—（NaN 停投）"
+            ),
+            reasons[3],
+            applicable=_valid(pct_below_high),
+        ),
+    ]
+
+
 def evaluate_buy_signal(index_code, pe, dividend_yield, bond_yield, bond_history=None):
     """评估当前是否满足买入条件（与回测共用滚动分位及历史面板末行）。"""
     from data_cache import run_memo

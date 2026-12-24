@@ -175,7 +175,7 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
 
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] == "B":
-        import pandas as pd
+        from dividend_data import build_dividend_b_criteria
 
         # 旧逻辑（非 B 模式）按实时价重算价格位置类字段；B 模式不覆盖，
         # 判定必须保持日频收盘口径。
@@ -186,62 +186,13 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         if buy_eval.get("live_close") is not None:
             buy_eval["close"] = buy_eval["live_close"]
 
-        spread_valid = spread_pct is not None and not pd.isna(spread_pct)
-        pe_valid = pe_pct is not None and not pd.isna(pe_pct)
-        pb_pct = buy_eval.get("pb_percentile")
-        pb_valid = pb_pct is not None and not pd.isna(pb_pct)
-        spread_ok_b = spread_valid and spread_pct >= gate["spread_floor"]
-        pe_ok_b = pe_valid and pe_pct <= gate["pe_ceil"]
-        pb_ok_b = pb_valid and pb_pct <= gate["pb_ceil"]
-        price_below = buy_eval.get("pct_below_high")
-        price_valid = price_below is not None and not pd.isna(price_below)
-        price_ok_b = price_valid and float(price_below) >= gate["pct_below_high_floor"]
-        b_criteria = [
-            make_criterion(
-                "股债利差分位",
-                spread_ok_b,
-                (
-                    f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%）"
-                    if spread_valid
-                    else "—（NaN 不触发）"
-                ),
-                "股债利差分位低于闸门下限",
-                applicable=spread_valid,
-            ),
-            make_criterion(
-                "PE分位",
-                pe_ok_b,
-                (
-                    f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%）"
-                    if pe_valid
-                    else "—（NaN 不触发）"
-                ),
-                "PE分位高于闸门上限",
-                applicable=pe_valid,
-            ),
-            make_criterion(
-                "PB分位",
-                pb_ok_b,
-                (
-                    f"{pct_text(pb_pct)}（需≤{gate['pb_ceil']:.0f}%）"
-                    if pb_valid
-                    else "—（NaN 不触发）"
-                ),
-                "PB分位高于闸门上限",
-                applicable=pb_valid,
-            ),
-            make_criterion(
-                "近252日回撤",
-                price_ok_b,
-                (
-                    f"{float(price_below):.1%}（需≥{format_dividend_gate_pct(gate['pct_below_high_floor'])}）"
-                    if price_valid
-                    else "—（NaN 停投）"
-                ),
-                "距252日高点回撤不足",
-                applicable=price_valid,
-            ),
-        ]
+        b_criteria = build_dividend_b_criteria(
+            index_code,
+            spread_pct,
+            pe_pct,
+            buy_eval.get("pb_percentile"),
+            buy_eval.get("pct_below_high"),
+        )
         is_buy_b = buy_eval.get("is_buy", False)
         failed_b = [
             c["name"] for c in b_criteria if c["applicable"] and not c["passed"]

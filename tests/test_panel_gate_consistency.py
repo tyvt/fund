@@ -3,9 +3,16 @@
 import json
 
 import pandas as pd
+import pytest
 
 from backtest_trade_signals import _format_config_snapshot, _threshold_fragment
-from config import describe_dividend_b_gate, get_cn_broad_signal_config
+from config import (
+    describe_dividend_b_gate,
+    format_dividend_gate_pct,
+    get_cn_broad_signal_config,
+)
+from core import build_dividend_signal_eval
+from dividend_data import is_buy_signal
 from export_advice_sqlite import _config_payload
 
 
@@ -61,6 +68,43 @@ def test_markdown_threshold_snapshot_uses_live_criteria():
     md = "\n".join(lines)
     assert "需≥30%" in md and "需≤60%" in md and "需≥12.6%" in md
     assert "Fwd PE≤87%" not in md and "≥64%" not in md
+
+
+@pytest.mark.parametrize("code", DIVIDEND_CODES)
+def test_panel_and_daily_b_criteria_share_single_source(code):
+    """左上角 basis 与逐日 cond_by_date 共用 B 闸构造：名称、读数、阈值、通过态逐条一致。"""
+    from backtest_buy_signals import _criteria_to_rows, _dividend_daily_criteria
+
+    snap = {
+        "spread_percentile": 31.5,
+        "pe_percentile": 91.0,
+        "pb_percentile": 90.3,
+        "pct_below_high": 0.025,
+    }
+    buy_eval = {
+        **snap,
+        "is_buy": is_buy_signal(
+            0.03, 31.5, 91.0, code,
+            pct_below_high=0.025, pb_percentile=90.3,
+        ),
+    }
+    panel_criteria = build_dividend_signal_eval(code, buy_eval, 0.03, 31.5, 91.0)["criteria"]
+    daily_criteria = _dividend_daily_criteria(None, code, snap)
+    assert _criteria_to_rows(panel_criteria) == _criteria_to_rows(daily_criteria)
+    assert [r["name"] for r in _criteria_to_rows(daily_criteria)] == [
+        "股债利差分位", "PE分位", "PB分位", "近252日回撤",
+    ]
+    gate = describe_dividend_b_gate(code)
+    assert format_dividend_gate_pct(gate["pct_below_high_floor"]) in _criteria_to_rows(daily_criteria)[-1]["detail"]
+
+
+def test_drawdown_gate_pct_label_not_rounded_to_integer():
+    """非整数回撤闸门（如 12.6%/13.3%）不得以整数显示，避免卡片与弹窗不一致。"""
+    for code in DIVIDEND_CODES:
+        floor = describe_dividend_b_gate(code)["pct_below_high_floor"]
+        label = format_dividend_gate_pct(floor)
+        assert "." in label
+        assert label == f"{round(floor * 100, 1):.1f}%"
 
 
 def test_threshold_fragment_strips_live_reading():

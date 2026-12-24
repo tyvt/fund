@@ -14,6 +14,12 @@
     if (v == null || !isFinite(v)) return '—';
     return v.toFixed(1) + '%';
   }
+  // 与 Python format_dividend_gate_pct 同口径：整数不带 .0，非整数保留一位小数
+  function gatePctText(v) {
+    if (v == null || !isFinite(v)) return '—';
+    var pct = Math.round(v * 10) / 10;
+    return (pct === Math.round(pct) ? Math.round(pct).toString() : pct.toFixed(1)) + '%';
+  }
   function changeMultiplier(pct) {
     var c = state.config || {};
     var sens = Number(c.BUY_AMOUNT_CHANGE_SENSITIVITY);
@@ -103,7 +109,7 @@
       }
       var belowD = 1 - live / high;
       out.passed = belowD >= ddTh;
-      out.detail = (belowD * 100).toFixed(1) + '%（需≥' + (ddTh * 100).toFixed(0) + '%）';
+      out.detail = (belowD * 100).toFixed(1) + '%（需≥' + gatePctText(ddTh * 100) + '）';
     } else if (kind === 'addon') {
       if (!isFinite(high) || high <= 0) return out;
       var belowAddon = 1 - live / high;
