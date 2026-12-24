@@ -132,7 +132,8 @@ def _cn_broad_index_defaults(**overrides):
 _CN_BROAD_PER_INDEX_DEFAULTS = {
     # 科创50：夏普偏低但绝对收益高，轻度收紧
     "000688": _cn_broad_index_defaults(
-        buy_market_pe_pct_max=50.0,
+        # 50→37：历史回测（截至 2026-12-23）买入次数 321→286，削减约 10.9%；仅本指数覆盖
+        buy_market_pe_pct_max=37.0,
         percentile_min_days=250,
         buy_spread_percentile_min=64,
         buy_max_above_low_pct=0.07,
