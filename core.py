@@ -36,14 +36,15 @@ from signal_format import (
 )
 
 
-_PRICE_ROW_RE = re.compile(r"^[\u2713\u2717]\s*价格回撤\s*[:：]")
+# 兼容旧缓存中的「价格回撤」，统一展示名为「近252日回撤」；去重口径共用此正则。
+_PRICE_ROW_RE = re.compile(r"^[\u2713\u2717]\s*(?:价格回撤|近252日回撤)\s*[:：]")
 
 
 def build_intraday_warning(buy_eval, gate):
     """红利 B 闸门的盘中预警：判定仍以日频收盘为准，此处仅供参考。
 
-    利差分位 / PE 分位取 T-1 日频值，与收盘条目完全一致，不进结论；
-    结论只带盘中独有的价格回撤（实时价推演的 pct_below_high_live）。
+    股债利差分位 / PE分位取 T-1 日频值，与收盘条目完全一致，不进结论；
+    结论只带盘中独有的近252日回撤（实时价推演的 pct_below_high_live）。
     """
     import pandas as pd
 
@@ -74,7 +75,7 @@ def build_intraday_warning(buy_eval, gate):
 
     rows = [
         {
-            "name": "利差分位",
+            "name": "股债利差分位",
             "passed": spread_ok,
             "detail": (
                 f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%，T-1 日频）"
@@ -83,7 +84,7 @@ def build_intraday_warning(buy_eval, gate):
             ),
         },
         {
-            "name": "PE 分位",
+            "name": "PE分位",
             "passed": pe_ok,
             "detail": (
                 f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%，T-1 日频）"
@@ -92,7 +93,7 @@ def build_intraday_warning(buy_eval, gate):
             ),
         },
         {
-            "name": "价格回撤",
+            "name": "近252日回撤",
             "passed": price_ok,
             "detail": price_text,
         },
@@ -101,10 +102,10 @@ def build_intraday_warning(buy_eval, gate):
     if all_ok:
         conclusion = "盘中三项同时满足，仍需收盘确认后执行"
     elif not price_ok:
-        # 只带盘中独有的价格回撤读数：利差/PE 是 T-1 日频值，与收盘条目重复。
-        conclusion = f"盘中价格回撤未达标: {price_text}"
+        # 只带盘中独有的近252日回撤读数：股债利差/PE 是 T-1 日频值，与收盘条目重复。
+        conclusion = f"盘中近252日回撤未达标: {price_text}"
     else:
-        conclusion = "盘中价格回撤已达标，收盘判定另看利差分位与 PE 分位"
+        conclusion = "盘中近252日回撤已达标，收盘判定另看股债利差分位与 PE分位"
     return {
         "rows": rows,
         "conclusion": conclusion,
@@ -114,9 +115,9 @@ def build_intraday_warning(buy_eval, gate):
 
 
 def drop_intraday_price_row(text, intraday_warning):
-    """收盘判定里去掉「价格回撤」行，改由盘中预警承载，避免同名两条读数打架。
+    """收盘判定里去掉「近252日回撤」（兼容旧「价格回撤」）行，改由盘中预警承载，避免同名两条读数打架。
 
-    利差分位/PE 分位是 T-1 日频值，与收盘条目完全相同，故不进盘中预警结论。
+    股债利差分位/PE分位是 T-1 日频值，与收盘条目完全相同，故不进盘中预警结论。
     """
     if not intraday_warning or intraday_warning.get("price_live") is None:
         return text
@@ -194,29 +195,29 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         price_ok_b = price_valid and float(price_below) >= gate["pct_below_high_floor"]
         b_criteria = [
             make_criterion(
-                "利差分位",
+                "股债利差分位",
                 spread_ok_b,
                 (
                     f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%）"
                     if spread_valid
                     else "—（NaN 不触发）"
                 ),
-                "利差分位低于闸门下限",
+                "股债利差分位低于闸门下限",
                 applicable=spread_valid,
             ),
             make_criterion(
-                "PE 分位",
+                "PE分位",
                 pe_ok_b,
                 (
                     f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%）"
                     if pe_valid
                     else "—（NaN 不触发）"
                 ),
-                "PE 分位高于闸门上限",
+                "PE分位高于闸门上限",
                 applicable=pe_valid,
             ),
             make_criterion(
-                "价格回撤",
+                "近252日回撤",
                 price_ok_b,
                 (
                     f"{float(price_below):.1%}（需≥{format_dividend_gate_pct(gate['pct_below_high_floor'])}）"
@@ -271,7 +272,7 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
             applicable=spread_10y_pct is not None,
         ),
         make_criterion(
-            "PE 分位",
+            "PE分位",
             pe_ok,
             f"{pct_text(pe_pct)}（需≤{cfg['buy_pe_percentile_max']:.0f}%）",
             "市盈率处于历史中高位",
@@ -499,7 +500,7 @@ def build_index_section(
     )
     section = build_section_dict(buy_eval, signal_eval, lines)
     intraday = signal_eval.get("intraday_warning")
-    # 收盘「价格回撤」行改由盘中预警承载，避免同名两条读数打架。
+    # 收盘「近252日回撤」行改由盘中预警承载，避免同名两条读数打架。
     section["text"] = drop_intraday_price_row(section.get("text"), intraday)
     # 盘中预警只走结构化字段：文本行是「结论/提示」，不带 ✓/✗，
     # 面板条件解析会丢弃，需单独透传给卡片渲染。

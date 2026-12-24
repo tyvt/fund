@@ -183,7 +183,8 @@ def test_export_hidden_buy_conditions_with_recompute_meta():
     }
 
 
-def test_export_recompute_meta_and_decision_payload():
+@pytest.mark.parametrize("drawdown_name", ["近252日回撤", "价格回撤"])
+def test_export_recompute_meta_and_decision_payload(drawdown_name):
     """红利价格回撤、双创回撤加码、美股买入上限均带重算元数据与决策参数。"""
     from export_advice_sqlite import _build_payload, _recompute_meta
 
@@ -200,7 +201,7 @@ def test_export_recompute_meta_and_decision_payload():
             "snapshot": {"spread_percentile": 24.6, "close": 11279.21},
         },
     }
-    cond = {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥12.6%）"}
+    cond = {"name": drawdown_name, "passed": False, "detail": "2.9%（需≥12.6%）"}
     assert _recompute_meta(section, cond) == {
         "kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.126
     }

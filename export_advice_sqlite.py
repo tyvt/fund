@@ -146,7 +146,7 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
             "high": _num(sn.get("lookback_high_price")),
             "threshold": _num(sn.get("trend_fuse_threshold")),
         }
-    elif name == "价格回撤":
+    elif name in ("价格回撤", "近252日回撤"):  # 兼容旧缓存条目名
         # 红利 B 闸阈值以 describe_dividend_b_gate 为准，避免详情文案与配置漂移
         threshold = None
         code = section.get("code")

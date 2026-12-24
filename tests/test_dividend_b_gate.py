@@ -74,11 +74,11 @@ def _names(result):
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_panel_b_criteria_names_and_constants(code):
-    """B 模式面板三条口径：利差分位/PE分位/价格回撤，无回撤加码与近10年 veto 条目。"""
+    """B 模式面板三条口径：股债利差分位/PE分位/近252日回撤，无回撤加码与近10年 veto 条目。"""
     gate = describe_dividend_b_gate(code)
     assert gate["mode"] == "B"
     result = _eval(code, 45.0, 30.0, pct_below_high=0.25)
-    assert _names(result) == ["利差分位", "PE 分位", "价格回撤"]
+    assert _names(result) == ["股债利差分位", "PE分位", "近252日回撤"]
     joined = " ".join(c["detail"] for c in result["criteria"])
     assert "近10年" not in joined
     assert "回撤加码" not in joined
@@ -106,7 +106,7 @@ def test_panel_criteria_pass_matches_is_buy(code, spread_pct, pe_pct):
     # NaN 分位视为不触发（applicable=False），不计入 pass/fail
     relevant = [
         c for c in result["criteria"]
-        if c["name"] in ("利差分位", "PE 分位") and c["applicable"]
+        if c["name"] in ("股债利差分位", "PE分位") and c["applicable"]
     ]
     all_pass = all(c["passed"] for c in relevant)
     assert all_pass is is_buy
@@ -115,7 +115,7 @@ def test_panel_criteria_pass_matches_is_buy(code, spread_pct, pe_pct):
 def test_panel_pe_nan_detail_marks_not_trigger():
     """PE 分位 NaN 不触发，面板文案明确标注（NaN 不触发）。"""
     result = _eval("H30269", 45.0, float("nan"))
-    pe_item = next(c for c in result["criteria"] if c["name"] == "PE 分位")
+    pe_item = next(c for c in result["criteria"] if c["name"] == "PE分位")
     assert pe_item["applicable"] is False
     assert "NaN 不触发" in pe_item["detail"]
 
@@ -124,14 +124,16 @@ def test_veto_mode_panel_keeps_legacy_criteria(monkeypatch):
     """veto 模式面板 criteria 不含 B 三条（不串味）。"""
     monkeypatch.setenv("DIVIDEND_H30269_BUY_GATE_MODE", "veto")
     result = _eval("H30269", 10.0, 30.0)
-    assert "利差分位" not in _names(result)
+    assert "股债利差分位" not in _names(result)
+    assert "近252日回撤" not in _names(result)
     assert "回撤加码" not in _names(result)
 
 
 def test_non_dividend_panel_keeps_legacy_criteria():
     """非白名单指数面板 criteria 不含 B 三条。"""
     result = _eval("000688", 10.0, 30.0)
-    assert "利差分位" not in _names(result)
+    assert "股债利差分位" not in _names(result)
+    assert "近252日回撤" not in _names(result)
     assert "回撤加码" not in _names(result)
 
 
@@ -176,9 +178,9 @@ def test_price_gate_panel_criterion_and_failed_summary():
     """面板价格回撤条目与 is_buy 一致，停投时进入未达标项。"""
     result = _eval("H30269", 45.0, 30.0, pct_below_high=0.05)
     assert result["is_buy"] is False
-    price_item = next(c for c in result["criteria"] if c["name"] == "价格回撤")
+    price_item = next(c for c in result["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
-    assert "价格回撤" in result["summary"]
+    assert "近252日回撤" in result["summary"]
 
 
 def test_000922_price_floor_boundary_and_panel_text():
@@ -188,7 +190,7 @@ def test_000922_price_floor_boundary_and_panel_text():
     assert is_buy_signal(0.03, 45.0, 30.0, "000922", pct_below_high=floor - 1e-9) is False
     assert is_buy_signal(0.03, 45.0, 30.0, "000922", pct_below_high=floor) is True
     result = _eval("000922", 45.0, 30.0, pct_below_high=0.132)
-    price_item = next(c for c in result["criteria"] if c["name"] == "价格回撤")
+    price_item = next(c for c in result["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
     assert "需≥13.3%" in price_item["detail"]
 
@@ -200,11 +202,11 @@ def test_h30269_price_floor_boundary_and_panel_text():
     assert is_buy_signal(0.03, 45.0, 30.0, "H30269", pct_below_high=floor - 1e-9) is False
     assert is_buy_signal(0.03, 45.0, 30.0, "H30269", pct_below_high=floor) is True
     below = _eval("H30269", 45.0, 30.0, pct_below_high=0.125)
-    price_item = next(c for c in below["criteria"] if c["name"] == "价格回撤")
+    price_item = next(c for c in below["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
     assert "需≥12.6%" in price_item["detail"]
     at_floor = _eval("H30269", 45.0, 30.0, pct_below_high=0.126)
-    assert next(c for c in at_floor["criteria"] if c["name"] == "价格回撤")["passed"] is True
+    assert next(c for c in at_floor["criteria"] if c["name"] == "近252日回撤")["passed"] is True
 
 
 def test_format_dividend_gate_pct():
@@ -271,11 +273,11 @@ def test_pe_ceil_override_boundary_and_panel_consistency():
     assert is_buy_signal(0.03, 45.0, 60.0, "000922", pct_below_high=PRICE_OK) is True
     assert is_buy_signal(0.03, 45.0, 60.1, "000922", pct_below_high=PRICE_OK) is False
     r922 = _eval("000922", 45.0, 60.1, pct_below_high=PRICE_OK)
-    assert "≤60%" in next(c for c in r922["criteria"] if c["name"] == "PE 分位")["detail"]
+    assert "≤60%" in next(c for c in r922["criteria"] if c["name"] == "PE分位")["detail"]
     assert is_buy_signal(0.03, 45.0, 60.0, "H30269", pct_below_high=PRICE_OK) is True
     assert is_buy_signal(0.03, 45.0, 60.1, "H30269", pct_below_high=PRICE_OK) is False
     rh = _eval("H30269", 45.0, 60.1, pct_below_high=PRICE_OK)
-    assert "≤60%" in next(c for c in rh["criteria"] if c["name"] == "PE 分位")["detail"]
+    assert "≤60%" in next(c for c in rh["criteria"] if c["name"] == "PE分位")["detail"]
     assert is_buy_signal(0.03, 45.0, 60.1, "930955", pct_below_high=PRICE_OK) is True
     d100 = _eval("930955", 45.0, 60.1, pct_below_high=PRICE_OK)
-    assert "≤90%" in next(c for c in d100["criteria"] if c["name"] == "PE 分位")["detail"]
+    assert "≤90%" in next(c for c in d100["criteria"] if c["name"] == "PE分位")["detail"]

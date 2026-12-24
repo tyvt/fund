@@ -45,7 +45,7 @@ def test_intraday_live_drawdown_met_but_daily_not(monkeypatch):
     warning = core.build_intraday_warning(buy_eval, _gate())
     assert warning is not None
     assert "同时满足" in warning["conclusion"]
-    price_row = [r for r in warning["rows"] if r["name"] == "价格回撤"][0]
+    price_row = [r for r in warning["rows"] if r["name"] == "近252日回撤"][0]
     assert price_row["passed"] is True
     # 日频值与判定字段未被盘中值污染
     assert buy_eval["pct_below_high"] == 0.05
@@ -62,7 +62,7 @@ def test_intraday_live_drawdown_not_met(monkeypatch):
     warning = core.build_intraday_warning(buy_eval, _gate())
     assert warning is not None
     assert "未达标" in warning["conclusion"]
-    price_row = [r for r in warning["rows"] if r["name"] == "价格回撤"][0]
+    price_row = [r for r in warning["rows"] if r["name"] == "近252日回撤"][0]
     assert price_row["passed"] is False
 
 
@@ -72,7 +72,7 @@ def test_live_mode_without_live_value_is_annotated(monkeypatch):
     buy_eval = _buy_eval(pct_below_high_live=float("nan"), live_price=True)
     warning = core.build_intraday_warning(buy_eval, _gate())
     assert warning is not None
-    price_row = [r for r in warning["rows"] if r["name"] == "价格回撤"][0]
+    price_row = [r for r in warning["rows"] if r["name"] == "近252日回撤"][0]
     assert "盘中暂无" in price_row["detail"]
     assert price_row["passed"] is False
 
@@ -133,7 +133,7 @@ def test_format_intraday_warning_lines(monkeypatch):
 
 
 def test_conclusion_only_carries_live_price_row(monkeypatch):
-    """结论只带盘中独有的价格回撤；利差/PE 是 T-1 日频值，与收盘条目重复不重复展示。"""
+    """结论只带盘中独有的近252日回撤；股债利差/PE 是 T-1 日频值，与收盘条目重复不重复展示。"""
     monkeypatch.setattr("config.signal.INTRADAY_WARNING_ENABLED", True)
     warning = core.build_intraday_warning(
         _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
@@ -141,21 +141,24 @@ def test_conclusion_only_carries_live_price_row(monkeypatch):
     conclusion = warning["conclusion"]
     assert "2.1%" in conclusion
     assert "盘中推演" in conclusion
-    assert "利差分位" not in conclusion
-    assert "PE 分位" not in conclusion
+    assert "盘中近252日回撤未达标" in conclusion
+    assert "股债利差分位" not in conclusion
+    assert "PE分位" not in conclusion
     assert warning["price_live"] == pytest.approx(0.021)
 
 
 def test_daily_price_row_dropped_when_intraday_present(monkeypatch):
-    """收盘判定里的「价格回撤」行由盘中预警承载，不再与盘中读数并列。"""
+    """收盘判定里的「近252日回撤」行由盘中预警承载，不再与盘中读数并列；旧「价格回撤」同样兼容。"""
     monkeypatch.setattr("config.signal.INTRADAY_WARNING_ENABLED", True)
     warning = core.build_intraday_warning(
         _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
     )
-    text = "H30269 红利\n✗ 利差分位: 7.3%（需≥30%）\n✗ 价格回撤: 2.0%（需≥12.6%）\n建议: 观望"
+    text = "H30269 红利\n✗ 股债利差分位: 7.3%（需≥30%）\n✗ 近252日回撤: 2.0%（需≥12.6%）\n建议: 观望"
     out = core.drop_intraday_price_row(text, warning)
-    assert "利差分位" in out
-    assert "价格回撤: 2.0%" not in out
+    assert "股债利差分位" in out
+    assert "近252日回撤: 2.0%" not in out
+    legacy = "H30269 红利\n✗ 利差分位: 7.3%（需≥30%）\n✗ 价格回撤: 2.0%（需≥12.6%）\n建议: 观望"
+    assert "价格回撤: 2.0%" not in core.drop_intraday_price_row(legacy, warning)
     # 无盘中推演值时保持原文
     assert core.drop_intraday_price_row(text, None) == text
 
@@ -164,7 +167,7 @@ def test_advice_intraday_passes_conclusion_to_panel():
     """预警结论必须进 payload：面板只解析 ✓/✗ 行，文本行会被丢弃。"""
     from backtest_html import _advice_intraday
 
-    out = _advice_intraday({"conclusion": "盘中未达标: 价格回撤", "note": "以收盘为准"})
-    assert out == {"conclusion": "盘中未达标: 价格回撤", "note": "以收盘为准"}
+    out = _advice_intraday({"conclusion": "盘中未达标: 近252日回撤", "note": "以收盘为准"})
+    assert out == {"conclusion": "盘中未达标: 近252日回撤", "note": "以收盘为准"}
     assert _advice_intraday(None) is None
     assert _advice_intraday({"conclusion": "   "}) is None
