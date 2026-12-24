@@ -196,7 +196,8 @@ DIVIDEND_B_PB_PCT_CEIL_OVERRIDES = {
 }
 # 价格位置闸门（0-1 小数尺度，回撤不足即停投）。2026-12-24：在 PE≤60 等既有约束上，
 # 仅再收紧 B 闸价格回撤下限约 10% 买点（2015 年以来回测：H30269 632→561、000922 643→565）。
-# 同日：红利两指数 B 闸利差分位下限统一 30%；000922/H30269 PE 上限 60；价格回撤仍 13.3%/12.6%。
+# 同日：红利两指数 B 闸利差分位下限统一 30%；000922/H30269 PE 上限 60。
+# 2026-12-24 消融结论：价格回撤下限统一放宽 13.3%/12.6% → 10%/10%（仍可用 env 覆盖）。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
 )
@@ -214,8 +215,8 @@ def _env_ratio_or(names, default):
 
 
 DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
-    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.133),
-    "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.126),
+    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10),
+    "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10),
 }
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922")
 

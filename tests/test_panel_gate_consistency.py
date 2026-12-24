@@ -34,7 +34,7 @@ def test_config_payload_dividend_gates_match_describe():
 def test_h30269_pe_ceil_60():
     assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
     assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
-    assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.126
+    assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
 
 
 def test_dividend_spread_floor_unified_30():
@@ -58,7 +58,7 @@ def test_markdown_threshold_snapshot_uses_live_criteria():
     conds = [
         {"name": "股债利差分位", "detail": "20.5%（需≥30%）"},
         {"name": "PE分位", "detail": "95.6%（需≤60%）"},
-        {"name": "近252日回撤", "detail": "2.1%（需≥12.6%）"},
+        {"name": "近252日回撤", "detail": "2.1%（需≥10%）"},
     ]
     table = pd.DataFrame({
         "date": ["2026-12-23"],
@@ -66,7 +66,7 @@ def test_markdown_threshold_snapshot_uses_live_criteria():
     })
     lines = _format_config_snapshot([{"code": "H30269", "name": "中证红利低波动", "table": table}])
     md = "\n".join(lines)
-    assert "需≥30%" in md and "需≤60%" in md and "需≥12.6%" in md
+    assert "需≥30%" in md and "需≤60%" in md and "需≥10%" in md
     assert "Fwd PE≤87%" not in md and "≥64%" not in md
 
 
@@ -98,13 +98,19 @@ def test_panel_and_daily_b_criteria_share_single_source(code):
     assert format_dividend_gate_pct(gate["pct_below_high_floor"]) in _criteria_to_rows(daily_criteria)[-1]["detail"]
 
 
-def test_drawdown_gate_pct_label_not_rounded_to_integer():
-    """非整数回撤闸门（如 12.6%/13.3%）不得以整数显示，避免卡片与弹窗不一致。"""
+def test_drawdown_gate_pct_label_not_rounded_to_integer(monkeypatch):
+    """默认 10% 显示为整数；非整数覆盖（如 0.105）不得以整数显示，避免卡片与弹窗不一致。"""
     for code in DIVIDEND_CODES:
         floor = describe_dividend_b_gate(code)["pct_below_high_floor"]
-        label = format_dividend_gate_pct(floor)
-        assert "." in label
-        assert label == f"{round(floor * 100, 1):.1f}%"
+        assert floor == 0.10
+        assert format_dividend_gate_pct(floor) == "10%"
+    import config.dividend as cd
+
+    monkeypatch.setitem(cd.DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES, "H30269", 0.105)
+    assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.105
+    assert format_dividend_gate_pct(describe_dividend_b_gate("H30269")["pct_below_high_floor"]) == "10.5%"
+    monkeypatch.undo()
+    assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
 
 
 def test_threshold_fragment_strips_live_reading():

@@ -28,7 +28,7 @@ def _gate():
 
 def test_b_gate_mode_is_b():
     assert _gate()["mode"] == "B"
-    assert _gate()["pct_below_high_floor"] == 0.126
+    assert _gate()["pct_below_high_floor"] == 0.10
 
 
 def test_intraday_live_drawdown_met_but_daily_not(monkeypatch):
@@ -153,11 +153,11 @@ def test_daily_price_row_dropped_when_intraday_present(monkeypatch):
     warning = core.build_intraday_warning(
         _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
     )
-    text = "H30269 红利\n✗ 股债利差分位: 7.3%（需≥30%）\n✗ 近252日回撤: 2.0%（需≥12.6%）\n建议: 观望"
+    text = "H30269 红利\n✗ 股债利差分位: 7.3%（需≥30%）\n✗ 近252日回撤: 2.0%（需≥10%）\n建议: 观望"
     out = core.drop_intraday_price_row(text, warning)
     assert "股债利差分位" in out
     assert "近252日回撤: 2.0%" not in out
-    legacy = "H30269 红利\n✗ 利差分位: 7.3%（需≥30%）\n✗ 价格回撤: 2.0%（需≥12.6%）\n建议: 观望"
+    legacy = "H30269 红利\n✗ 利差分位: 7.3%（需≥30%）\n✗ 价格回撤: 2.0%（需≥10%）\n建议: 观望"
     assert "价格回撤: 2.0%" not in core.drop_intraday_price_row(legacy, warning)
     # 无盘中推演值时保持原文
     assert core.drop_intraday_price_row(text, None) == text

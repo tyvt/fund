@@ -201,9 +201,9 @@ def test_export_recompute_meta_and_decision_payload(drawdown_name):
             "snapshot": {"spread_percentile": 24.6, "close": 11279.21},
         },
     }
-    cond = {"name": drawdown_name, "passed": False, "detail": "2.9%（需≥12.6%）"}
+    cond = {"name": drawdown_name, "passed": False, "detail": "2.9%（需≥10%）"}
     assert _recompute_meta(section, cond) == {
-        "kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.126
+        "kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.10
     }
     addon = _recompute_meta({**section, "code": "000688"},
                             {"name": "回撤加码", "passed": True, "detail": "当前 3倍"})
@@ -220,11 +220,11 @@ def test_export_recompute_meta_and_decision_payload(drawdown_name):
 
     by_code, _ = _build_payload(sections=[{
         **section,
-        "text": "✓ 利差分位: 34.6%（需≥30%）\n✗ 价格回撤: 2.9%（需≥12.6%）",
+        "text": "✓ 利差分位: 34.6%（需≥30%）\n✗ 价格回撤: 2.9%（需≥10%）",
         "signal_short": "观望",
         "criteria": [
             {"name": "利差分位", "passed": False, "detail": "24.6%（需≥30%）"},
-            {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥12.6%）"},
+            {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥10%）"},
         ],
     }])
     assert by_code["H30269"]["decision"]["mode"] == "dividend_b"
@@ -259,8 +259,8 @@ def _live_decision_fixture():
             "conditions": [
                 c("利差分位", False, "24.6%（需≥30%）"),
                 c("PE 分位", False, "93.7%（需≤60%）"),
-                c("价格回撤", False, "2.9%（需≥12.6%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.126}),
+                c("价格回撤", False, "2.9%（需≥10%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.10}),
             ],
             "decision": dec("dividend_b"),
         },
@@ -269,8 +269,8 @@ def _live_decision_fixture():
             "conditions": [
                 c("利差分位", False, "8.7%（需≥30%）"),
                 c("PE 分位", False, "95.9%（需≤60%）"),
-                c("价格回撤", False, "6.9%（需≥13.3%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.133}),
+                c("价格回撤", False, "6.9%（需≥10%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.10}),
             ],
             "decision": dec("dividend_b"),
         },

@@ -10,7 +10,7 @@ from dividend_data import is_buy_signal
 DIVIDEND_CODES = ("H30269", "000922")
 
 
-PRICE_OK = 0.25  # 距252日高点回撤 25%，满足两指数各自价格闸门（12.6%/13.3%）
+PRICE_OK = 0.25  # 距252日高点回撤 25%，满足两指数各自价格闸门（默认 10%）
 
 
 def test_b_gate_buy_normal():
@@ -162,7 +162,7 @@ def test_non_dividend_panel_keeps_legacy_criteria():
     assert "回撤加码" not in _names(result)
 
 
-# --- 价格位置闸门（各指数回撤下限：H30269 12.6%、000922 13.3%）---
+# --- 价格位置闸门（两指数回撤下限默认均为 10%，可用 env 覆盖）---
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
@@ -188,12 +188,12 @@ def test_price_gate_missing_field_stops():
 
 
 def test_price_gate_config_single_source():
-    """describe 暴露分指数 floor：000922=0.133、H30269=0.126；未知/None 回退 veto。"""
+    """describe 暴露分指数 floor：000922/H30269 均为 0.10；未知/None 回退 veto。"""
     from config import DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
 
     assert DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH == 0.10
-    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.133
-    assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.126
+    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.10
+    assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
 
@@ -208,28 +208,28 @@ def test_price_gate_panel_criterion_and_failed_summary():
 
 
 def test_000922_price_floor_boundary_and_panel_text():
-    """000922 回撤闸门 13.3%：低于即停投、等于放行；面板文案保留 1 位小数。"""
+    """000922 回撤闸门 10%：低于即停投、等于放行；面板文案保留 1 位小数。"""
     floor = describe_dividend_b_gate("000922")["pct_below_high_floor"]
-    assert floor == 0.133
+    assert floor == 0.10
     assert is_buy_signal(0.03, 45.0, 30.0, "000922", pct_below_high=floor - 1e-9) is False
     assert is_buy_signal(0.03, 45.0, 30.0, "000922", pct_below_high=floor) is True
-    result = _eval("000922", 45.0, 30.0, pct_below_high=0.132)
+    result = _eval("000922", 45.0, 30.0, pct_below_high=0.099)
     price_item = next(c for c in result["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
-    assert "需≥13.3%" in price_item["detail"]
+    assert "需≥10%" in price_item["detail"]
 
 
 def test_h30269_price_floor_boundary_and_panel_text():
-    """H30269 回撤闸门 12.6%：0.125 停投、0.126 放行；面板文案「需≥12.6%」。"""
+    """H30269 回撤闸门 10%：0.099 停投、0.10 放行；面板文案「需≥10%」。"""
     floor = describe_dividend_b_gate("H30269")["pct_below_high_floor"]
-    assert floor == 0.126
+    assert floor == 0.10
     assert is_buy_signal(0.03, 45.0, 30.0, "H30269", pct_below_high=floor - 1e-9) is False
     assert is_buy_signal(0.03, 45.0, 30.0, "H30269", pct_below_high=floor) is True
-    below = _eval("H30269", 45.0, 30.0, pct_below_high=0.125)
+    below = _eval("H30269", 45.0, 30.0, pct_below_high=0.099)
     price_item = next(c for c in below["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
-    assert "需≥12.6%" in price_item["detail"]
-    at_floor = _eval("H30269", 45.0, 30.0, pct_below_high=0.126)
+    assert "需≥10%" in price_item["detail"]
+    at_floor = _eval("H30269", 45.0, 30.0, pct_below_high=0.10)
     assert next(c for c in at_floor["criteria"] if c["name"] == "近252日回撤")["passed"] is True
 
 
@@ -243,30 +243,30 @@ def test_format_dividend_gate_pct():
 
 @pytest.mark.parametrize("raw", ["abc", "0", "-0.1", "1.5", "nan", "inf", ""])
 def test_env_ratio_or_invalid_falls_back(monkeypatch, raw):
-    """非法/越界/NaN env 不使闸门失效，回退默认 0.133。"""
+    """非法/越界/NaN env 不使闸门失效，回退默认 0.10。"""
     from config.dividend import _env_ratio_or
 
     monkeypatch.setenv("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH", raw)
-    assert _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.133) == 0.133
+    assert _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10) == 0.10
 
 
 def test_env_ratio_or_valid_value(monkeypatch):
     from config.dividend import _env_ratio_or
 
     monkeypatch.setenv("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH", "0.2")
-    assert _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.133) == 0.2
+    assert _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10) == 0.2
 
 
 def test_h30269_env_price_floor_override_valid_and_invalid(monkeypatch):
-    """H30269 回撤下限 env：合法值 0.11 生效，非法/越界/NaN 回退默认 0.126。"""
+    """H30269 回撤下限 env：合法值 0.11 生效，非法/越界/NaN 回退默认 0.10。"""
     from config.dividend import _env_ratio_or
 
     name = "DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH"
     monkeypatch.setenv(name, "0.11")
-    assert _env_ratio_or((name,), 0.126) == 0.11
+    assert _env_ratio_or((name,), 0.10) == 0.11
     for raw in ("abc", "0", "-0.1", "1.5", "nan", "inf", ""):
         monkeypatch.setenv(name, raw)
-        assert _env_ratio_or((name,), 0.126) == 0.126
+        assert _env_ratio_or((name,), 0.10) == 0.10
 
 
 def test_h30269_env_pe_ceil_override(monkeypatch):
