@@ -46,19 +46,19 @@ def test_build_advice_by_code_parses_realtime():
 def test_build_advice_by_code_structured_criteria_keeps_price_pullback():
     """结构化 criteria 保留 B 闸「价格回撤」项，顶栏 signal 恒等 signal_short。"""
     section = {
-        "code": "930955",
-        "name": "中证红利低波动100",
+        "code": "H30269",
+        "name": "中证红利低波动",
         "signal_short": "观望",
-        "text": "930955\n✓ 利差分位: 35%（需≥30%）\n✓ PE 分位: 25%（需≤90%）",
+        "text": "H30269\n✓ 利差分位: 35%（需≥30%）\n✓ PE 分位: 25%（需≤60%）",
         "criteria": [
             {"name": "利差分位", "passed": True, "detail": "35%（需≥30%）", "applicable": True},
-            {"name": "PE 分位", "passed": True, "detail": "25%（需≤90%）", "applicable": True},
+            {"name": "PE 分位", "passed": True, "detail": "25%（需≤60%）", "applicable": True},
             {"name": "价格回撤", "passed": False, "detail": "5.0%（需≥10%）", "applicable": True},
             {"name": "不适用项", "passed": False, "detail": "—", "applicable": False},
         ],
     }
     by = build_advice_by_code([section])
-    card = by["930955"]
+    card = by["H30269"]
     assert card["signal"] == "观望"  # 顶栏恒用 Python 权威信号
     names = [c["name"] for c in card["conditions"]]
     assert "价格回撤" in names  # 文本被 strip 的项由结构化 criteria 补回
@@ -274,16 +274,6 @@ def _live_decision_fixture():
             ],
             "decision": dec("dividend_b"),
         },
-        "930955": {
-            "signal": "观望", "signalClass": "sig-hold", "baseClose": 11947.83,
-            "conditions": [
-                c("利差分位", True, "38.5%（需≥30%）"),
-                c("PE 分位", True, "80.8%（需≤90%）"),
-                c("价格回撤", False, "2.8%（需≥10.5%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 12291.0, "threshold": 0.105}),
-            ],
-            "decision": dec("dividend_b"),
-        },
         "000688": {
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 1280.35,
             "conditions": [
@@ -350,7 +340,6 @@ def _live_decision_fixture():
     quotes = {
         "H30269": {"base": 11279.21, "live": 10440.0},
         "000922": {"base": 5564.41, "live": 5564.41},
-        "930955": {"base": 11947.83, "live": 11000.0},
         "000688": {"base": 1280.35, "live": 1275.17},
         "399006": {"base": 2284.842, "live": 2450.0},
         "NDX": {"base": 27897.916, "live": 30000.0},
@@ -362,7 +351,7 @@ def _live_decision_fixture():
 
 
 def test_advice_engine_live_decisions_all_indices(tmp_path):
-    """盘中实时价驱动全部 7 指数顶栏信号（含 base 复现、升格与降格）。"""
+    """盘中实时价驱动全部 6 指数顶栏信号（含 base 复现、升格与降格）。"""
     root = pathlib.Path(__file__).resolve().parents[1]
     payload = _live_decision_fixture()
     payload_path = tmp_path / "payload.json"
@@ -408,7 +397,6 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
     assert got == {
         "H30269": {"base": "观望", "live": "观望"},
         "000922": {"base": "观望", "live": "观望"},
-        "930955": {"base": "观望", "live": "买入"},
         "000688": {"base": "观望", "live": "买入"},
         "399006": {"base": "买入", "live": "观望"},
         "NDX": {"base": "买入", "live": "观望"},
@@ -421,7 +409,7 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
     assert "当前回撤 47.7%" in addons["399006"]["base"]
     assert "当前 4倍" in addons["399006"]["base"]
     assert addons["399006"]["live"] is None
-    for code in ("H30269", "000922", "930955", "NDX", "SPX"):
+    for code in ("H30269", "000922", "NDX", "SPX"):
         assert addons[code] == {"base": None, "live": None}
 
 

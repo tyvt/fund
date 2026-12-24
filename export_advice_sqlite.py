@@ -64,12 +64,13 @@ def _config_payload() -> dict:
         "dividend": {},
         "cn_broad": {},
     }
-    for code in ("H30269", "000922", "930955"):
+    for code in ("H30269", "000922"):
         gate = describe_dividend_b_gate(code)
         cfg["dividend"][code] = {
             "gate": gate.get("mode"),
             "spread_floor": _num(gate.get("spread_floor")),
             "pe_ceil": _num(gate.get("pe_ceil")),
+            "pb_ceil": _num(gate.get("pb_ceil")),
             "pct_below_high_floor": _num(gate.get("pct_below_high_floor")),
             "buy_max_above_low_pct": _num(
                 get_dividend_signal_config(code).get("buy_max_above_low_pct")

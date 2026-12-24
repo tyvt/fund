@@ -42,6 +42,12 @@ DANJUAN_INDEX_SPECS = {
 }
 DANJUAN_CODES = frozenset(DANJUAN_INDEX_SPECS)
 
+# 红利两指数真实 PB 历史（蛋卷公开接口，周频）
+DIVIDEND_PB_CODES = {
+    "H30269": "CSIH30269",
+    "000922": "SH000922",
+}
+
 MAX_VALUATION_STALE_DAYS = 14
 _REQUEST_TIMEOUT = 20
 
@@ -94,17 +100,17 @@ def _load_cached(path, parse_dates=None):
     return None
 
 
-def fetch_danjuan_history(index_code, kind, *, force=False) -> pd.DataFrame:
-    """拉取并缓存周频 PE/PB/ROE 历史；返回 ``[date, kind]``。"""
+def _fetch_eva_history(dj_code, kind, path, *, force=False) -> pd.DataFrame:
+    """拉取并缓存蛋卷周频估值历史；返回 ``[date, kind]``。"""
     if kind not in ("pe", "pb", "roe"):
         raise ValueError(f"不支持的估值类型: {kind}")
-    dj_code = _danjuan_code(index_code)
-    path = cache_path(f"danjuan_{dj_code}_{kind}.csv")
     cached = None if force else _load_cached(path)
-    if cached is not None:
+    if cached is not None and not cached.empty:
         return cached.sort_values("date").reset_index(drop=True)
     if offline_mode_enabled():
-        return cached.sort_values("date").reset_index(drop=True) if cached is not None else None
+        from data_cache import _raise_missing_offline_cache
+
+        _raise_missing_offline_cache("danjuan", path.stem, path)
 
     payload = _fetch_json(f"{DANJUAN_BASE_URL}/{kind}_history/{dj_code}", params={"day": "all"})
     rows = ((payload.get("data") or {}).get(f"index_eva_{kind}_growths")) or []
@@ -131,10 +137,27 @@ def fetch_danjuan_history(index_code, kind, *, force=False) -> pd.DataFrame:
     return frame
 
 
-def fetch_danjuan_detail(index_code, *, force=False) -> dict:
-    """拉取并缓存蛋卷当日估值详情。"""
+def fetch_danjuan_history(index_code, kind, *, force=False) -> pd.DataFrame:
+    """拉取并缓存周频 PE/PB/ROE 历史；返回 ``[date, kind]``。"""
     dj_code = _danjuan_code(index_code)
-    path = cache_path(f"danjuan_{dj_code}_detail.csv")
+    return _fetch_eva_history(dj_code, kind, cache_path(f"danjuan_{dj_code}_{kind}.csv"), force=force)
+
+
+def _dividend_pb_code(index_code) -> str:
+    code = str(index_code).strip().upper()
+    if code not in DIVIDEND_PB_CODES:
+        raise ValueError(f"未知红利 PB 指数代码: {index_code}")
+    return DIVIDEND_PB_CODES[code]
+
+
+def fetch_dividend_pb_history(index_code, *, force=False) -> pd.DataFrame:
+    """拉取并缓存红利指数周频 PB 历史（蛋卷）；返回 ``[date, pb]``。"""
+    dj_code = _dividend_pb_code(index_code)
+    return _fetch_eva_history(dj_code, "pb", cache_path(f"danjuan_{dj_code}_pb.csv"), force=force)
+
+
+def _fetch_eva_detail(dj_code, path, *, force=False) -> dict:
+    """拉取并缓存蛋卷当日估值详情。"""
     cached = None if force else _load_cached(path)
     if cached is not None and not cached.empty and is_fresh_today(path):
         return cached.iloc[-1].to_dict()
@@ -166,6 +189,51 @@ def fetch_danjuan_detail(index_code, *, force=False) -> dict:
     frame = pd.DataFrame([fields])
     save_dataframe(path, frame)
     return frame.iloc[0].to_dict()
+
+
+def fetch_danjuan_detail(index_code, *, force=False) -> dict:
+    """拉取并缓存蛋卷当日估值详情（399330）。"""
+    dj_code = _danjuan_code(index_code)
+    return _fetch_eva_detail(dj_code, cache_path(f"danjuan_{dj_code}_detail.csv"), force=force)
+
+
+def fetch_dividend_pb_detail(index_code, *, force=False) -> dict:
+    """拉取并缓存红利指数当日估值详情（蛋卷）。"""
+    dj_code = _dividend_pb_code(index_code)
+    return _fetch_eva_detail(dj_code, cache_path(f"danjuan_{dj_code}_detail.csv"), force=force)
+
+
+def align_dividend_pb(index_code, dates, *, force=False) -> pd.Series:
+    """按交易日前向对齐蛋卷周频 PB（14 天容忍，不使用未来数据）。
+
+    返回与 ``dates`` 等长的 ``pb`` Series；非红利两指数直接返回全 NaN，
+    不触发网络请求。
+    """
+    result = pd.Series(float("nan"), index=range(len(dates)), name="pb", dtype="float64")
+    if index_code not in DIVIDEND_PB_CODES or len(dates) == 0:
+        return result
+    history = fetch_dividend_pb_history(index_code, force=force)
+    if history is None or history.empty:
+        return result
+    target = pd.DataFrame({"date": pd.to_datetime(pd.Series(dates).reset_index(drop=True))})
+    target["date_dt"] = asof_datetime(target["date"])
+    val = history[["date", "pb"]].copy()
+    val["date_dt"] = asof_datetime(val["date"])
+    val["_asof_dt"] = val["date_dt"]
+    val = val.sort_values("date_dt")
+    merged = pd.merge_asof(
+        target[["date_dt"]].sort_values("date_dt"),
+        val[["date_dt", "_asof_dt", "pb"]],
+        on="date_dt",
+        direction="backward",
+        tolerance=pd.Timedelta(days=MAX_VALUATION_STALE_DAYS),
+    )
+    stale_days = (merged["date_dt"] - merged["_asof_dt"]).dt.days
+    pb = pd.to_numeric(merged["pb"], errors="coerce").where(
+        stale_days <= MAX_VALUATION_STALE_DAYS
+    )
+    result.iloc[:] = pb.to_numpy(dtype=float)
+    return result
 
 
 def _fetch_price_online(index_code) -> pd.DataFrame:
@@ -334,4 +402,26 @@ def sync_danjuan(force: bool = False, failures: list[str] | None = None) -> list
         )
         n = len(panel) if panel is not _FAILED and panel is not None and hasattr(panel, "__len__") else 0
         lines.append(f"  {name} ({dj_code}): 面板 {n} 行")
+    return lines
+
+
+def sync_dividend_pb(force: bool = False, failures: list[str] | None = None) -> list[str]:
+    """同步红利两指数蛋卷 PB 历史与详情缓存，供 sync_data_cache 调用。"""
+    from sync_data_cache import _FAILED, _record_empty, _sync_step
+
+    failures = failures if failures is not None else []
+    lines = []
+    for code, dj_code in DIVIDEND_PB_CODES.items():
+        label = f"{code} PB历史"
+        value = _sync_step(
+            label, lambda code=code: fetch_dividend_pb_history(code, force=force), failures
+        )
+        _record_empty(label, value, failures)
+        label = f"{code} 估值详情"
+        value = _sync_step(
+            label, lambda code=code: fetch_dividend_pb_detail(code, force=force), failures
+        )
+        _record_empty(label, value, failures)
+        n = len(value) if value is not _FAILED and hasattr(value, "__len__") else 0
+        lines.append(f"  {code} ({dj_code}): PB {n} 行")
     return lines

@@ -188,8 +188,11 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
 
         spread_valid = spread_pct is not None and not pd.isna(spread_pct)
         pe_valid = pe_pct is not None and not pd.isna(pe_pct)
+        pb_pct = buy_eval.get("pb_percentile")
+        pb_valid = pb_pct is not None and not pd.isna(pb_pct)
         spread_ok_b = spread_valid and spread_pct >= gate["spread_floor"]
         pe_ok_b = pe_valid and pe_pct <= gate["pe_ceil"]
+        pb_ok_b = pb_valid and pb_pct <= gate["pb_ceil"]
         price_below = buy_eval.get("pct_below_high")
         price_valid = price_below is not None and not pd.isna(price_below)
         price_ok_b = price_valid and float(price_below) >= gate["pct_below_high_floor"]
@@ -215,6 +218,17 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
                 ),
                 "PE分位高于闸门上限",
                 applicable=pe_valid,
+            ),
+            make_criterion(
+                "PB分位",
+                pb_ok_b,
+                (
+                    f"{pct_text(pb_pct)}（需≤{gate['pb_ceil']:.0f}%）"
+                    if pb_valid
+                    else "—（NaN 不触发）"
+                ),
+                "PB分位高于闸门上限",
+                applicable=pb_valid,
             ),
             make_criterion(
                 "近252日回撤",

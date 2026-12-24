@@ -8,6 +8,7 @@ import sys
 
 from config import US_INDEX_KEYS
 from data_cache import offline_mode_enabled
+from danjuan_data import sync_danjuan, sync_dividend_pb
 from cyb_data import (
     build_cyb_valuation_panel,
     fetch_cyb_dividend_history,
@@ -181,6 +182,7 @@ def sync_all(force: bool = False, check_local: bool = False) -> int:
         ("中证行情 perf", sync_cn_perf),
         ("创业板", sync_cyb),
         ("蛋卷估值（深证100）", sync_danjuan),
+        ("蛋卷红利PB", sync_dividend_pb),
         ("美股", sync_us),
     )
     for title, sync_fn in groups:

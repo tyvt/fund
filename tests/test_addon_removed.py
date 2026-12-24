@@ -8,9 +8,9 @@ from export_advice_sqlite import _config_payload
 
 
 def test_export_no_dividend_addon_ladder_but_keeps_addon_indices():
-    """红利三指数不再下发 ladder_text/addon_ladder；双创与深证100 ladder 仍下发。"""
+    """红利两指数不再下发 ladder_text/addon_ladder；双创与深证100 ladder 仍下发。"""
     cfg = _config_payload()
-    for code in ("H30269", "000922", "930955"):
+    for code in ("H30269", "000922"):
         d = cfg["dividend"][code]
         assert "ladder_text" not in d
         assert "addon_ladder" not in d

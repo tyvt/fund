@@ -4,6 +4,7 @@ from datetime import date
 
 import pandas as pd
 
+from danjuan_data import align_dividend_pb
 from config import (
     BUY_RANGE_LOOKBACK_DAYS,
     DIVIDEND_SPREAD_10Y_MIN_DAYS,
@@ -91,6 +92,7 @@ def build_signal_history(
 
     panel = perf.sort_values("date").reset_index(drop=True)
     panel = attach_bond_yield(panel, bond_history)
+    panel["pb"] = align_dividend_pb(index_code, panel["date"]).to_numpy(dtype=float)
 
     panel["date_dt"] = asof_datetime(panel["date"])
     if indicator is not None and not indicator.empty:
@@ -133,6 +135,11 @@ def build_signal_history(
 
     panel["pe_percentile"] = rolling_percentile_series(
         panel["pe"],
+        DIVIDEND_SPREAD_PERCENTILE_WINDOW,
+        DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
+    )
+    panel["pb_percentile"] = rolling_percentile_series(
+        panel["pb"],
         DIVIDEND_SPREAD_PERCENTILE_WINDOW,
         DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
     )
@@ -233,11 +240,13 @@ def is_buy_signal(
     year_range_position=None,
     pe=None,
     div_yield_spike=None,
+    pb_percentile=None,
 ):
     """买入条件须全部满足（阈值按指数读取）。
 
-    B 闸门仅对红利三指数生效：spread_percentile<30 或 pe_percentile>上限（930955 默认90、000922/H30269 60）停投，
-    pct_below_high<回撤下限（B 闸：930955 10.5%、H30269 12.6%、000922 13.3%；无覆盖时默认 10%）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
+    B 闸门仅对红利两指数生效：spread_percentile<30 或 pe_percentile>上限（000922/H30269 60）
+    或 pb_percentile>上限（000922/H30269 60）停投，
+    pct_below_high<回撤下限（B 闸：H30269 12.6%、000922 13.3%；无覆盖时默认 10%）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
     其余指数/模式走 veto 旧逻辑。
     """
     gate = describe_dividend_b_gate(index_code)
@@ -252,12 +261,17 @@ def is_buy_signal(
             and not pd.isna(pe_percentile)
             and pe_percentile > gate["pe_ceil"]
         )
+        pb_stop = (
+            pb_percentile is not None
+            and not pd.isna(pb_percentile)
+            and pb_percentile > gate["pb_ceil"]
+        )
         price_stop = (
             pct_below_high is None
             or pd.isna(pct_below_high)
             or float(pct_below_high) < gate["pct_below_high_floor"]
         )
-        return not (sp_stop or pe_stop or price_stop)
+        return not (sp_stop or pe_stop or pb_stop or price_stop)
 
     if spread is None:
         return False
@@ -366,6 +380,7 @@ def is_buy_signal_row(row, index_code):
         year_range_position=row_field(row, "year_range_position"),
         pe=row_field(row, "pe"),
         div_yield_spike=row_field(row, "div_yield_spike"),
+        pb_percentile=row_field(row, "pb_percentile"),
     )
 
 
@@ -398,6 +413,8 @@ def _evaluate_buy_signal_uncached(
             "spread": None,
             "spread_percentile": None,
             "pe_percentile": None,
+            "pb": None,
+            "pb_percentile": None,
             "is_buy": False,
             "panel": None,
         }
@@ -407,6 +424,8 @@ def _evaluate_buy_signal_uncached(
     spread = latest["spread"]
     spread_percentile = latest["spread_percentile"]
     pe_percentile = latest["pe_percentile"]
+    pb = latest.get("pb")
+    pb_percentile = latest.get("pb_percentile")
     pct_above_low = latest.get("pct_above_low")
 
     spread_10y_pct = latest.get("spread_10y_percentile")
@@ -421,6 +440,14 @@ def _evaluate_buy_signal_uncached(
         "spread": spread,
         "spread_percentile": spread_percentile,
         "pe_percentile": pe_percentile,
+        "pb": (
+            float(pb) if pb is not None and not pd.isna(pb) else None
+        ),
+        "pb_percentile": (
+            float(pb_percentile)
+            if pb_percentile is not None and not pd.isna(pb_percentile)
+            else None
+        ),
         "spread_10y_percentile": (
             float(spread_10y_pct)
             if spread_10y_pct is not None and not pd.isna(spread_10y_pct)

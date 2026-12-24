@@ -365,6 +365,19 @@ DATA_SOURCES = [
         "notes": "月度发布；marketId=4 为深交所创业板官方口径（经乐咕乐股聚合）。cyb_data 按指数收盘价折算为日度 PE。",
     },
     {
+        "id": "danjuan_dividend_pb",
+        "name": "红利两指数真实 PB（蛋卷）",
+        "url": "https://danjuanfunds.com/djapi/index_eva/pb_history/{CSIH30269|SH000922}?day=all",
+        "provider": "蛋卷基金",
+        "frequency": "周频",
+        "fields": "H30269/000922 市净率 PB",
+        "used_by": [
+            "danjuan_data.fetch_dividend_pb_history",
+            "dividend_data.build_signal_history（pb、pb_percentile）",
+        ],
+        "notes": "公开无需 Key；周频按交易日前向对齐（merge_asof backward，14天容忍，无前视），756/60 滚动分位与 PE/spread 同口径。",
+    },
+    {
         "id": "legulegu_pb",
         "name": "创业板板块市净率",
         "url": LEGULEGU_INDEX_PB_API,

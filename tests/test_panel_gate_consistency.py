@@ -9,7 +9,7 @@ from config import describe_dividend_b_gate, get_cn_broad_signal_config
 from export_advice_sqlite import _config_payload
 
 
-DIVIDEND_CODES = ("H30269", "000922", "930955")
+DIVIDEND_CODES = ("H30269", "000922")
 
 
 def test_config_payload_dividend_gates_match_describe():
@@ -20,6 +20,7 @@ def test_config_payload_dividend_gates_match_describe():
         row = cfg[code]
         assert row["spread_floor"] == gate["spread_floor"]
         assert row["pe_ceil"] == gate["pe_ceil"]
+        assert row["pb_ceil"] == gate["pb_ceil"]
         assert row["pct_below_high_floor"] == gate["pct_below_high_floor"]
 
 

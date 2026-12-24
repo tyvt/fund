@@ -139,13 +139,6 @@ _DIVIDEND_PER_INDEX_DEFAULTS = {
         "buy_max_above_low_pct": None,
         "buy_min_drawdown_from_high_pct": 0.10,
     },
-    # 930955：首期复用 000922 四项，待单独回测微调
-    "930955": {
-        "buy_spread_percentile_min": 40,
-        "buy_pe_percentile_max": 74,
-        "buy_max_above_low_pct": None,
-        "buy_min_drawdown_from_high_pct": 0.10,
-    },
 }
 
 
@@ -187,14 +180,23 @@ DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
 # 分指数 PE 分位上限覆盖：000922、H30269 均为 60（2026-12-24）；
-# 930955 沿用全局 90。可分别用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
+# 可分别用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
     "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
     "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
 }
+# PB 分位硬门槛（与 PE 上限同口径，纳入 B 闸判定与估值打分）；
+# 可用 DIVIDEND_B_STOP_PB_PCT_CEIL 或分指数 DIVIDEND_*_B_STOP_PB_PCT_CEIL 覆盖。
+DIVIDEND_B_STOP_PB_PCT_CEIL = _env_float_any(
+    ("DIVIDEND_B_STOP_PB_PCT_CEIL",), 60.0
+)
+DIVIDEND_B_PB_PCT_CEIL_OVERRIDES = {
+    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PB_PCT_CEIL",), 60.0),
+    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PB_PCT_CEIL",), 60.0),
+}
 # 价格位置闸门（0-1 小数尺度，回撤不足即停投）。2026-12-24：在 PE≤60 等既有约束上，
-# 仅再收紧 B 闸价格回撤下限约 10% 买点（2015 年以来回测：H30269 632→561、000922 643→565、930955 660→597）。
-# 同日：红利三指数 B 闸利差分位下限统一 30%；000922/H30269 PE 上限 60；价格回撤仍 13.3%/12.6%/10.5%。
+# 仅再收紧 B 闸价格回撤下限约 10% 买点（2015 年以来回测：H30269 632→561、000922 643→565）。
+# 同日：红利两指数 B 闸利差分位下限统一 30%；000922/H30269 PE 上限 60；价格回撤仍 13.3%/12.6%。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
 )
@@ -214,11 +216,10 @@ def _env_ratio_or(names, default):
 DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
     "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.133),
     "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.126),
-    "930955": _env_ratio_or(("DIVIDEND_930955_B_BUY_MIN_PCT_BELOW_HIGH",), 0.105),
 }
-DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
+DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922")
 
-# 红利三指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
+# 红利两指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
 # 双创与深证100（创业板 399006 / 科创50 000688 / 深证100 399330）回撤加码阶梯（2026-12-23 用户确认，2026-12-24 纳入 399330）：
 # 近252日高点回撤严格大于 20% 起，每多跌 10% 加 1 倍（>20%→2倍、>30%→3倍、>40%→4倍…）。
 # 阈值单位 0-1 小数、按降序排列；回撤不超过 100%，最高档 >90%→9倍。
@@ -257,7 +258,7 @@ def describe_dividend_b_gate(index_code):
 
     非白名单或显式 veto 模式返回 mode="veto"；否则返回 mode="B" 以及
     B 闸门阈值（红利加码已移除，不再含加码阶梯字段）；pe_ceil 与
-    pct_below_high_floor 支持按指数覆盖（未知/None 代码走 veto 分支）。
+    pb_ceil、pct_below_high_floor 支持按指数覆盖（未知/None 代码走 veto 分支）。
     """
     if (
         index_code not in DIVIDEND_B_GATE_INDEX_CODES
@@ -266,9 +267,11 @@ def describe_dividend_b_gate(index_code):
         return {"mode": "veto"}
 
     pe_ceil = DIVIDEND_B_STOP_PE_PCT_CEIL
+    pb_ceil = DIVIDEND_B_STOP_PB_PCT_CEIL
     pct_below_high_floor = DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
     if isinstance(index_code, str):
         pe_ceil = DIVIDEND_B_PE_PCT_CEIL_OVERRIDES.get(index_code, pe_ceil)
+        pb_ceil = DIVIDEND_B_PB_PCT_CEIL_OVERRIDES.get(index_code, pb_ceil)
         pct_below_high_floor = DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES.get(
             index_code, pct_below_high_floor
         )
@@ -276,5 +279,6 @@ def describe_dividend_b_gate(index_code):
         "mode": "B",
         "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
         "pe_ceil": pe_ceil,
+        "pb_ceil": pb_ceil,
         "pct_below_high_floor": pct_below_high_floor,
     }
