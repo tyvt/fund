@@ -138,7 +138,7 @@ class CnBroadMomentumSellTracker:
             weak = True
 
         confirmed = streak >= self.confirm_days
-        # 估值+转弱确认后一次性清仓（图表卖点=全部卖出，不做 1/3 分批）
+        # 估值+转弱确认后触发卖出
         if pe is not None and pe >= self.trim_pe_pct and weak and confirmed:
             state["stage"] = 0
             state["streak"] = 0
@@ -151,9 +151,7 @@ class CnBroadMomentumSellTracker:
                 {
                     "is_sell": True,
                     "fraction": 1.0,
-                    "reason": (
-                        f"自身PE分位{tier}且转弱连续{self.confirm_days}日确认，清仓"
-                    ),
+                    "reason": f"自身PE分位{tier}且转弱连续{self.confirm_days}日确认",
                 }
             )
         return finish(empty)
@@ -210,7 +208,7 @@ def cn_broad_valuation_sell_fn(index_code, snapshot):
 
 
 def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
-    """高波动指数的分指数移动止盈：参数与回测口径同源，触发即全部卖出。"""
+    """高波动指数的分指数移动止盈：参数与回测口径同源。"""
     from sell_trailing import trailing_sell_hit
 
     min_gain = cfg["sell_min_unrealized_gain_pct"]
@@ -225,12 +223,12 @@ def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
         min_hold_days=hold,
         days_since_buy=snapshot.get("days_since_last_buy"),
     )
-    reason = f"浮盈≥{min_gain:.0%}后自峰值回撤≥{dd:.0%}，移动止盈全部卖出"
+    reason = f"浮盈≥{min_gain:.0%}后自峰值回撤≥{dd:.0%}，移动止盈"
     return {
         "is_sell": bool(is_sell),
         "sell_criteria": [
             make_criterion(
-                "移动止盈全部卖出",
+                "移动止盈",
                 bool(is_sell),
                 reason if is_sell else "浮盈/回撤未达移动止盈",
                 "未达移动止盈条件",
@@ -262,7 +260,7 @@ def evaluate_cn_broad_sell(snapshot):
             "is_sell": is_sell,
             "sell_criteria": [
                 make_criterion(
-                    "估值转弱止盈全部卖出",
+                    "估值转弱止盈",
                     is_sell,
                     reason if is_sell else "估值/转弱未达分层止盈",
                     "未达分层止盈条件",
@@ -285,7 +283,7 @@ def evaluate_cn_broad_sell(snapshot):
         else:
             sell_criteria = [
                 make_criterion(
-                    "估值转弱止盈全部卖出",
+                    "估值转弱止盈",
                     False,
                     "估值/转弱未达分层止盈",
                     "未达分层止盈条件",
@@ -313,7 +311,7 @@ def evaluate_cn_broad_sell(snapshot):
             enabled=DUAL_PE_CLEAR_SELL_ENABLED,
         ) or [
             make_criterion(
-                "PE分位清仓卖出",
+                "PE分位卖出",
                 True,
                 pe_reason,
                 applicable=True,
@@ -356,7 +354,7 @@ def evaluate_cn_broad_sell(snapshot):
     reason = "浮盈≥50%后自峰值回撤≥15%，移动止盈"
     sell_criteria = [
         make_criterion(
-            "移动止盈全部卖出",
+            "移动止盈",
             bool(is_sell),
             reason if is_sell else "浮盈/回撤未达移动止盈",
             "未达移动止盈条件",

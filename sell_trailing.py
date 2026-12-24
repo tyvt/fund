@@ -211,6 +211,7 @@ def simulate_trades_trailing(
     sell_count = 0
     buy_dates = []
     sell_dates = []
+    sell_details = []
     sold_since_buy = False
 
     trail = trailing_cfg or {}
@@ -311,6 +312,17 @@ def simulate_trades_trailing(
             proceeds = units * price
             total_sold += proceeds
             trade_capital.record_sell(dt, proceeds)
+            sell_details.append(
+                {
+                    "date": day,
+                    "close": price,
+                    "cost_basis": avg_cost,
+                    "peak_price": peak_since_buy,
+                    "days_since_buy": (
+                        (dt - last_buy_dt).days if last_buy_dt is not None else None
+                    ),
+                }
+            )
             units = 0.0
             cost_basis = 0.0
             peak_since_buy = 0.0
@@ -354,6 +366,7 @@ def simulate_trades_trailing(
         "return_pct": return_pct,
         "buy_dates": buy_dates,
         "sell_dates": sell_dates,
+        "sell_details": sell_details,
         **trade_metrics,
     }
 
@@ -393,9 +406,9 @@ def pe_clear_sell_hit(market_pct, self_pct, threshold_pct, enabled):
     market = _pe_pct_value(market_pct)
     own = _pe_pct_value(self_pct)
     if market is not None and market > threshold:
-        return True, "全指PE分位>%.0f%%清仓" % threshold
+        return True, "全指PE分位>%.0f%%" % threshold
     if own is not None and own > threshold:
-        return True, "自身PE分位>%.0f%%清仓" % threshold
+        return True, "自身PE分位>%.0f%%" % threshold
     return False, None
 
 
@@ -467,7 +480,7 @@ class ExtremeSellTracker:
                 and gain >= self.gain_min_pct):
             self._states.pop(code, None)
             return finish({"is_sell": True, "fraction": 1.0,
-                           "reason": "极端估值清仓"})
+                           "reason": "极端估值"})
         return finish(empty)
 
     def reset(self, code=None):

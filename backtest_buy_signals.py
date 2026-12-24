@@ -1,6 +1,7 @@
 """按当前买入标准回测指定年份各指数/模块的买入天数与定投收益。"""
 
 import argparse
+import logging
 import sys
 from dataclasses import dataclass
 
@@ -711,18 +712,18 @@ def _panel_through_date(panel, date_str, date_col="date"):
 
 def _criterion_name_from_sell_reason(reason: str) -> str:
     if not reason:
-        return "卖出执行"
+        return "卖出触发"
     if "PE分位" in reason or "全指PE" in reason:
-        return "PE分位清仓卖出"
+        return "PE分位卖出"
     if "极端估值" in reason:
-        return "PE分位清仓卖出"
+        return "PE分位卖出"
     if "估值分层" in reason or "分层止盈" in reason:
         return "分层止盈卖出"
     if "回撤" in reason or "A后" in reason:
-        return "移动止盈全部卖出"
+        return "移动止盈"
     if "转弱" in reason:
-        return "估值转弱止盈全部卖出"
-    return "卖出执行"
+        return "估值转弱止盈"
+    return "卖出触发"
 
 
 def _replay_chart_sell_reason(
@@ -772,6 +773,9 @@ def _replay_chart_sell_reason(
 
         valuation_sell_fn = cyb_valuation_sell_fn
     else:
+        return None
+
+    if valuation_sell_fn is None:
         return None
 
     from backtest_trade_signals import (
@@ -865,6 +869,69 @@ def _replay_chart_sell_reason(
     return None
 
 
+def _replay_chart_trailing_sell_detail(
+    code,
+    panel,
+    kind,
+    date_str,
+    *,
+    start_date,
+    end_date,
+    amounts,
+    buy_fn,
+    date_col="date",
+    price_col="close",
+    replay_cache=None,
+):
+    """纯移动止盈：复用回测引擎的 sell_details，同一区间只模拟一次。"""
+    if kind != "cn_broad":
+        return None
+    from backtest_trade_signals import _cn_broad_trailing_cfg, _resolve_trade_amount
+    from config.backtest_risk import (
+        cn_broad_sell_enabled,
+        cn_broad_trailing_sell_enabled,
+    )
+    from config.buy_amount import get_chart_buy_amount
+    from sell_trailing import simulate_trades_trailing
+
+    if not cn_broad_trailing_sell_enabled(code) or cn_broad_sell_enabled(code):
+        return None
+    trail_cfg = _cn_broad_trailing_cfg(code)
+    if not trail_cfg:
+        return None
+    cache_key = (str(code), str(start_date), str(end_date), date_col, price_col)
+    if replay_cache is not None and cache_key in replay_cache:
+        details = replay_cache[cache_key]
+    else:
+        details = []
+        amt = get_chart_buy_amount(code, amounts)
+        if amt is not None and amt > 0:
+            sim_amt = _resolve_trade_amount(
+                code, amt, amounts, panel, start_date, end_date, buy_fn, date_col
+            )
+            if sim_amt:
+                stats = simulate_trades_trailing(
+                    panel,
+                    start_date,
+                    end_date,
+                    amount=sim_amt,
+                    date_col=date_col,
+                    buy_fn=buy_fn,
+                    valuation_sell_fn=None,
+                    trailing_cfg=trail_cfg,
+                    valuation_price_col=price_col,
+                    index_code=code,
+                )
+                details = (stats or {}).get("sell_details") or []
+        if replay_cache is not None:
+            replay_cache[cache_key] = details
+    target = str(date_str)[:10]
+    for detail in details:
+        if str(detail.get("date") or "")[:10] == target:
+            return detail
+    return None
+
+
 def _sell_criteria_rows_for_chart_sell_day(
     code,
     panel,
@@ -877,9 +944,46 @@ def _sell_criteria_rows_for_chart_sell_day(
     end_date=None,
     amounts=None,
     buy_fn=None,
+    replay_cache=None,
 ):
     """与图表 sell 列对齐：优先回放引擎，再回退静态评估。"""
     if start_date and amounts is not None and buy_fn is not None:
+        if kind == "cn_broad":
+            from config.backtest_risk import (
+                cn_broad_sell_enabled,
+                cn_broad_trailing_sell_enabled,
+            )
+
+            if cn_broad_trailing_sell_enabled(code) and not cn_broad_sell_enabled(code):
+                detail = _replay_chart_trailing_sell_detail(
+                    code,
+                    panel,
+                    kind,
+                    date_str,
+                    start_date=start_date,
+                    end_date=end_date,
+                    amounts=amounts,
+                    buy_fn=buy_fn,
+                    date_col=date_col,
+                    replay_cache=replay_cache,
+                )
+                if detail:
+                    from config.cn_broad import get_cn_broad_signal_config
+                    from sell_criteria_display import trailing_sell_criteria_rows
+
+                    rows = trailing_sell_criteria_rows(
+                        detail, get_cn_broad_signal_config(code)
+                    )
+                    if rows:
+                        return rows
+                return [
+                    make_criterion(
+                        "卖出触发",
+                        True,
+                        "图表当日标记为卖出信号",
+                        applicable=True,
+                    )
+                ]
         replay_reason = _replay_chart_sell_reason(
             code,
             panel,
@@ -942,7 +1046,7 @@ def _sell_criteria_rows_for_chart_sell_day(
     if hist is None or hist.empty:
         return [
             make_criterion(
-                "卖出执行", True, "回测在该日标记卖出", applicable=True
+                "卖出触发", True, "回测在该日标记卖出", applicable=True
             )
         ]
     last_row = hist.iloc[-1]
@@ -984,7 +1088,7 @@ def _sell_criteria_rows_for_chart_sell_day(
                     return rows
                 return [
                     make_criterion(
-                        "估值转弱止盈全部卖出",
+                        "估值转弱止盈",
                         True,
                         decision["reason"],
                         applicable=True,
@@ -1031,7 +1135,7 @@ def _sell_criteria_rows_for_chart_sell_day(
             return sell_eval["sell_criteria"]
         return [
             make_criterion(
-                "卖出执行",
+                "卖出触发",
                 True,
                 sell_eval.get("sell_summary") or "回测在该日标记卖出",
                 applicable=True,
@@ -1065,7 +1169,7 @@ def _sell_criteria_rows_for_chart_sell_day(
             return ev["criteria"]
     return [
         make_criterion(
-            "卖出执行", True, "回测在该日标记卖出", applicable=True
+            "卖出触发", True, "回测在该日标记卖出", applicable=True
         )
     ]
 
@@ -1091,6 +1195,7 @@ def patch_sell_day_cond_json_in_table(
     if "cond_json" not in table.columns:
         return table
     out = table.copy()
+    replay_cache = {}
     for idx, row in out.iterrows():
         if row.get("sell") != "卖出":
             continue
@@ -1107,9 +1212,23 @@ def patch_sell_day_cond_json_in_table(
                 end_date=end_date,
                 amounts=amounts,
                 buy_fn=buy_fn,
+                replay_cache=replay_cache,
             )
-        except Exception:
-            continue
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "卖出指标投影失败 %s %s: %s", code, date_str, exc
+            )
+            criteria = [
+                make_criterion(
+                    "卖出触发", True, "图表当日标记为卖出信号", applicable=True
+                )
+            ]
+        if not criteria:
+            criteria = [
+                make_criterion(
+                    "卖出触发", True, "图表当日标记为卖出信号", applicable=True
+                )
+            ]
         out.at[idx, "cond_json"] = json.dumps(
             _criteria_to_rows(criteria), ensure_ascii=False
         )

@@ -45,6 +45,8 @@ def test_engine_no_sell_without_new_buy_after_partial_sell():
     assert stats["sell_count"] == 1
     assert stats["sell_dates"] == ["2026-01-02"]
     assert stats["final_units"] == 0
+    assert len(stats["sell_details"]) == 1
+    assert stats["sell_details"][0]["date"] == "2026-01-02"
     assert calls == [0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
 
@@ -67,5 +69,5 @@ def test_snapshot_sell_eval_override():
     out = evaluate_cn_broad_sell(snap)
     assert out["is_sell"] is True
     assert out["sell_summary"] == "触发卖出: gate"
-    assert out["sell_criteria"][0]["name"] == "估值转弱止盈全部卖出"
+    assert out["sell_criteria"][0]["name"] == "估值转弱止盈"
     assert out["sell_criteria"][0]["passed"] is True

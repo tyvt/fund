@@ -673,10 +673,6 @@ def _sell_metrics_from_conditions(conditions, *, is_sell: bool) -> list[dict]:
         rows.append(
             {"name": "卖出触发", "passed": True, "detail": "图表当日标记为卖出信号"}
         )
-    if not any("全部清仓" in str(r.get("detail") or "") for r in rows):
-        rows.append(
-            {"name": "卖出比例", "passed": True, "detail": "100% 全部清仓（无分批止盈）"}
-        )
     return rows
 
 
@@ -911,7 +907,7 @@ def render_backtest_html(
   <div id="statsText" class="stats-text"></div>
   <div id="statsSample" class="stats-sample"></div>
   <div id="chart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有，触发即100%全部清仓，无分批止盈）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
     const ADVICE_BY_DATE = {advice_by_date_json};

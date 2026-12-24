@@ -22,13 +22,13 @@ class TestCnBroadSellPriority(unittest.TestCase):
             "is_sell": True,
             "sell_criteria": [
                 {
-                    "name": "PE分位清仓卖出",
+                    "name": "PE分位卖出",
                     "passed": True,
-                    "detail": "自身PE分位 > 90%清仓",
+                    "detail": "自身PE分位>90%",
                     "applicable": True,
                 }
             ],
-            "sell_summary": "触发卖出: 自身PE分位 > 90%清仓",
+            "sell_summary": "触发卖出: 自身PE分位>90%",
         }
         snap = {
             "code": "000688",
@@ -66,7 +66,7 @@ class TestCnBroadSellPriority(unittest.TestCase):
         self.assertFalse(ev["is_buy"])
         self.assertEqual(ev["signal_short"], SIGNAL_SELL)
         names = [c["name"] for c in ev["criteria"]]
-        self.assertIn("PE分位清仓卖出", names)
+        self.assertIn("PE分位卖出", names)
 
 
 class TestCnBroadSingleSourcePE(unittest.TestCase):

@@ -933,15 +933,14 @@ def test_build_advice_by_date_sell_signal_and_metrics():
 
 
 def test_sell_metrics_from_conditions_fallback():
-    """卖出日无条件行时降级为卖出触发占位，并附全仓卖出口径。"""
+    """卖出日只投影条件行，不再附加默认全仓说明。"""
     conds = [{"name": "PE 分位", "passed": True, "detail": "x"}]
     rows = _sell_metrics_from_conditions(conds, is_sell=True)
-    assert [r["name"] for r in rows] == ["PE 分位", "卖出比例"]
-    assert rows[1]["detail"] == "100% 全部清仓（无分批止盈）"
+    assert [r["name"] for r in rows] == ["PE 分位"]
+    assert all("全部清仓" not in str(r["detail"]) for r in rows)
 
     rows2 = _sell_metrics_from_conditions([], is_sell=True)
-    assert rows2[0]["name"] == "卖出触发"
-    assert rows2[1]["name"] == "卖出比例"
+    assert [r["name"] for r in rows2] == ["卖出触发"]
 
 
 def test_render_html_advice_tooltip_hooks_by_date():

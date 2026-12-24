@@ -91,18 +91,21 @@ def test_cn_broad_both_entries_confirm_trim_then_clear():
         assert cn_broad_signal.cn_broad_valuation_sell_fn("000688", snap)["is_sell"] is False
     day3 = _weak_snap(95.0, day=3, close=1994.32, ma20=1996.06, ret20=0.199, dd60=-0.097)
     fn = cn_broad_signal.cn_broad_valuation_sell_fn("000688", day3)
-    assert fn["is_sell"] is True and fn["fraction"] == 1.0 and "清仓" in fn["reason"]
+    assert fn["is_sell"] is True and fn["fraction"] == 1.0
+    assert "转弱" in fn["reason"] and "清仓" not in fn["reason"]
     # 同日重复调用走行键缓存，不重复推进状态
     assert cn_broad_signal.cn_broad_valuation_sell_fn("000688", day3) == fn
     day4 = _weak_snap(98.2, day=4, close=1924.27, ma20=2017.42, ret20=0.094, dd60=-0.128)
     fn2 = cn_broad_signal.cn_broad_valuation_sell_fn("000688", day4)
-    assert fn2["is_sell"] is True and fn2["fraction"] == 1.0 and "清仓" in fn2["reason"]
+    assert fn2["is_sell"] is True and fn2["fraction"] == 1.0
+    assert "转弱" in fn2["reason"] and "清仓" not in fn2["reason"]
     _reset_000688_tracker()
     for day in (1, 2, 3):
         snap = _weak_snap(90.5, day=day)
         cn_broad_signal.evaluate_cn_broad_sell(snap)
     panel = cn_broad_signal.evaluate_cn_broad_sell(_weak_snap(95.0, day=3))
-    assert panel["is_sell"] is True and "清仓" in panel["sell_summary"]
+    assert panel["is_sell"] is True and "转弱" in panel["sell_summary"]
+    assert "清仓" not in panel["sell_summary"]
 
 
 def test_cn_broad_momentum_trail_floor_and_flat_reset():
@@ -113,7 +116,8 @@ def test_cn_broad_momentum_trail_floor_and_flat_reset():
     for day in (1, 2):
         tracker.evaluate("000688", _weak_snap(90.5, day=day))
     res3 = tracker.evaluate("000688", _weak_snap(90.5, day=3))
-    assert res3["fraction"] == 1.0 and "清仓" in res3["reason"]
+    assert res3["fraction"] == 1.0 and "转弱" in res3["reason"]
+    assert "清仓" not in res3["reason"]
     assert tracker.evaluate("000688", _weak_snap(90.5, day=3)) == res3
     assert tracker.evaluate("000688", {"code": "000688", "pe_percentile": 90.5})["is_sell"] is False
     # 空仓（cost=0）清空状态
