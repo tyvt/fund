@@ -187,7 +187,7 @@ def _recent_pe_confirm_streak(panel, trim_pe_pct, confirm_days):
 
 
 def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
-    """为 PE、股息率、股债利差计算滚动历史分位。"""
+    """为 PE、PB、股息率、股债利差计算滚动历史分位。"""
     if panel is None or panel.empty:
         return None
 
@@ -203,6 +203,11 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
     out["ret20"] = close / close.shift(20) - 1
     out["dd60"] = close / close.rolling(60).max() - 1
     out["pe_percentile"] = rolling_percentile_series(out["pe"], window, min_days)
+    pb_series = (
+        out["pb"] if "pb" in out.columns
+        else pd.Series(float("nan"), index=out.index, dtype="float64")
+    )
+    out["pb_percentile"] = rolling_percentile_series(pb_series, window, min_days)
     out["dividend_percentile"] = rolling_percentile_series(
         out["dividend_yield"], window, min_days
     )
@@ -273,6 +278,11 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "bond_yield": bond_yield,
         "spread": spread,
         "pe_percentile": latest_row["pe_percentile"],
+        "pb_percentile": (
+            float(latest_row["pb_percentile"])
+            if pd.notna(latest_row.get("pb_percentile"))
+            else None
+        ),
         "pe_freeze_note": pe_freeze_note,
         "dividend_percentile": latest_row["dividend_percentile"],
         "spread_percentile": latest_row["spread_percentile"],
@@ -322,7 +332,6 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         ),
         "high_lookback_days": cfg.get("buy_high_lookback_days", 252),
         "pb": None,
-        "pb_percentile": None,
         "history_days": int(panel["pe"].notna().sum()),
         "panel": panel,
         **row_price_position_fields(latest_row),

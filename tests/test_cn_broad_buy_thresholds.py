@@ -1,4 +1,4 @@
-"""深证100（399330）自身 PE 分位买入阈值（11）边界与 env 覆盖单测。"""
+"""深证100（399330）自身 PE/PB 分位买入阈值（均 11）边界与 env 覆盖单测。"""
 
 from config.cn_broad import get_cn_broad_signal_config
 from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
@@ -7,6 +7,7 @@ from price_position import effective_max_above_low_pct
 
 def _snapshot(
     pe_percentile=11.0,
+    pb_percentile=5.0,
     spread_percentile=96.0,
     year_range_position=0.30,
     pct_above_low=0.01,
@@ -14,6 +15,7 @@ def _snapshot(
     return {
         "code": "399330",
         "pe_percentile": pe_percentile,
+        "pb_percentile": pb_percentile,
         "spread_percentile": spread_percentile,
         "year_range_position": year_range_position,
         "pct_above_low": pct_above_low,
@@ -28,10 +30,16 @@ def _pe_item(result):
     return next(c for c in result["criteria"] if c["name"] == "自身PE分位")
 
 
+def _pb_item(result):
+    return next(c for c in result["criteria"] if c["name"] == "自身PB分位")
+
+
 def test_399330_pe_max_override_only_this_index():
     assert get_cn_broad_signal_config("399330")["buy_pe_percentile_max"] == 11.0
+    assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 11.0
     assert get_cn_broad_signal_config("399330")["buy_max_above_low_pct"] == 0.037
     assert get_cn_broad_signal_config("000688")["buy_pe_percentile_max"] == 0.0
+    assert get_cn_broad_signal_config("000688")["buy_pb_percentile_max"] == 0.0
     assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.07
 
 
@@ -108,6 +116,7 @@ def test_399330_vectorized_mask_matches_scalar_above_low():
     panel = pd.DataFrame(
         {
             "pe_percentile": [11.0, 11.0],
+            "pb_percentile": [5.0, 5.0],
             "spread_percentile": [96.0, 96.0],
             "year_range_position": [0.30, 0.30],
             "pct_above_low": [0.037, 0.038],
@@ -218,6 +227,7 @@ def test_399330_vectorized_mask_matches_scalar_pe():
     panel = pd.DataFrame(
         {
             "pe_percentile": [11.0, 11.1, float("nan"), 11.0],
+            "pb_percentile": [5.0, 5.0, 5.0, 5.0],
             "spread_percentile": [96.0, 96.0, 96.0, 96.0],
             "year_range_position": [0.30, 0.30, 0.30, 0.30],
             "pct_above_low": [0.01, 0.01, 0.01, 0.01],
@@ -226,3 +236,75 @@ def test_399330_vectorized_mask_matches_scalar_pe():
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
     assert list(mask) == [True, False, False, True]
+
+
+def test_399330_pb_boundary_and_display_only():
+    ok = evaluate_cn_broad_buy(_snapshot(pb_percentile=11.0))
+    assert ok["is_buy"] is True
+    pb = _pb_item(ok)
+    assert pb["passed"] is True
+    assert "需≤11%" in pb["detail"]
+    assert pb["applicable"] is False and pb["display_only"] is True
+    # 展示项不参与评分/need/total：与 PB=5 时的基线一致
+    baseline = evaluate_cn_broad_buy(_snapshot(pb_percentile=5.0))
+    assert (ok["total"], ok["score"]) == (baseline["total"], baseline["score"])
+
+    blocked = evaluate_cn_broad_buy(_snapshot(pb_percentile=11.1))
+    assert blocked["is_buy"] is False
+    assert _pb_item(blocked)["passed"] is False
+    assert "自身PB分位" in blocked["summary"]
+
+
+def test_399330_pb_missing_or_invalid_blocks_buy():
+    for value in (None, float("nan"), "abc", True):
+        ev = evaluate_cn_broad_buy(_snapshot(pb_percentile=value))
+        assert ev["is_buy"] is False
+        assert _pb_item(ev)["passed"] is False
+        assert "自身PB分位" in ev["summary"]
+
+
+def test_399330_pb_max_env_override(monkeypatch):
+    key = "CN_BROAD_399330_BUY_PB_PERCENTILE_MAX"
+    try:
+        monkeypatch.setenv(key, "15")
+        get_cn_broad_signal_config.cache_clear()
+        assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 15.0
+        assert evaluate_cn_broad_buy(_snapshot(pb_percentile=15.0))["is_buy"] is True
+        assert evaluate_cn_broad_buy(_snapshot(pb_percentile=15.1))["is_buy"] is False
+        monkeypatch.setenv(key, "0")
+        get_cn_broad_signal_config.cache_clear()
+        assert evaluate_cn_broad_buy(_snapshot(pb_percentile=99.0))["is_buy"] is True
+        assert all(c["name"] != "自身PB分位" for c in evaluate_cn_broad_buy(_snapshot())["criteria"])
+    finally:
+        monkeypatch.delenv(key, raising=False)
+        get_cn_broad_signal_config.cache_clear()
+    assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 11.0
+
+
+def test_other_cn_broad_index_pb_gate_disabled():
+    snap = _snapshot(
+        pe_percentile=99.0,
+        pb_percentile=None,
+        spread_percentile=96.0,
+    )
+    snap["code"] = "000688"
+    snap["market_pe_percentile"] = 20.0
+    assert evaluate_cn_broad_buy(snap)["is_buy"] is True
+    assert all(c["name"] != "自身PB分位" for c in evaluate_cn_broad_buy(snap)["criteria"])
+
+
+def test_399330_vectorized_mask_matches_scalar_pb():
+    import pandas as pd
+
+    panel = pd.DataFrame(
+        {
+            "pe_percentile": [11.0, 11.0, 11.0, 11.0, 11.0],
+            "pb_percentile": [11.0, 11.1, float("nan"), "abc", None],
+            "spread_percentile": [96.0] * 5,
+            "year_range_position": [0.30] * 5,
+            "pct_above_low": [0.01] * 5,
+            "pct_below_high": [0.30] * 5,
+        }
+    )
+    mask = vectorized_cn_broad_buy_mask(panel, "399330")
+    assert list(mask) == [True, False, False, False, False]

@@ -17,6 +17,7 @@ _CN_BROAD_CFG_SUFFIX = {
     "buy_spread_percentile_min": "BUY_SPREAD_PERCENTILE_MIN",
     "buy_require_spread": "BUY_REQUIRE_SPREAD",
     "buy_pe_percentile_max": "BUY_PE_PERCENTILE_MAX",
+    "buy_pb_percentile_max": "BUY_PB_PERCENTILE_MAX",
     "buy_min_applicable_criteria": "BUY_MIN_APPLICABLE_CRITERIA",
     "buy_min_pass_score_floor": "BUY_MIN_PASS_SCORE_FLOOR",
     "percentile_window": "PERCENTILE_WINDOW",
@@ -85,6 +86,8 @@ def _cn_broad_index_defaults(**overrides):
         "buy_require_spread": True,
         # 自身 PE 分位上限：>0 时取代股债利差分位作为买入首判据与硬门；0 表示关闸、沿用利差逻辑
         "buy_pe_percentile_max": 0.0,
+        # 自身 PB 分位上限：>0 时与 PE 硬门叠加（AND）；0 表示关闸，其余指数零影响
+        "buy_pb_percentile_max": 0.0,
         "buy_min_applicable_criteria": 2,
         "buy_min_pass_score_floor": 3,
         "percentile_window": 2520,
@@ -172,8 +175,12 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 自身PE分位≤11 买286、卖2、收益 +74.04%、XIRR 9.597%（全网格 XIRR 最优），
         # 现利差≥96/近低91 为买240、卖2、+76.89%、XIRR 9.42%；
         # 保留原利差阈值不动，env 将 PE 上限置 0 时精确回退原利差硬门
+        # 叠加自身 PB 分位硬门≤11：PE≤11 且 PB≤11 买260、卖2、+76.59%、XIRR 9.6706%
+        # （全网格最优 PB≤11.5 为 9.6733%，差 0.0027pp；用户确认选择与 PE 对称的 11）
+        # PB≤10 买243/+38.86%/XIRR5.69%，PB≥18 对买点无过滤效果
         buy_max_above_low_pct=0.037,
         buy_pe_percentile_max=11.0,
+        buy_pb_percentile_max=11.0,
         buy_spread_percentile_min=96,
         buy_near_year_low_spread_relax=5.0,
         percentile_min_days=250,

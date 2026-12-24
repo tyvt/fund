@@ -375,6 +375,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
 
     spread_pct = snapshot.get("spread_percentile")
     pe_pct = snapshot.get("pe_percentile")
+    pb_pct = snapshot.get("pb_percentile")
     year_range = snapshot.get("year_range_position")
     near_low = is_near_year_low(
         year_range, cfg.get("buy_near_year_low_range_pct")
@@ -419,6 +420,19 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             pe_val = None
     pe_applicable = pe_val is not None and pe_val == pe_val  # NaN 与自身不等
     pe_ok = pe_applicable and pe_val <= pe_limit
+
+    # 自身 PB 分位硬门（>0 启用）：与 PE 硬门叠加（AND），缺失/NaN/非数字 fail-closed；
+    # 阈值<=0 时关闸，其余指数零影响。
+    pb_max = cfg.get("buy_pb_percentile_max", 0.0)
+    pb_mode = pb_max > 0
+    pb_val = None
+    if pb_pct is not None and not isinstance(pb_pct, bool):
+        try:
+            pb_val = float(pb_pct)
+        except (TypeError, ValueError):
+            pb_val = None
+    pb_applicable = pb_val is not None and pb_val == pb_val  # NaN 与自身不等
+    pb_ok = pb_applicable and pb_val <= pb_max
 
     # 大盘绝对估值闸门（000906 中证全指 PE 分位一票否决，与创业板指同口径）。
     # 阈值<=0 关闸：跳过否决、criterion 不适用（避免缺列/缺值全否决陷阱）。
@@ -529,6 +543,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     else:
         need = max(1, total)
     valuation_gate = pe_ok if pe_mode else (spread_ok or not cfg["buy_require_spread"])
+    if pb_mode:
+        valuation_gate = valuation_gate and pb_ok
     base_buy = (
         valuation_gate
         and score >= need
@@ -568,7 +584,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     failed = [c["name"] for c in applicable if not c["passed"]]
     if is_buy:
         summary = (
-            "自身PE分位与价格位置处历史有利区间"
+            "自身PE/PB分位与价格位置处历史有利区间"
+            if pb_mode
+            else "自身PE分位与价格位置处历史有利区间"
             if pe_mode
             else "股债利差与价格位置处历史有利区间"
         )
@@ -576,6 +594,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = sell_eval["sell_summary"]
     elif pe_mode and not pe_ok:
         summary = "自身PE分位未达买入门槛，是主要制约因素"
+    elif pb_mode and not pb_ok:
+        summary = "自身PB分位未达买入门槛，是主要制约因素"
     elif not pe_mode and not spread_ok:
         summary = "股债利差未达买入门槛，是主要制约因素"
     elif failed:
@@ -584,6 +604,19 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = "指标接近但未同时满足买入条件"
 
     display_criteria = sell_eval["sell_criteria"] if is_sell else applicable
+    if pb_mode and not is_sell:
+        # 硬门展示项：不参与评分/need/total，但进入回测阈值摘要与实时信号区块
+        display_criteria = [
+            *display_criteria,
+            make_criterion(
+                "自身PB分位",
+                pb_ok,
+                f"{pct_text(pb_val if pb_applicable else None)}（需≤{pb_max:g}%）",
+                "自身PB分位偏高",
+                applicable=False,
+                display_only=True,
+            ),
+        ]
     freeze_note = snapshot.get("pe_freeze_note")
     if freeze_note:
         # 调样日口径切换：分位沿用前值，作为展示项标注（不参与评分）。
@@ -626,6 +659,7 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
     cfg = get_cn_broad_signal_config(index_code)
     pe_pct = _col("pe_percentile")
     spread_pct = _col("spread_percentile")
+    pb_pct = _col("pb_percentile")
     year_range = _col("year_range_position")
     pct_above_low = _col("pct_above_low")
     pct_below_high = _col("pct_below_high")
@@ -718,6 +752,10 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
             else pd.Series(True, index=panel.index)
         )
     )
+    pb_max = cfg.get("buy_pb_percentile_max", 0.0)
+    if pb_max > 0:
+        pb_ok = pb_pct.notna().to_numpy() & (pb_pct.to_numpy() <= pb_max)
+        valuation_gate = valuation_gate & pb_ok
     base_buy = (
         valuation_gate
         & (score.to_numpy() >= need)
