@@ -70,6 +70,7 @@ def _config_payload() -> dict:
             "gate": gate.get("mode"),
             "spread_floor": _num(gate.get("spread_floor")),
             "pe_ceil": _num(gate.get("pe_ceil")),
+            "pct_below_high_floor": _num(gate.get("pct_below_high_floor")),
             "buy_max_above_low_pct": _num(
                 get_dividend_signal_config(code).get("buy_max_above_low_pct")
             ),
@@ -103,6 +104,8 @@ def _config_payload() -> dict:
 
 def _recompute_meta(section: dict, condition: dict) -> dict | None:
     """为随实时价变动的条件生成前端重算参数。"""
+    from config import describe_dividend_b_gate
+
     name = condition.get("name") or ""
     sn = section.get("snapshot") or {}
     cfg_meta = None
@@ -144,13 +147,21 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
             "threshold": _num(sn.get("trend_fuse_threshold")),
         }
     elif name == "价格回撤":
-        # 红利 B 闸「价格回撤」= 1 - 实时价 / 近252日高点；阈值取详情中的「需≥X%」
-        pct = re.search(r"需≥\s*([\d.]+)\s*%", condition.get("detail") or "")
+        # 红利 B 闸阈值以 describe_dividend_b_gate 为准，避免详情文案与配置漂移
+        threshold = None
+        code = section.get("code")
+        if code:
+            g = describe_dividend_b_gate(code)
+            if g.get("mode") == "B":
+                threshold = _num(g.get("pct_below_high_floor"))
+        if threshold is None:
+            pct = re.search(r"需≥\s*([\d.]+)\s*%", condition.get("detail") or "")
+            threshold = (_num(pct.group(1)) / 100.0) if pct else None
         cfg_meta = {
             "kind": "drawdown",
             "lookback": int(sn.get("high_lookback_days") or 252),
             "high": _num(sn.get("lookback_high_price")),
-            "threshold": (_num(pct.group(1)) / 100.0) if pct else None,
+            "threshold": threshold,
         }
     elif name == "回撤加码":
         # 双创仅展示的条件：按实时价回撤重算加码倍数，不参与门槛判定

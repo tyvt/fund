@@ -602,6 +602,7 @@ def _criteria_to_rows(criteria):
 
 def _dividend_daily_criteria(row, code, snap):
     """红利 evaluator 仅 bool：逐条件 passed/detail 从 panel 行指标与门槛自组。"""
+    from config import format_dividend_gate_pct
     from dividend_data import describe_dividend_b_gate, get_dividend_signal_config, is_buy_signal_row
     from signal_format import make_criterion
 
@@ -636,7 +637,11 @@ def _dividend_daily_criteria(row, code, snap):
             make_criterion(
                 "近252日回撤",
                 _valid(pbh) and float(pbh) >= dd_floor,
-                f"{_pct(pbh)}（需≥{dd_floor * 100:.0f}%）" if _valid(pbh) else "—",
+                (
+                    f"{_pct(pbh)}（需≥{format_dividend_gate_pct(dd_floor)}）"
+                    if _valid(pbh)
+                    else "—"
+                ),
             ),
         ]
     cfg = get_dividend_signal_config(code)

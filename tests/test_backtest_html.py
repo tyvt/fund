@@ -200,9 +200,9 @@ def test_export_recompute_meta_and_decision_payload():
             "snapshot": {"spread_percentile": 24.6, "close": 11279.21},
         },
     }
-    cond = {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥10%）"}
+    cond = {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥12.6%）"}
     assert _recompute_meta(section, cond) == {
-        "kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.1
+        "kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.126
     }
     addon = _recompute_meta({**section, "code": "000688"},
                             {"name": "回撤加码", "passed": True, "detail": "当前 3倍"})
@@ -257,7 +257,7 @@ def _live_decision_fixture():
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 11279.21,
             "conditions": [
                 c("利差分位", False, "24.6%（需≥30%）"),
-                c("PE 分位", False, "93.7%（需≤50%）"),
+                c("PE 分位", False, "93.7%（需≤60%）"),
                 c("价格回撤", False, "2.9%（需≥12.6%）",
                   {"kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.126}),
             ],

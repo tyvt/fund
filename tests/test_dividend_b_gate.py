@@ -249,18 +249,18 @@ def test_h30269_env_pe_ceil_override(monkeypatch):
 
     name = "DIVIDEND_H30269_B_STOP_PE_PCT_CEIL"
     monkeypatch.delenv(name, raising=False)
-    assert _env_float_any((name,), 50.0) == 50.0
+    assert _env_float_any((name,), 60.0) == 60.0
     monkeypatch.setenv(name, "55")
-    assert _env_float_any((name,), 50.0) == 55.0
+    assert _env_float_any((name,), 60.0) == 55.0
 
 
-# --- 分指数 PE 上限覆盖（000922=60，H30269=50）---
+# --- 分指数 PE 上限覆盖（000922/H30269=60）---
 
 
 def test_pe_ceil_override_000922_and_h30269():
-    """000922 PE 60；H30269 PE 50；930955 仍为 90。"""
-    assert describe_dividend_b_gate("000922")["pe_ceil"] == 60.0
-    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 50.0
+    """000922/H30269 PE 60；930955 仍为 90。"""
+    for code in ("000922", "H30269"):
+        assert describe_dividend_b_gate(code)["pe_ceil"] == 60.0
     assert describe_dividend_b_gate("930955")["pe_ceil"] == 90.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
@@ -272,10 +272,10 @@ def test_pe_ceil_override_boundary_and_panel_consistency():
     assert is_buy_signal(0.03, 45.0, 60.1, "000922", pct_below_high=PRICE_OK) is False
     r922 = _eval("000922", 45.0, 60.1, pct_below_high=PRICE_OK)
     assert "≤60%" in next(c for c in r922["criteria"] if c["name"] == "PE 分位")["detail"]
-    assert is_buy_signal(0.03, 45.0, 50.0, "H30269", pct_below_high=PRICE_OK) is True
-    assert is_buy_signal(0.03, 45.0, 50.1, "H30269", pct_below_high=PRICE_OK) is False
-    rh = _eval("H30269", 45.0, 50.1, pct_below_high=PRICE_OK)
-    assert "≤50%" in next(c for c in rh["criteria"] if c["name"] == "PE 分位")["detail"]
+    assert is_buy_signal(0.03, 45.0, 60.0, "H30269", pct_below_high=PRICE_OK) is True
+    assert is_buy_signal(0.03, 45.0, 60.1, "H30269", pct_below_high=PRICE_OK) is False
+    rh = _eval("H30269", 45.0, 60.1, pct_below_high=PRICE_OK)
+    assert "≤60%" in next(c for c in rh["criteria"] if c["name"] == "PE 分位")["detail"]
     assert is_buy_signal(0.03, 45.0, 60.1, "930955", pct_below_high=PRICE_OK) is True
     d100 = _eval("930955", 45.0, 60.1, pct_below_high=PRICE_OK)
     assert "≤90%" in next(c for c in d100["criteria"] if c["name"] == "PE 分位")["detail"]

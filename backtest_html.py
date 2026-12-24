@@ -590,7 +590,11 @@ def _advice_recompute_condition(cond: dict, closes: list, live) -> dict:
             threshold = 0.10
         below = 1 - live / high
         out["passed"] = below >= threshold
-        out["detail"] = f"{below * 100:.1f}%（需≥{threshold * 100:.0f}%）"
+        from config import format_dividend_gate_pct
+
+        out["detail"] = (
+            f"{below * 100:.1f}%（需≥{format_dividend_gate_pct(threshold)}）"
+        )
     elif kind == "trend_ceil":
         threshold = rc.get("threshold")
         if threshold is None or threshold == "":

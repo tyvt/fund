@@ -186,15 +186,15 @@ DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
-# 分指数 PE 分位上限覆盖：000922 为 60；H30269 单独收紧至 50（2026-12-24）；
+# 分指数 PE 分位上限覆盖：000922、H30269 均为 60（2026-12-24）；
 # 930955 沿用全局 90。可分别用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
     "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
-    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 50.0),
+    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
 }
 # 价格位置闸门（0-1 小数尺度，回撤不足即停投）。2026-12-24：在 PE≤60 等既有约束上，
 # 仅再收紧 B 闸价格回撤下限约 10% 买点（2015 年以来回测：H30269 632→561、000922 643→565、930955 660→597）。
-# 同日：红利三指数 B 闸利差分位下限统一 30%；H30269 PE 上限 50（约 −21% 买点，价格回撤仍 12.6%）。
+# 同日：红利三指数 B 闸利差分位下限统一 30%；000922/H30269 PE 上限 60；价格回撤仍 13.3%/12.6%/10.5%。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
 )
