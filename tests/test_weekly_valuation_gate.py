@@ -48,7 +48,7 @@ def test_weekly_gate_nan_and_threshold_boundary():
 def test_000688_weekly_thresholds_scoped():
     cfg_688 = get_cn_broad_signal_config("000688")
     assert cfg_688["buy_weekly_pe_pct_max"] == 60.0
-    assert cfg_688["buy_weekly_pb_pct_max"] == 10.0
+    assert cfg_688["buy_weekly_pb_pct_max"] == 15.0
     for code in ("399330",):
         cfg = get_cn_broad_signal_config(code)
         assert cfg["buy_weekly_pe_pct_max"] == 0.0

@@ -153,13 +153,16 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 买次 312、收益 +136.25%、XIRR 27.84%、夏普 0.11、最大回撤 -48.54%
         # （原大盘PE分位≤33 基准：买次 256、+145.87%、XIRR 31.93%、夏普 0.18、-47.86%；
         #   双闸内无组合同时优于基准 XIRR 与夏普，详见消融报告）。
+        # 2026-12-24 用户要求增买次且 |ΔXIRR|≤1pp：细网格消融后 PB≤15、
+        # 距120日低点≤12%（近低 16%）、近1年区间≤42% → 买次 312→402、
+        # 收益 +134.05%、XIRR 27.36%（Δ-0.48pp）、夏普 0.108、MDD -48.54%。
         percentile_min_days=250,
         buy_weekly_pe_pct_max=60.0,
-        buy_weekly_pb_pct_max=10.0,
+        buy_weekly_pb_pct_max=15.0,
         buy_spread_percentile_min=64,
-        buy_max_above_low_pct=0.07,
+        buy_max_above_low_pct=0.12,
         buy_min_drawdown_from_high_pct=0.14,
-        buy_max_year_range_pct=0.38,
+        buy_max_year_range_pct=0.42,
         buy_mid_range_max_above_low_pct=0.05,
         buy_trend_downtrend_max_range_pct=0.06,
         # 科创50 极值卖点首档 85→90（全量敏感度测试：split 档 XIRR 极差 2.05pp，为有效旋钮；
@@ -194,9 +197,11 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 价格位置消融（用户 m01204）：移除近120日低点闸门（None）+ 近1年区间上限 0.48→0.40；
         # 基线 314 买/2 卖/+69.05%/XIRR 9.6791%/夏普 0.041 → 409 买/2 卖/+65.89%/XIRR 9.9407%/夏普 0.046
         # （Δ+0.2616pp；近120日低点单闸影响 <0.3pp，0.48 放宽无绑定，yr≤0.35 存在收益断崖）
+        # 2026-12-24 用户要求增买次且 |ΔXIRR|≤1pp：细网格消融后 PE≤32、近1年区间≤55%
+        # → 买次 409→489、卖 2、收益 +61.62%、XIRR 10.01%（Δ+0.07pp）、夏普 0.041。
         buy_max_above_low_pct=None,
-        buy_max_year_range_pct=0.40,
-        buy_pe_percentile_max=25.0,
+        buy_max_year_range_pct=0.55,
+        buy_pe_percentile_max=32.0,
         buy_pb_percentile_max=15.0,
         buy_spread_percentile_min=96,
         buy_near_year_low_spread_relax=5.0,
