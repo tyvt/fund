@@ -267,10 +267,10 @@ def _live_decision_fixture():
         "000922": {
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 5564.41,
             "conditions": [
-                c("利差分位", False, "8.7%（需≥30%）"),
-                c("PE 分位", False, "95.9%（需≤60%）"),
-                c("价格回撤", False, "6.9%（需≥10%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.10}),
+                c("利差分位", False, "8.7%（需≥95%）"),
+                c("PE 分位", False, "95.9%（需≤25%）"),
+                c("价格回撤", False, "6.9%（需≥20%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.20}),
             ],
             "decision": dec("dividend_b"),
         },

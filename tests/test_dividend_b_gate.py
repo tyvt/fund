@@ -10,39 +10,115 @@ from dividend_data import is_buy_signal
 DIVIDEND_CODES = ("H30269", "000922")
 
 
-PRICE_OK = 0.25  # 距252日高点回撤 25%，满足两指数各自价格闸门（默认 10%）
+def _gate_ok_inputs(code):
+    """各指数当前默认可买入样例（spread/pe/pb/回撤）。"""
+    gate = describe_dividend_b_gate(code)
+    floor = gate["pct_below_high_floor"]
+    return {
+        "spread": gate["spread_floor"] + 1.0,
+        "pe": min(gate["pe_ceil"] - 1.0, gate["pe_ceil"]),
+        "pb": min(gate["pb_ceil"] - 1.0, gate["pb_ceil"]),
+        "pct_below_high": max(floor + 0.05, floor),
+    }
 
 
 def test_b_gate_buy_normal():
     """分位未越界 + 价格回撤达标 -> 买入（每日定投口径）。"""
     for code in DIVIDEND_CODES:
-        assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=PRICE_OK) is True
+        s = _gate_ok_inputs(code)
+        assert (
+            is_buy_signal(
+                0.03,
+                s["spread"],
+                s["pe"],
+                code,
+                pct_below_high=s["pct_below_high"],
+                pb_percentile=s["pb"],
+            )
+            is True
+        )
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_b_gate_stop_spread_low(code):
-    """spread_percentile < 30 停投。"""
-    assert is_buy_signal(0.03, 29.9, 30.0, code, pct_below_high=PRICE_OK) is False
+    """spread_percentile 低于各自下限停投。"""
+    s = _gate_ok_inputs(code)
+    floor = describe_dividend_b_gate(code)["spread_floor"]
+    assert (
+        is_buy_signal(
+            0.03,
+            floor - 0.1,
+            s["pe"],
+            code,
+            pct_below_high=s["pct_below_high"],
+            pb_percentile=s["pb"],
+        )
+        is False
+    )
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_b_gate_stop_pe_high(code):
-    """pe_percentile > 90 停投。"""
-    assert is_buy_signal(0.03, 45.0, 90.1, code, pct_below_high=PRICE_OK) is False
+    """pe_percentile 高于各自上限停投。"""
+    s = _gate_ok_inputs(code)
+    ceil = describe_dividend_b_gate(code)["pe_ceil"]
+    assert (
+        is_buy_signal(
+            0.03,
+            s["spread"],
+            ceil + 0.1,
+            code,
+            pct_below_high=s["pct_below_high"],
+            pb_percentile=s["pb"],
+        )
+        is False
+    )
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_b_gate_nan_not_trigger(monkeypatch, code):
     """分位 NaN 视为不触发（与回测 stop_b 口径一致）；价格 NaN 停投。"""
-    assert is_buy_signal(0.03, float("nan"), 30.0, code, pct_below_high=PRICE_OK) is True
-    assert is_buy_signal(0.03, 45.0, float("nan"), code, pct_below_high=PRICE_OK) is True
-    assert is_buy_signal(0.03, float("nan"), float("nan"), code, pct_below_high=PRICE_OK) is True
-    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=float("nan")) is False
+    s = _gate_ok_inputs(code)
+    assert (
+        is_buy_signal(
+            0.03, float("nan"), s["pe"], code,
+            pct_below_high=s["pct_below_high"], pb_percentile=s["pb"],
+        )
+        is True
+    )
+    assert (
+        is_buy_signal(
+            0.03, s["spread"], float("nan"), code,
+            pct_below_high=s["pct_below_high"], pb_percentile=s["pb"],
+        )
+        is True
+    )
+    assert (
+        is_buy_signal(
+            0.03, float("nan"), float("nan"), code,
+            pct_below_high=s["pct_below_high"], pb_percentile=s["pb"],
+        )
+        is True
+    )
+    assert (
+        is_buy_signal(
+            0.03, s["spread"], s["pe"], code,
+            pct_below_high=float("nan"), pb_percentile=s["pb"],
+        )
+        is False
+    )
 
 
 def test_b_gate_ignores_spread_absolute():
     """B 规则不看利差绝对值/整组 veto 条件：spread 很小也不因 veto 拒买。"""
-    assert is_buy_signal(0.0001, 45.0, 30.0, "H30269", pct_below_high=PRICE_OK) is True
+    s = _gate_ok_inputs("H30269")
+    assert (
+        is_buy_signal(
+            0.0001, s["spread"], s["pe"], "H30269",
+            pct_below_high=s["pct_below_high"], pb_percentile=s["pb"],
+        )
+        is True
+    )
 
 
 def test_non_dividend_index_uses_veto():
@@ -84,7 +160,8 @@ def test_panel_b_criteria_names_and_constants(code):
     """B 模式面板四条口径：股债利差分位/PE分位/PB分位/近252日回撤。"""
     gate = describe_dividend_b_gate(code)
     assert gate["mode"] == "B"
-    result = _eval(code, 45.0, 30.0, pct_below_high=0.25)
+    s = _gate_ok_inputs(code)
+    result = _eval(code, s["spread"], s["pe"], pct_below_high=s["pct_below_high"], pb_percentile=s["pb"])
     assert _names(result) == ["股债利差分位", "PE分位", "PB分位", "近252日回撤"]
     joined = " ".join(c["detail"] for c in result["criteria"])
     assert "近10年" not in joined
@@ -100,17 +177,35 @@ def test_panel_b_criteria_names_and_constants(code):
 @pytest.mark.parametrize(
     "spread_pct,pe_pct",
     [
-        (45.0, 30.0),   # 正常买入
-        (29.9, 30.0),   # 利差分位不足
-        (45.0, 90.1),   # PE 分位过高
-        (float("nan"), 30.0),  # 利差 NaN 不触发
-        (45.0, float("nan")),  # PE NaN 不触发
+        ("ok", "ok"),
+        ("low_spread", "ok"),
+        ("ok", "high_pe"),
+        ("nan_spread", "ok"),
+        ("ok", "nan_pe"),
     ],
 )
 def test_panel_criteria_pass_matches_is_buy(code, spread_pct, pe_pct):
     """criteria 的 pass/fail 与 is_buy_signal 对同一行判定严格一致。"""
-    is_buy = is_buy_signal(0.03, spread_pct, pe_pct, code, pct_below_high=PRICE_OK)
-    result = _eval(code, spread_pct, pe_pct, pct_below_high=PRICE_OK, is_buy=is_buy)
+    s = _gate_ok_inputs(code)
+    gate = describe_dividend_b_gate(code)
+    spread = s["spread"]
+    pe = s["pe"]
+    if spread_pct == "low_spread":
+        spread = gate["spread_floor"] - 0.1
+    elif spread_pct == "nan_spread":
+        spread = float("nan")
+    if pe_pct == "high_pe":
+        pe = gate["pe_ceil"] + 0.1
+    elif pe_pct == "nan_pe":
+        pe = float("nan")
+    is_buy = is_buy_signal(
+        0.03, spread, pe, code,
+        pct_below_high=s["pct_below_high"], pb_percentile=s["pb"],
+    )
+    result = _eval(
+        code, spread, pe, pct_below_high=s["pct_below_high"],
+        pb_percentile=s["pb"], is_buy=is_buy,
+    )
     # NaN 分位视为不触发（applicable=False），不计入 pass/fail
     relevant = [
         c for c in result["criteria"]
@@ -129,18 +224,31 @@ def test_panel_pe_nan_detail_marks_not_trigger():
 
 
 def test_pb_ceil_gate_and_panel_consistency():
-    """PB 分位上限 60 纳入判定与面板；NaN 不触发，超限进入未达标项。"""
+    """PB 分位上限纳入判定与面板；NaN 不触发，超限进入未达标项。"""
     for code in DIVIDEND_CODES:
-        assert describe_dividend_b_gate(code)["pb_ceil"] == 60.0
-        assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=PRICE_OK, pb_percentile=60.0) is True
-        assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=PRICE_OK, pb_percentile=60.1) is False
-        assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=PRICE_OK, pb_percentile=None) is True
-        assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=PRICE_OK, pb_percentile=float("nan")) is True
-        r = _eval(code, 45.0, 30.0, pct_below_high=PRICE_OK, pb_percentile=60.1)
+        pb_ceil = describe_dividend_b_gate(code)["pb_ceil"]
+        s = _gate_ok_inputs(code)
+        assert is_buy_signal(
+            0.03, s["spread"], s["pe"], code,
+            pct_below_high=s["pct_below_high"], pb_percentile=pb_ceil,
+        ) is True
+        assert is_buy_signal(
+            0.03, s["spread"], s["pe"], code,
+            pct_below_high=s["pct_below_high"], pb_percentile=pb_ceil + 0.1,
+        ) is False
+        assert is_buy_signal(
+            0.03, s["spread"], s["pe"], code,
+            pct_below_high=s["pct_below_high"], pb_percentile=None,
+        ) is True
+        assert is_buy_signal(
+            0.03, s["spread"], s["pe"], code,
+            pct_below_high=s["pct_below_high"], pb_percentile=float("nan"),
+        ) is True
+        r = _eval(code, s["spread"], s["pe"], pct_below_high=s["pct_below_high"], pb_percentile=pb_ceil + 0.1)
         assert r["is_buy"] is False
         pb_item = next(c for c in r["criteria"] if c["name"] == "PB分位")
         assert pb_item["passed"] is False
-        assert "≤60%" in pb_item["detail"]
+        assert f"≤{pb_ceil:.0f}%" in pb_item["detail"]
         assert "PB分位" in r["summary"]
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
 
@@ -168,17 +276,31 @@ def test_non_dividend_panel_keeps_legacy_criteria():
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_price_gate_stop_below_floor(code):
     """回撤不足各自闸门下限即停投。"""
+    s = _gate_ok_inputs(code)
     floor = describe_dividend_b_gate(code)["pct_below_high_floor"]
-    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=round(floor - 0.001, 6)) is False
-    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=0.0) is False
+    assert is_buy_signal(
+        0.03, s["spread"], s["pe"], code,
+        pct_below_high=round(floor - 0.001, 6), pb_percentile=s["pb"],
+    ) is False
+    assert is_buy_signal(
+        0.03, s["spread"], s["pe"], code,
+        pct_below_high=0.0, pb_percentile=s["pb"],
+    ) is False
 
 
 @pytest.mark.parametrize("code", DIVIDEND_CODES)
 def test_price_gate_buy_at_and_above_floor(code):
     """回撤恰好等于各自下限及更深放行。"""
+    s = _gate_ok_inputs(code)
     floor = describe_dividend_b_gate(code)["pct_below_high_floor"]
-    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=floor) is True
-    assert is_buy_signal(0.03, 45.0, 30.0, code, pct_below_high=max(floor, 0.20)) is True
+    assert is_buy_signal(
+        0.03, s["spread"], s["pe"], code,
+        pct_below_high=floor, pb_percentile=s["pb"],
+    ) is True
+    assert is_buy_signal(
+        0.03, s["spread"], s["pe"], code,
+        pct_below_high=max(floor + 0.05, floor), pb_percentile=s["pb"],
+    ) is True
 
 
 def test_price_gate_missing_field_stops():
@@ -188,12 +310,16 @@ def test_price_gate_missing_field_stops():
 
 
 def test_price_gate_config_single_source():
-    """describe 暴露分指数 floor：000922/H30269 均为 0.10；未知/None 回退 veto。"""
+    """describe 暴露分指数闸门；未知/None 回退 veto。"""
     from config import DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
 
     assert DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH == 0.10
-    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.10
+    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.20
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
+    assert describe_dividend_b_gate("000922")["spread_floor"] == 95.0
+    assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
+    assert describe_dividend_b_gate("000922")["pe_ceil"] == 25.0
+    assert describe_dividend_b_gate("000922")["pb_ceil"] == 40.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
 
@@ -208,15 +334,22 @@ def test_price_gate_panel_criterion_and_failed_summary():
 
 
 def test_000922_price_floor_boundary_and_panel_text():
-    """000922 回撤闸门 10%：低于即停投、等于放行；面板文案保留 1 位小数。"""
+    """000922 回撤闸门 20%：低于即停投、等于放行；面板文案保留 1 位小数。"""
     floor = describe_dividend_b_gate("000922")["pct_below_high_floor"]
-    assert floor == 0.10
-    assert is_buy_signal(0.03, 45.0, 30.0, "000922", pct_below_high=floor - 1e-9) is False
-    assert is_buy_signal(0.03, 45.0, 30.0, "000922", pct_below_high=floor) is True
-    result = _eval("000922", 45.0, 30.0, pct_below_high=0.099)
+    assert floor == 0.20
+    s = _gate_ok_inputs("000922")
+    assert is_buy_signal(
+        0.03, s["spread"], s["pe"], "000922",
+        pct_below_high=floor - 1e-9, pb_percentile=s["pb"],
+    ) is False
+    assert is_buy_signal(
+        0.03, s["spread"], s["pe"], "000922",
+        pct_below_high=floor, pb_percentile=s["pb"],
+    ) is True
+    result = _eval("000922", s["spread"], s["pe"], pct_below_high=0.199, pb_percentile=s["pb"])
     price_item = next(c for c in result["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
-    assert "需≥10%" in price_item["detail"]
+    assert "需≥20%" in price_item["detail"]
 
 
 def test_h30269_price_floor_boundary_and_panel_text():
@@ -284,20 +417,34 @@ def test_h30269_env_pe_ceil_override(monkeypatch):
 
 
 def test_pe_ceil_override_000922_and_h30269():
-    """000922/H30269 PE 60；未知/None 回退 veto。"""
-    for code in ("000922", "H30269"):
-        assert describe_dividend_b_gate(code)["pe_ceil"] == 60.0
+    """000922 PE 25、H30269 PE 60；未知/None 回退 veto。"""
+    assert describe_dividend_b_gate("000922")["pe_ceil"] == 25.0
+    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
 
 
 def test_pe_ceil_override_boundary_and_panel_consistency():
     """分指数 PE 边界与面板文案同源。"""
-    assert is_buy_signal(0.03, 45.0, 60.0, "000922", pct_below_high=PRICE_OK) is True
-    assert is_buy_signal(0.03, 45.0, 60.1, "000922", pct_below_high=PRICE_OK) is False
-    r922 = _eval("000922", 45.0, 60.1, pct_below_high=PRICE_OK)
-    assert "≤60%" in next(c for c in r922["criteria"] if c["name"] == "PE分位")["detail"]
-    assert is_buy_signal(0.03, 45.0, 60.0, "H30269", pct_below_high=PRICE_OK) is True
-    assert is_buy_signal(0.03, 45.0, 60.1, "H30269", pct_below_high=PRICE_OK) is False
-    rh = _eval("H30269", 45.0, 60.1, pct_below_high=PRICE_OK)
+    s922 = _gate_ok_inputs("000922")
+    assert is_buy_signal(
+        0.03, s922["spread"], 25.0, "000922",
+        pct_below_high=s922["pct_below_high"], pb_percentile=s922["pb"],
+    ) is True
+    assert is_buy_signal(
+        0.03, s922["spread"], 25.1, "000922",
+        pct_below_high=s922["pct_below_high"], pb_percentile=s922["pb"],
+    ) is False
+    r922 = _eval("000922", s922["spread"], 25.1, pct_below_high=s922["pct_below_high"], pb_percentile=s922["pb"])
+    assert "≤25%" in next(c for c in r922["criteria"] if c["name"] == "PE分位")["detail"]
+    sH = _gate_ok_inputs("H30269")
+    assert is_buy_signal(
+        0.03, sH["spread"], 60.0, "H30269",
+        pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"],
+    ) is True
+    assert is_buy_signal(
+        0.03, sH["spread"], 60.1, "H30269",
+        pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"],
+    ) is False
+    rh = _eval("H30269", sH["spread"], 60.1, pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"])
     assert "≤60%" in next(c for c in rh["criteria"] if c["name"] == "PE分位")["detail"]

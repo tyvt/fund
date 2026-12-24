@@ -176,13 +176,17 @@ SPREAD_PERCENTILE_MIN_DAYS = DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS
 DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
     ("DIVIDEND_B_STOP_SPREAD_PCT_FLOOR",), 30.0
 )
+# 分指数利差分位下限覆盖（000922 收紧至 95 以抬高 XIRR，H30269 仍用全局 30）。
+DIVIDEND_B_SPREAD_PCT_FLOOR_OVERRIDES = {
+    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_SPREAD_PCT_FLOOR",), 95.0),
+}
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
-# 分指数 PE 分位上限覆盖：000922、H30269 均为 60（2026-12-24）；
+# 分指数 PE 分位上限覆盖：H30269=60；000922=25（2026-12-24 收紧达标 XIRR≥10%）；
 # 可分别用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
-    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
+    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 25.0),
     "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
 }
 # PB 分位硬门槛（与 PE 上限同口径，纳入 B 闸判定与估值打分）；
@@ -191,7 +195,7 @@ DIVIDEND_B_STOP_PB_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PB_PCT_CEIL",), 60.0
 )
 DIVIDEND_B_PB_PCT_CEIL_OVERRIDES = {
-    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PB_PCT_CEIL",), 60.0),
+    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PB_PCT_CEIL",), 40.0),
     "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PB_PCT_CEIL",), 60.0),
 }
 # 价格位置闸门（0-1 小数尺度，回撤不足即停投）。2026-12-24：在 PE≤60 等既有约束上，
@@ -215,7 +219,7 @@ def _env_ratio_or(names, default):
 
 
 DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
-    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10),
+    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.20),
     "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10),
 }
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922")
@@ -270,15 +274,19 @@ def describe_dividend_b_gate(index_code):
     pe_ceil = DIVIDEND_B_STOP_PE_PCT_CEIL
     pb_ceil = DIVIDEND_B_STOP_PB_PCT_CEIL
     pct_below_high_floor = DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
+    spread_floor = DIVIDEND_B_STOP_SPREAD_PCT_FLOOR
     if isinstance(index_code, str):
         pe_ceil = DIVIDEND_B_PE_PCT_CEIL_OVERRIDES.get(index_code, pe_ceil)
         pb_ceil = DIVIDEND_B_PB_PCT_CEIL_OVERRIDES.get(index_code, pb_ceil)
         pct_below_high_floor = DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES.get(
             index_code, pct_below_high_floor
         )
+        spread_floor = DIVIDEND_B_SPREAD_PCT_FLOOR_OVERRIDES.get(
+            index_code, spread_floor
+        )
     return {
         "mode": "B",
-        "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
+        "spread_floor": spread_floor,
         "pe_ceil": pe_ceil,
         "pb_ceil": pb_ceil,
         "pct_below_high_floor": pct_below_high_floor,
