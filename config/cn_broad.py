@@ -175,7 +175,7 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     ),
     # 深证100：蛋卷周频估值前向填充，无中证调样日口径切换，关闭 PE 跳变冻结
     # 波动显著，买入沿用双创回撤加码阶梯，卖出走独立分指数移动止盈（触发即全部卖出）：
-    # 399330 浮盈≥30% 且自峰值回撤≥15% / 持有≥60日
+    # 399330 浮盈≥50% 且自峰值回撤≥10% / 持有≥60日（50/10：XIRR 11.37%、Ulcer 9.68）
     "399330": _cn_broad_index_defaults(
         # 55→80：历史回测（截至 2026-12-23）买入次数 542→437，削减约 19.4%；
         # 收益 +52.8%→+60.7%、卖出 2 次不变；仅本指数覆盖，近一年低位仍放松 10
@@ -207,8 +207,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_near_year_low_spread_relax=5.0,
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
-        sell_trailing_drawdown_pct=0.15,
-        sell_min_unrealized_gain_pct=0.30,
+        sell_trailing_drawdown_pct=0.10,
+        sell_min_unrealized_gain_pct=0.50,
         sell_trailing_min_hold_days=60,
         sell_extreme_enabled=False,
     ),

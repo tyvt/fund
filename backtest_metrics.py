@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pandas as pd
 
 from config import (
@@ -15,7 +16,15 @@ class CapitalTracker:
 
     def __init__(self):
         self.deployed_daily: list[float] = []
+        # 实际交易口径组合净值（现金 + 持仓市值），供风险指标使用
+        self.trade_nav_daily: list[float] = []
+        # 与 trade_nav_daily 同序的交易日，用于把现金流日期对齐到净值位置
+        self.trade_nav_dates: list[object] = []
         self._cashflows: list[tuple[object, float]] = []
+
+    def record_nav(self, dt, nav_value: float):
+        self.trade_nav_daily.append(max(float(nav_value), 0.0))
+        self.trade_nav_dates.append(dt)
 
     def record_buy(self, dt, amount: float):
         if amount > 0:
@@ -319,6 +328,87 @@ def compute_strategy_metrics(
         "sharpe_ratio": strat_sharpe,
         "benchmark_sharpe": bench_sharpe,
         "max_drawdown_pct": mdd,
+        "annualized_return_pct": ann_ret,
+        "trading_days": trading_days,
+    }
+
+
+def compute_trade_path_risk_metrics(
+    nav_daily: list[float] | pd.Series,
+    cashflows: list[tuple[object, float]],
+    trading_days: int,
+    total_return_pct: float | None = None,
+    *,
+    nav_series: pd.Series | None = None,
+    nav_dates: list | None = None,
+) -> dict:
+    """实际交易路径风险指标：最大回撤、夏普、卡玛、Ulcer（修正现金流符号）。
+
+    入参 `nav_daily` 为每日组合净值（现金 + 持仓市值）；`cashflows` 为带符号现金流
+    （买入为负、卖出为正）。调 `unitized_nav`/`max_drawdown_pct` 时仅取正买入金额。
+    `nav_series`（带交易日索引）用于日收益率序列；`nav_dates`（与 nav_daily 同序的
+    交易日）用于把现金流日期对齐到净值位置——缺省时只能按位置退化为「无法对齐」，
+    此时注资会被误当成收益。全现金/零净值或空序列返回空字典；样本 < 2 或 < 20 日
+    分别返回 None 而非 NaN。
+    """
+    values = [float(v) for v in (nav_daily if not isinstance(nav_daily, pd.Series) else nav_daily.tolist())]
+    if not values:
+        return {}
+    if nav_series is not None:
+        index = nav_series.index
+    elif nav_dates is not None:
+        index = pd.Index(list(nav_dates))
+    else:
+        index = pd.RangeIndex(len(values))
+    nav = pd.Series(values, index=index, dtype=float)
+    # 统一键为 YYYY-MM-DD，兼容 datetime/Timestamp/date/str 多种日期对象
+    keys = [str(x)[:10] for x in index]
+    nav.index = pd.Index(keys)
+    if not (nav > 0).any():
+        return {}
+    if len(values) < 2:
+        return {
+            "sharpe_ratio": None,
+            "max_drawdown_pct": None,
+            "calmar_ratio": None,
+            "ulcer_index": None,
+        }
+    # 正买入金额序列（与 nav 位置对齐，默认 0）；同日多笔买入累加
+    pos_by_key: dict[str, int] = {}
+    for i, k in enumerate(keys):
+        pos_by_key.setdefault(k, i)
+    buy_flows = [0.0] * len(values)
+    for dt, amt in cashflows:
+        if amt < 0:
+            pos = pos_by_key.get(str(dt)[:10])
+            if pos is not None:
+                buy_flows[pos] += -float(amt)
+    cf_series = pd.Series(buy_flows, index=nav.index, dtype=float)
+
+    mdd = max_drawdown_pct(nav, cf_series)
+    unit = unitized_nav(nav, cf_series)
+    # 与 unitized_nav 同源：有效日（前日净值>0）的剔除注资日收益
+    daily_ret = ((nav - cf_series - nav.shift(1)) / nav.shift(1)).where(
+        nav.shift(1) > 0, np.nan
+    ).dropna()
+    strat_sharpe = sharpe_ratio(daily_ret)
+    ann_ret = annualized_return_pct(total_return_pct, trading_days)
+    calmar = None
+    if ann_ret is not None and mdd is not None and mdd != 0:
+        calmar = float(ann_ret / abs(mdd))
+    # Ulcer 基于单位化净值回撤（与消融/JS 一致），不用含现金台阶的原始净值
+    unit_peak = unit.cummax()
+    unit_dd = (unit - unit_peak) / unit_peak
+    ulcer = (
+        float((unit_dd.dropna() ** 2).mean() ** 0.5 * 100)
+        if not unit_dd.dropna().empty
+        else None
+    )
+    return {
+        "sharpe_ratio": strat_sharpe,
+        "max_drawdown_pct": mdd,
+        "calmar_ratio": calmar,
+        "ulcer_index": ulcer,
         "annualized_return_pct": ann_ret,
         "trading_days": trading_days,
     }

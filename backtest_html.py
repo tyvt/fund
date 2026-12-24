@@ -471,6 +471,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "buys": [],
             "sells": [],
             "buy_amounts": [],
+            "valuation_closes": [],
             "ma200": [],
             "cond_by_date": {},
         }
@@ -479,11 +480,13 @@ def _table_to_series(table: pd.DataFrame) -> dict:
 
     has_amount = "buy_amount" in table.columns
     has_cond = "cond_json" in table.columns
+    has_valuation = "valuation_close" in table.columns
     dates = []
     closes = []
     buys = []
     sells = []
     buy_amounts = []
+    valuation_closes = []
     cond_by_date = {}
     for _, row in table.iterrows():
         d = str(row["date"])
@@ -497,6 +500,9 @@ def _table_to_series(table: pd.DataFrame) -> dict:
                     pass
         close_val = row.get("close")
         closes.append(float(close_val) if pd.notna(close_val) else None)
+        if has_valuation:
+            val = row.get("valuation_close")
+            valuation_closes.append(float(val) if pd.notna(val) else None)
         is_buy = row.get("buy") == "买入"
         buys.append(is_buy)
         sell_flag = row.get("sell")
@@ -517,6 +523,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
         "buys": buys,
         "sells": sells,
         "buy_amounts": buy_amounts,
+        "valuation_closes": valuation_closes,
         "ma200": ma200,
         "cond_by_date": cond_by_date,
     }
@@ -1069,7 +1076,8 @@ def render_backtest_html(
     }}
 
     function filterSeries(series, start, end) {{
-      const out = {{ dates: [], closes: [], buys: [], sells: [], buy_amounts: [], ma200: [] }};
+      const out = {{ dates: [], closes: [], buys: [], sells: [], buy_amounts: [], valuation_closes: [], ma200: [] }};
+      const hasVal = Array.isArray(series.valuation_closes) && series.valuation_closes.length === series.dates.length;
       for (let i = 0; i < series.dates.length; i++) {{
         const d = series.dates[i];
         if (start && d < start) continue;
@@ -1080,6 +1088,7 @@ def render_backtest_html(
         out.buys.push(!!series.buys[i]);
         out.sells.push(!!series.sells[i]);
         out.buy_amounts.push(series.buy_amounts ? (series.buy_amounts[i] || 0) : 0);
+        out.valuation_closes.push(hasVal ? series.valuation_closes[i] : null);
         const m = series.ma200 ? series.ma200[i] : null;
         out.ma200.push(m == null ? null : m);
       }}
@@ -1103,12 +1112,17 @@ def render_backtest_html(
 
     function simulateTradeStats(filtered) {{
       // 仅保留收盘价有效的交易日，建立平行数组；后续收益按交易日推进
+      // 实际交易估值用 valuation_closes（红利指数为 total_return_close）；缺失时回退 closes
+      const hasValuation = Array.isArray(filtered.valuation_closes)
+        && filtered.valuation_closes.length === filtered.closes.length;
       const vIdx = [], vClose = [], vBuy = [], vAmt = [], vSell = [];
       for (let i = 0; i < filtered.dates.length; i++) {{
         const c = filtered.closes[i];
         if (c == null || !(c > 0)) continue;
+        const valRaw = hasValuation ? filtered.valuation_closes[i] : null;
+        const val = (valRaw != null && valRaw > 0) ? valRaw : c;
         vIdx.push(i);
-        vClose.push(c);
+        vClose.push(val);
         vBuy.push(!!filtered.buys[i]);
         vAmt.push(filtered.buys[i] ? (filtered.buy_amounts[i] || 0) : 0);
         vSell.push(!!filtered.sells[i]);
@@ -1147,7 +1161,7 @@ def render_backtest_html(
       const result = {{
         sampleDays, buyCount,
         returnPct: null, annualizedPct: null, xirrPct: null, sharpe: null,
-        maxDrawdownPct: null, calmar: null,
+        maxDrawdownPct: null, calmar: null, ulcerIndex: null,
         avgCost: null, avgCostDiscountPct: null,
         navMultiple: null, capitalUtilPct: null, maxFloatLoss: null,
         marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
@@ -1201,6 +1215,18 @@ def render_backtest_html(
           }}
         }}
         result.maxDrawdownPct = mdd * 100;
+        // Ulcer 指数：单位化净值逐点回撤的均方根（与 Python compute_trade_path_risk_metrics 同口径）
+        let ddSqSum = 0, uPeak = -Infinity, ddCount = 0;
+        for (let k = 0; k < unitNavs.length; k++) {{
+          const nav = unitNavs[k];
+          if (nav > uPeak) uPeak = nav;
+          if (uPeak > 0) {{
+            const dd = (nav - uPeak) / uPeak;
+            ddSqSum += dd * dd;
+            ddCount++;
+          }}
+        }}
+        result.ulcerIndex = ddCount ? Math.sqrt(ddSqSum / ddCount) * 100 : null;
         if (result.annualizedPct != null && Math.abs(result.maxDrawdownPct) > 0) {{
           result.calmar = result.annualizedPct / Math.abs(result.maxDrawdownPct);
         }}
@@ -1316,6 +1342,9 @@ def render_backtest_html(
         ? Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'));
       parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
       parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
+      parts.push('夏普 ' + formatRatio(stats.sharpe));
+      parts.push('卡玛 ' + formatRatio(stats.calmar));
+      parts.push('Ulcer ' + formatRatio(stats.ulcerIndex));
       parts.push('回撤持续 ' + (stats.drawdownUnrecovered
         ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
         : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—')));

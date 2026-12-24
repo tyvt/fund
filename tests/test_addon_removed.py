@@ -27,7 +27,7 @@ def test_sz100_trailing_sell_kept_with_addon_and_other_indices_unchanged():
     """399330 保留移动止盈且已纳入回撤加码；全指数卖出均为全仓，其他卖出开关不变。"""
     cfg = get_cn_broad_signal_config("399330")
     assert (cfg["sell_trailing_drawdown_pct"], cfg["sell_min_unrealized_gain_pct"],
-            cfg["sell_trailing_min_hold_days"]) == (0.15, 0.30, 60)
+            cfg["sell_trailing_min_hold_days"]) == (0.10, 0.50, 60)
     assert "sell_stages" not in cfg
     assert cn_broad_trailing_sell_enabled("399330") is True
     assert cn_broad_any_sell_enabled("399330") is True
@@ -44,7 +44,7 @@ def test_sz100_trailing_sell_kept_with_addon_and_other_indices_unchanged():
     from backtest_trade_signals import _cn_broad_trailing_cfg, _cyb_trailing_cfg, _us_trailing_cfg
 
     assert _cn_broad_trailing_cfg("399330") == {
-        "trailing_drawdown_pct": 0.15, "min_unrealized_gain_pct": 0.30, "min_hold_days": 60
+        "trailing_drawdown_pct": 0.10, "min_unrealized_gain_pct": 0.50, "min_hold_days": 60
     }
     assert _cn_broad_trailing_cfg("000688") == {
         "trailing_drawdown_pct": 0.15, "min_unrealized_gain_pct": 0.50, "min_hold_days": 90

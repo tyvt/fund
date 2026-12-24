@@ -754,6 +754,97 @@ def test_table_to_series_ma200_short_and_empty():
     assert empty["ma200"] == []
 
 
+def test_table_to_series_optional_valuation_close():
+    """valuation_close 可选：有列则输出估值序列，无列返回空列表（前端回退 close）。"""
+    plain = _table_to_series(_daily_frame([10.0, 11.0, 12.0]))
+    assert plain["valuation_closes"] == []
+    df = _daily_frame([10.0, 11.0, 12.0])
+    df["valuation_close"] = [20.0, 22.0, 24.0]
+    s = _table_to_series(df)
+    assert s["closes"] == [10.0, 11.0, 12.0]
+    assert s["valuation_closes"] == [20.0, 22.0, 24.0]
+
+
+def _extract_js_function(script: str, name: str) -> str:
+    start = script.index(f"function {name}(")
+    brace = script.index("{", start)
+    depth = 0
+    for i in range(brace, len(script)):
+        if script[i] == "{":
+            depth += 1
+        elif script[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return script[start : i + 1]
+    raise AssertionError(f"unbalanced braces for {name}")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node 不可用")
+def test_simulate_trade_stats_valuation_close_fallback(tmp_path):
+    """JS simulateTradeStats：优先用估值列计算；估值列缺失/无效时回退收盘价。"""
+    html = render_backtest_html(
+        "测试", [{"name": "T", "code": "T", "table": _daily_frame([10.0 + i for i in range(30)])}]
+    )
+    script = html.split("<script>")[-1].split("</script>")[0]
+    pieces = [
+        "const RISK_FREE_RATE = 0.024;",
+        "const TRADING_DAYS = 252;",
+        _extract_js_function(script, "computeXirrPct"),
+        _extract_js_function(script, "computeSharpe"),
+        _extract_js_function(script, "simulateTradeStats"),
+    ]
+    closes = [100.0]
+    for i in range(1, 40):
+        closes.append(closes[-1] * (1.01 if i < 20 else 0.98))
+    n = len(closes)
+    buys = [i % 5 == 0 for i in range(n)]
+    base = {
+        "dates": [f"2024-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n)],
+        "closes": closes,
+        "buys": buys,
+        "sells": [False] * n,
+        "buy_amounts": [100.0 if b else 0.0 for b in buys],
+        "valuation_closes": [],
+    }
+    same_scaled = {**base, "valuation_closes": [c * 2 for c in closes]}
+    offset_val = [c + 20.0 * (1 if i > 22 else -1) for i, c in enumerate(closes)]
+    with_offset_val = {**base, "valuation_closes": offset_val}
+    partial_null = {**base, "valuation_closes": [None] * n}
+    wrong_len = {**base, "valuation_closes": [c * 2 for c in closes[:-2]]}
+    cases = {
+        "base": base,
+        "same_scaled": same_scaled,
+        "with_offset_val": with_offset_val,
+        "partial_null": partial_null,
+        "wrong_len": wrong_len,
+    }
+    harness = tmp_path / "sim.js"
+    harness.write_text(
+        "\n".join(pieces)
+        + "\nconst input = JSON.parse(process.argv[2]);\n"
+        + "const out = {};\n"
+        + "for (const [k, v] of Object.entries(input)) out[k] = simulateTradeStats(v);\n"
+        + "process.stdout.write(JSON.stringify(out));\n",
+        encoding="utf-8",
+    )
+    node_env = dict(os.environ)
+    node_env.pop("NODE_OPTIONS", None)
+    proc = subprocess.run(
+        ["node", str(harness), json.dumps(cases)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        env=node_env,
+    )
+    out = json.loads(proc.stdout)
+    for key in ("maxDrawdownPct", "sharpe", "calmar", "ulcerIndex"):
+        assert out["same_scaled"][key] == pytest.approx(out["base"][key])
+        assert out["with_offset_val"][key] != pytest.approx(out["base"][key])
+        assert out["partial_null"][key] == pytest.approx(out["base"][key])
+        assert out["wrong_len"][key] == pytest.approx(out["base"][key])
+
+
 def test_render_html_has_ma200_data_and_renderer():
     """生成 HTML 内联 ma200 数据，且 SelfChart 含均线绘制代码。"""
     frame = _daily_frame([float(i + 1) for i in range(210)])

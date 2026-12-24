@@ -4,7 +4,11 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from backtest_metrics import compute_strategy_metrics
+from backtest_metrics import (
+    compute_trade_path_risk_metrics,
+    index_daily_returns,
+    sharpe_ratio,
+)
 from backtest_buy_signals import (
     BACKTEST_RETURN_FOOTNOTE,
     CN_BROAD_BACKTEST_INDICES,
@@ -65,6 +69,8 @@ class TradeResult:
     sharpe_ratio: float | None = None
     benchmark_sharpe: float | None = None
     max_drawdown_pct: float | None = None
+    calmar_ratio: float | None = None
+    ulcer_index: float | None = None
     annualized_return_pct: float | None = None
     xirr_pct: float | None = None
     deployed_annualized_return_pct: float | None = None
@@ -370,23 +376,42 @@ def _attach_risk_metrics(
     total_return_pct,
     date_col="date",
     valuation_price_col=None,
+    stats=None,
 ):
-    """在已有收益结果上附加夏普、最大回撤等指标。"""
+    """按实际交易路径（真实买卖、回撤加码、移动止盈）附加风险指标。
+
+    优先使用 `stats` 里 `simulate_trades`/`simulate_trades_trailing` 已记录的
+    `trade_nav_daily`（现金+持仓市值）与带符号现金流；缺省时回退到按实际口径
+    重新模拟一次。最大回撤、夏普、卡玛、Ulcer 均基于剔除现金流后的单位化净值。
+    """
+    nav_daily = stats.get("trade_nav_daily") if stats else None
+    nav_dates = stats.get("trade_nav_dates") if stats else None
+    cashflows = stats.get("cashflows") if stats else None
+    trading_days = stats.get("trading_days") if stats else None
+    if nav_daily is None or cashflows is None:
+        # stats 缺路径数据（旧调用方/兼容分支）时无法按实际交易口径计算
+        return {}
+    if not nav_daily:
+        return {}
+    risk = compute_trade_path_risk_metrics(
+        nav_daily,
+        cashflows,
+        trading_days or len(nav_daily),
+        total_return_pct,
+        nav_dates=nav_dates,
+    )
+    # 基准夏普：同期指数收盘价日收益
     val_col = valuation_price_col or "close"
     sample = _filter_panel(panel, start_date, end_date, date_col=date_col)
-    if sample.empty or val_col not in sample.columns:
-        val_col = "close"
-    if sample.empty:
-        return {}
-    return compute_strategy_metrics(
-        sample,
-        amount,
-        val_col,
-        buy_fn,
-        sell_fn=sell_fn,
-        has_sell=has_sell,
-        total_return_pct=total_return_pct,
-    )
+    if sample is not None and not sample.empty:
+        col = val_col if val_col in sample.columns else "close"
+        if col in sample.columns:
+            prices = pd.Series(
+                sample[col].astype(float).to_numpy(),
+                index=pd.DatetimeIndex(pd.to_datetime(sample[date_col])),
+            )
+            risk["benchmark_sharpe"] = sharpe_ratio(index_daily_returns(prices))
+    return risk
 
 
 def _resolve_buy_amount(amount, row):
@@ -435,6 +460,7 @@ def simulate_trades(
     latest_date = latest["_dt"]
 
     units = 0.0
+    cash = 0.0
     total_bought = 0.0
     total_sold = 0.0
     buy_count = 0
@@ -468,6 +494,7 @@ def simulate_trades(
             trade_capital.record_buy(dt, buy_amount)
         elif is_sell and units > 0:
             proceeds = units * price
+            cash += proceeds
             total_sold += proceeds
             trade_capital.record_sell(dt, proceeds)
             units = 0.0
@@ -475,6 +502,7 @@ def simulate_trades(
             sell_dates.append(day)
 
         trade_capital.record_day(units * price)
+        trade_capital.record_nav(dt, cash + units * price)
 
     final_value = total_sold + units * latest_price
     profit = final_value - total_bought
@@ -499,6 +527,9 @@ def simulate_trades(
         "return_pct": return_pct,
         "buy_dates": buy_dates,
         "sell_dates": sell_dates,
+        "trade_nav_daily": trade_capital.trade_nav_daily,
+        "trade_nav_dates": trade_capital.trade_nav_dates,
+        "cashflows": trade_capital.cashflows(),
         **capital,
     }
 
@@ -575,7 +606,7 @@ def backtest_all(
             valuation_price_col="total_return_close",
         )
         if stats:
-            ret = stats.get("buy_only_return_pct")
+            ret = stats.get("return_pct")
             metrics = _attach_risk_metrics(
                 panel,
                 start_date,
@@ -586,6 +617,7 @@ def backtest_all(
                 sell_on,
                 ret,
                 valuation_price_col="total_return_close",
+                stats=stats,
             )
             metrics.pop("trading_days", None)
             stats.update(metrics)
@@ -644,6 +676,7 @@ def backtest_all(
             sell_fn,
             sell_on,
             ret,
+            stats=stats,
         )
         metrics.pop("trading_days", None)
         stats.update(metrics)
@@ -705,6 +738,7 @@ def backtest_all(
                 cyb_sell,
                 CYB_SELL_ENABLED,
                 ret,
+                stats=stats,
             )
             metrics.pop("trading_days", None)
             stats.update(metrics)
@@ -763,6 +797,7 @@ def backtest_all(
                 None,
                 sell_on,
                 ret,
+                stats=stats,
             )
             metrics.pop("trading_days", None)
             stats.update(metrics)
@@ -937,6 +972,7 @@ def collect_trade_chart_tables(
         price_col="close",
         cond_kind=None,
         cond_growth=None,
+        valuation_col=None,
     ):
         from backtest_buy_signals import BacktestRange, _chart_simulate_amount
 
@@ -971,6 +1007,7 @@ def collect_trade_chart_tables(
             amount=sim_amt,
             index_code=code,
             cond_by_date=cond_by_date,
+            valuation_col=valuation_col,
         )
         if table.empty:
             return
@@ -1007,6 +1044,7 @@ def collect_trade_chart_tables(
             buy_fn,
             price_col="close",
             cond_kind="dividend",
+            valuation_col="total_return_close",
         )
 
     for item in CN_BROAD_BACKTEST_INDICES:
@@ -1262,8 +1300,8 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None, dail
         f"> 无风险利率年化 **{BACKTEST_RISK_FREE_RATE * 100:.1f}%**（`BACKTEST_RISK_FREE_RATE`）；"
         f"策略日收益已剔除买入注资；基准为同期指数价格日收益。",
         "",
-        "| 指数 | 代码 | 策略收益 | 年化收益 | 夏普 | 基准夏普 | 最大回撤 | 性价比 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| 指数 | 代码 | 策略收益 | 年化收益 | 夏普 | 基准夏普 | 最大回撤 | 卡玛 | Ulcer | 性价比 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ])
     ranked = sorted(
         results,
@@ -1287,7 +1325,8 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None, dail
         lines.append(
             f"| {r.name} | {r.code} | {_md_pct(strat_ret)} | "
             f"{_md_pct(r.annualized_return_pct)} | {_md_sharpe(sharpe)} | "
-            f"{_md_sharpe(bench)} | {_md_pct(r.max_drawdown_pct)} | {tier} |"
+            f"{_md_sharpe(bench)} | {_md_pct(r.max_drawdown_pct)} | "
+            f"{_md_sharpe(r.calmar_ratio)} | {_md_sharpe(r.ulcer_index)} | {tier} |"
         )
     lines.extend([
         "",
@@ -1470,7 +1509,22 @@ def main(argv=None):
                 amounts=amounts, rows=results
             ),
         )
+        import json as _json
+
+        from dataclasses import asdict as _asdict
+
+        json_path = path.with_suffix(".json")
+        json_path.write_text(
+            _json.dumps(
+                [_asdict(r) for r in results],
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            ),
+            encoding="utf-8",
+        )
         print(f"\n回测结果已保存: {path}")
+        print(f"明细 JSON 已保存: {json_path}")
         if html_path:
             print(f"折线图已保存: {html_path}")
     except Exception as exc:

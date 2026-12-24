@@ -201,6 +201,7 @@ def simulate_trades_trailing(
     latest_date = latest["_dt"]
 
     units = 0.0
+    cash = 0.0
     total_bought = 0.0
     total_sold = 0.0
     cost_basis = 0.0
@@ -310,6 +311,7 @@ def simulate_trades_trailing(
             sold_since_buy = False
         elif is_sell and units > 0:
             proceeds = units * price
+            cash += proceeds
             total_sold += proceeds
             trade_capital.record_sell(dt, proceeds)
             sell_details.append(
@@ -343,6 +345,7 @@ def simulate_trades_trailing(
                 )
 
         trade_capital.record_day(units * price)
+        trade_capital.record_nav(dt, cash + units * price)
 
     final_value = total_sold + units * latest_price
     profit = final_value - total_bought
@@ -367,6 +370,9 @@ def simulate_trades_trailing(
         "buy_dates": buy_dates,
         "sell_dates": sell_dates,
         "sell_details": sell_details,
+        "trade_nav_daily": trade_capital.trade_nav_daily,
+        "trade_nav_dates": trade_capital.trade_nav_dates,
+        "cashflows": trade_capital.cashflows(),
         **trade_metrics,
     }
 

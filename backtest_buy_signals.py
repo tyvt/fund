@@ -1544,6 +1544,7 @@ def build_daily_table_range(
     buy_mask_fn=None,
     index_code=None,
     cond_by_date=None,
+    valuation_col=None,
 ):
     """构建区间内逐交易日表：日期、收盘价、是否买入（可选买入金额/逐日条件）。"""
     base_cols = ["date", "close", "buy"]
@@ -1586,6 +1587,12 @@ def build_daily_table_range(
         else:
             buy_amounts = np.where(buy_mask, float(amount), 0.0)
         out["buy_amount"] = buy_amounts
+    val_col = valuation_col or (price_col if price_col != "close" else None)
+    if val_col and val_col in sample.columns:
+        # 实际交易估值口径（如红利指数的 total_return_close）；画价格线仍用 close
+        out["valuation_close"] = pd.to_numeric(
+            sample[val_col], errors="coerce"
+        ).astype(float).to_numpy()
     if cond_by_date is not None:
         import json
 

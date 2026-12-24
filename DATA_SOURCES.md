@@ -80,7 +80,7 @@ flowchart LR
 - 红利 PB：蛋卷 `pb_history` 各 517 周频点（2016-12-22~2026-12-22），`danjuan_data.fetch_dividend_pb_history` / `align_dividend_pb` 落盘并对齐；`dividend_data.build_signal_history` 生成 `pb` 与 `pb_percentile`（756/60 滚动分位，与 PE/spread 同口径），B 闸门要求 `pb_percentile <= 60%`；`sync_dividend_pb` 纳入 `sync_data_cache.py`。
 - 股息率近似：蛋卷无历史股息率，用当日 `yeild * 100 * pe` 作为派息率（百分数）代理，再除以历史 PE 还原；`dividend_yield` / `bond_yield` / `spread` 单位与现有宽基一致（百分数）。
 - 腾讯实时行情代码：`sz399330`（`realtime_quote.TENCENT_SYMBOL_BY_INDEX`）。
-- 深证100 买入端改为双创回撤加码阶梯（`DUAL_INNOVATION_ADDON_LADDER` 纳入 `399330`，近252日高点回撤>20%起每多跌10%加1倍）；仍保留 `CN_BROAD_TRAILING_SELL_CODES` 的独立移动止盈（不叠加双 PE 清仓与估值分档卖）：`0.15/0.30/60`（自峰值回撤≥15%、浮盈≥30%、持有≥60日），触发即全部卖出；参数可由 `CN_BROAD_399330_*` 环境变量覆盖。
+- 深证100 买入端改为双创回撤加码阶梯（`DUAL_INNOVATION_ADDON_LADDER` 纳入 `399330`，近252日高点回撤>20%起每多跌10%加1倍）；仍保留 `CN_BROAD_TRAILING_SELL_CODES` 的独立移动止盈（不叠加双 PE 清仓与估值分档卖）：`0.10/0.50/60`（自峰值回撤≥10%、浮盈≥50%、持有≥60日），触发即全部卖出；参数可由 `CN_BROAD_399330_*` 环境变量覆盖。
 
 ---
 
