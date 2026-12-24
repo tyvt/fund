@@ -199,7 +199,18 @@ DATA_SOURCES = [
         ],
         "indices": "000001、000688、H30269 等",
         "env_override": "INDEX_PERF_URL",
-        "notes": "A 股宽基与中证策略指数的主力日频来源。",
+        "notes": "A 股宽基与中证策略指数的主力日频来源；不含市净率。",
+    },
+    {
+        "id": "legu_index_pb",
+        "name": "乐咕乐股指数市净率",
+        "url": "akshare.stock_index_pb_lg",
+        "provider": "乐咕乐股（经 akshare）",
+        "frequency": "日频",
+        "fields": "市净率、等权市净率、中位数",
+        "used_by": ["csindex_broad_pb.align_csindex_broad_pb"],
+        "indices": "000300、000905、000852（symbol 为中文简称）",
+        "notes": "中证 official indicator.xls 无 PB 列；perf API 亦无 PB。",
     },
     {
         "id": "csindex_closeweight",
@@ -367,10 +378,10 @@ DATA_SOURCES = [
     {
         "id": "danjuan_dividend_pb",
         "name": "红利两指数真实 PB（蛋卷）",
-        "url": "https://danjuanfunds.com/djapi/index_eva/pb_history/{CSIH30269|SH000922}?day=all",
+        "url": "https://danjuanfunds.com/djapi/index_eva/pb_history/CSIH30269?day=all",
         "provider": "蛋卷基金",
         "frequency": "周频",
-        "fields": "H30269/000922 市净率 PB",
+        "fields": "H30269 市净率 PB",
         "used_by": [
             "danjuan_data.fetch_dividend_pb_history",
             "dividend_data.build_signal_history（pb、pb_percentile）",

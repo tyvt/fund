@@ -43,10 +43,9 @@ DANJUAN_INDEX_SPECS = {
 }
 DANJUAN_CODES = frozenset(DANJUAN_INDEX_SPECS)
 
-# 红利两指数真实 PB 历史（蛋卷公开接口，周频）
+# 红利指数真实 PB 历史（蛋卷公开接口，周频）
 DIVIDEND_PB_CODES = {
     "H30269": "CSIH30269",
-    "000922": "SH000922",
 }
 
 MAX_VALUATION_STALE_DAYS = 14
@@ -478,7 +477,7 @@ def sync_danjuan(force: bool = False, failures: list[str] | None = None) -> list
 
 
 def sync_dividend_pb(force: bool = False, failures: list[str] | None = None) -> list[str]:
-    """同步红利两指数蛋卷 PB 历史与详情缓存，供 sync_data_cache 调用。"""
+    """同步红利指数蛋卷 PB 历史与详情缓存，供 sync_data_cache 调用。"""
     from sync_data_cache import _FAILED, _record_empty, _sync_step
 
     failures = failures if failures is not None else []

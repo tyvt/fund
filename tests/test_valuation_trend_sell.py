@@ -36,7 +36,7 @@ def test_dual_innovation_addon_ladder_strict_gt():
 
 def test_dividend_addon_removed_multiplier_is_one():
     """红利两指数回撤加码已移除：任意回撤深度买入倍数恒 1×。"""
-    for code in ("H30269", "000922"):
+    for code in ("H30269",):
         for drawdown in (0.0, 0.08, 0.10, 0.15, 0.20, 0.25, 0.35, 0.50):
             assert drawdown_amount_multiplier(drawdown, code) == 1.0
         assert drawdown_amount_multiplier(None, code) == 1.0

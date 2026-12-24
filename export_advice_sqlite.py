@@ -94,7 +94,7 @@ def _config_payload() -> dict:
         "dividend": {},
         "cn_broad": {},
     }
-    for code in ("H30269", "000922"):
+    for code in ("H30269",):
         gate = describe_dividend_b_gate(code)
         cfg["dividend"][code] = {
             "gate": gate.get("mode"),

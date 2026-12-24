@@ -1,4 +1,4 @@
-"""红利两指数真实 PB 源与 930955 移除回归单测。"""
+"""红利指数真实 PB 源与 930955/000922 移除回归单测。"""
 
 import pandas as pd
 import pytest
@@ -9,12 +9,12 @@ from data_cache import cache_path
 
 
 def test_930955_removed_from_configs():
-    assert [item["code"] for item in INDICES] == ["H30269", "000922"]
-    assert DIVIDEND_B_GATE_INDEX_CODES == ("H30269", "000922")
+    assert [item["code"] for item in INDICES] == ["H30269"]
+    assert DIVIDEND_B_GATE_INDEX_CODES == ("H30269",)
     assert describe_dividend_b_gate("930955") == {"mode": "veto"}
 
 
-@pytest.mark.parametrize("code", ("H30269", "000922"))
+@pytest.mark.parametrize("code", ("H30269",))
 def test_dividend_pb_history_and_detail_consistent(code, monkeypatch):
     """周频 PB 缓存与当日详情原值一致，前向对齐无前视。"""
     monkeypatch.setenv("FUND_OFFLINE", "1")

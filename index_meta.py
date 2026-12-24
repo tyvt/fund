@@ -18,11 +18,12 @@ from config import (
 INDEX_BASE_DATES: dict[str, str] = {
     "H30269": "20081231",
     "H20269": "20081231",
-    "000922": "20041231",
-    "H00922": "20041231",
     "000906": "20070115",
     "000688": "20200723",
     "399330": "20161222",
+    "000300": "20050408",
+    "000905": "20070115",
+    "000852": "20141017",
     "399006": "20100601",
     "NDX": NDX_MARKET_DATA_START.replace("-", ""),
     "SPX": SPX_MARKET_DATA_START.replace("-", ""),
@@ -42,6 +43,28 @@ def get_index_base_date_iso(code: str) -> str | None:
     return f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
 
 
+# 宽基 cn_broad 回测锚日（统一 2015-01-01）
+INDEX_STRATEGY_CALIBRATION_START: dict[str, str] = {
+    "000300": "2015-01-01",
+    "000905": "2015-01-01",
+    "000852": "2015-01-01",
+}
+
+# 中证全收益指数 perf 代码（分红再投资口径收盘价）
+CN_BROAD_TOTAL_RETURN_CODE: dict[str, str] = {
+    "000300": "H00300",
+    "000905": "H00905",
+    "000852": "H00852",
+}
+
+def get_cn_broad_total_return_code(price_code: str) -> str | None:
+    return CN_BROAD_TOTAL_RETURN_CODE.get(price_code.upper())
+
+
+def get_strategy_calibration_start(code: str, default: str = "2015-01-01") -> str:
+    return INDEX_STRATEGY_CALIBRATION_START.get(code.upper(), default)
+
+
 def iter_tracked_csindex_perf_codes() -> list[str]:
     """需拉取中证 perf API 的指数代码（含红利全收益）。"""
     codes: list[str] = []
@@ -57,6 +80,7 @@ def iter_tracked_csindex_perf_codes() -> list[str]:
 
 # 策略回测用、不在 INDICES/CN_BROAD 内的中证 perf 指数
 EXTRA_CSINDEX_PERF_CODES = ("000906",)
+# CN_BROAD 内中证宽基由 iter_tracked_csindex_perf_codes 覆盖；此处仅保留非 CN_BROAD 依赖
 
 
 def iter_extra_csindex_perf_codes() -> list[str]:

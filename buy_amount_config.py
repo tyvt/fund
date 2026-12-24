@@ -11,9 +11,11 @@ from buy_amount_change import (
 
 ALL_BUY_INDEX_CODES = (
     "H30269",
-    "000922",
     "000688",
     "399330",
+    "000300",
+    "000905",
+    "000852",
     "399006",
     "NDX",
     "SPX",

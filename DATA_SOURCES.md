@@ -75,7 +75,7 @@ flowchart LR
 | `danjuan_eva_detail` | 当日 PE / PB / 派息率 / ROE | `https://danjuanfunds.com/djapi/index_eva/detail/{code}` | 日频 | `danjuan_data.fetch_danjuan_detail` |
 | `cni_index` | 深证100 收盘价（399330） | `ak.index_hist_cni('399330', ...)` | 日频 | `danjuan_data.fetch_danjuan_price_history` |
 
-- 蛋卷代码：深证100 `SZ399330`（项目内部代码 `399330`）；红利两指数 PB `CSIH30269`（H30269）、`SH000922`（000922）。中证 perf/indicator 同步仅遍历 `CSINDEX_BROAD_INDICES`，避免把非中证代码送入中证接口。
+- 蛋卷代码：深证100 `SZ399330`（项目内部代码 `399330`）；红利 PB `CSIH30269`（H30269）。中证 perf/indicator 同步仅遍历 `CSINDEX_BROAD_INDICES`，避免把非中证代码送入中证接口。
 - 周频估值按交易日前向对齐（`merge_asof(..., direction='backward', tolerance=14天)`），不使用未来数据；无风险利率沿用中国 10Y 国债。
 - 红利 PB：蛋卷 `pb_history` 各 517 周频点（2016-12-22~2026-12-22），`danjuan_data.fetch_dividend_pb_history` / `align_dividend_pb` 落盘并对齐；`dividend_data.build_signal_history` 生成 `pb` 与 `pb_percentile`（756/60 滚动分位，与 PE/spread 同口径），B 闸门要求 `pb_percentile <= 60%`；`sync_dividend_pb` 纳入 `sync_data_cache.py`。
 - 股息率近似：蛋卷无历史股息率，用当日 `yeild * 100 * pe` 作为派息率（百分数）代理，再除以历史 PE 还原；`dividend_yield` / `bond_yield` / `spread` 单位与现有宽基一致（百分数）。

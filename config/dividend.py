@@ -121,19 +121,11 @@ _DIVIDEND_GLOBAL_DEFAULTS = {
     "buy_mid_range_max_above_low_pct": BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
 }
 
-# A/B3（2026-12-05 全窗口回测）结论：移除近90日低点对 H30269/000922 属冗余条件——
-# 买入 +128/+170，最大回撤仅恶化 0.71pp/0.14pp，折价率与触发-非触发差均不降反升，
-# 故这两只底仓指数设为 None（price_position_ok 恒 True，等效移除低点过滤）。
-# 注意：PE 分位上限、近252日高点回撤门槛、A/B1 利差历史分位均保持不变。
+# A/B3（2026-12-05 全窗口回测）结论：移除近90日低点对 H30269 属冗余条件——
+# price_position_ok 恒 True（buy_max_above_low_pct=None），
+# PE 分位上限、近252日高点回撤门槛、A/B1 利差历史分位均保持不变。
 _DIVIDEND_PER_INDEX_DEFAULTS = {
     "H30269": {
-        "buy_spread_percentile_min": 40,
-        "buy_pe_percentile_max": 74,
-        "buy_max_above_low_pct": None,
-        "buy_min_drawdown_from_high_pct": 0.10,
-    },
-    # 000922：首期复用 H30269 四项，待单独回测微调
-    "000922": {
         "buy_spread_percentile_min": 40,
         "buy_pe_percentile_max": 74,
         "buy_max_above_low_pct": None,
@@ -176,17 +168,12 @@ SPREAD_PERCENTILE_MIN_DAYS = DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS
 DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
     ("DIVIDEND_B_STOP_SPREAD_PCT_FLOOR",), 30.0
 )
-# 分指数利差分位下限覆盖（000922 收紧至 95 以抬高 XIRR，H30269 仍用全局 30）。
-DIVIDEND_B_SPREAD_PCT_FLOOR_OVERRIDES = {
-    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_SPREAD_PCT_FLOOR",), 95.0),
-}
+DIVIDEND_B_SPREAD_PCT_FLOOR_OVERRIDES = {}
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
-# 分指数 PE 分位上限覆盖：H30269=60；000922=25（2026-12-24 收紧达标 XIRR≥10%）；
-# 可分别用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
+# 分指数 PE 分位上限覆盖：H30269=60；可用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
-    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 25.0),
     "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
 }
 # PB 分位硬门槛（与 PE 上限同口径，纳入 B 闸判定与估值打分）；
@@ -195,12 +182,10 @@ DIVIDEND_B_STOP_PB_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PB_PCT_CEIL",), 60.0
 )
 DIVIDEND_B_PB_PCT_CEIL_OVERRIDES = {
-    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PB_PCT_CEIL",), 40.0),
     "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PB_PCT_CEIL",), 60.0),
 }
 # 价格位置闸门（0-1 小数尺度，回撤不足即停投）。2026-12-24：在 PE≤60 等既有约束上，
-# 仅再收紧 B 闸价格回撤下限约 10% 买点（2015 年以来回测：H30269 632→561、000922 643→565）。
-# 同日：红利两指数 B 闸利差分位下限统一 30%；000922/H30269 PE 上限 60。
+# B 闸价格回撤下限约 10% 买点（2015 年以来回测口径）；利差分位下限 30%；H30269 PE/PB 上限 60。
 # 2026-12-24 消融结论：价格回撤下限统一放宽 13.3%/12.6% → 10%/10%（仍可用 env 覆盖）。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
@@ -219,12 +204,11 @@ def _env_ratio_or(names, default):
 
 
 DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
-    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.20),
     "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10),
 }
-DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922")
+DIVIDEND_B_GATE_INDEX_CODES = ("H30269",)
 
-# 红利两指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
+# 红利指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
 # 双创与深证100（创业板 399006 / 科创50 000688 / 深证100 399330）回撤加码阶梯（2026-12-23 用户确认，2026-12-24 纳入 399330）：
 # 近252日高点回撤严格大于 20% 起，每多跌 10% 加 1 倍（>20%→2倍、>30%→3倍、>40%→4倍…）。
 # 阈值单位 0-1 小数、按降序排列；回撤不超过 100%，最高档 >90%→9倍。

@@ -34,6 +34,17 @@ def _pb_item(result):
     return next(c for c in result["criteria"] if c["name"] == "自身PB分位")
 
 
+def test_csi_breadth_indices_registered_with_pb_gate_off():
+    for code, pe in (
+        ("000300", 13.0),
+        ("000905", 20.0),
+        ("000852", 5.0),
+    ):
+        cfg = get_cn_broad_signal_config(code)
+        assert cfg["buy_pb_percentile_max"] == 0.0
+        assert cfg["buy_pe_percentile_max"] == pe
+
+
 def test_399330_pe_max_override_only_this_index():
     assert get_cn_broad_signal_config("399330")["buy_pe_percentile_max"] == 32.0
     assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 15.0

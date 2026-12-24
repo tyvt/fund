@@ -16,7 +16,7 @@ from dividend_data import is_buy_signal
 from export_advice_sqlite import _config_payload
 
 
-DIVIDEND_CODES = ("H30269", "000922")
+DIVIDEND_CODES = ("H30269",)
 
 
 def test_config_payload_dividend_gates_match_describe():
@@ -35,14 +35,6 @@ def test_h30269_pe_ceil_60():
     assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
     assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
-
-
-def test_dividend_spread_floor_per_index():
-    assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
-    assert describe_dividend_b_gate("000922")["spread_floor"] == 95.0
-    assert describe_dividend_b_gate("000922")["pe_ceil"] == 25.0
-    assert describe_dividend_b_gate("000922")["pb_ceil"] == 40.0
-    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.20
 
 
 def test_cn_broad_configs_export_numeric():
@@ -105,8 +97,6 @@ def test_drawdown_gate_pct_label_not_rounded_to_integer(monkeypatch):
     """默认 10% 显示为整数；非整数覆盖（如 0.105）不得以整数显示，避免卡片与弹窗不一致。"""
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
     assert format_dividend_gate_pct(0.10) == "10%"
-    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.20
-    assert format_dividend_gate_pct(0.20) == "20%"
     import config.dividend as cd
 
     monkeypatch.setitem(cd.DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES, "H30269", 0.105)

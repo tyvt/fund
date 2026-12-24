@@ -14,9 +14,11 @@ from data_cache import offline_mode_enabled
 # 指数代码 -> 腾讯行情代码（无实时源的指数不在此表）
 TENCENT_SYMBOL_BY_INDEX: dict[str, str] = {
     "H30269": "csH30269",
-    "000922": "sh000922",
     "000688": "sh000688",
     "399330": "sz399330",
+    "000300": "sh000300",
+    "000905": "sh000905",
+    "000852": "sh000852",
     "399006": "sz399006",
     "NDX": "usNDX",
     "SPX": "usINX",

@@ -264,16 +264,6 @@ def _live_decision_fixture():
             ],
             "decision": dec("dividend_b"),
         },
-        "000922": {
-            "signal": "观望", "signalClass": "sig-hold", "baseClose": 5564.41,
-            "conditions": [
-                c("利差分位", False, "8.7%（需≥95%）"),
-                c("PE 分位", False, "95.9%（需≤25%）"),
-                c("价格回撤", False, "6.9%（需≥20%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.20}),
-            ],
-            "decision": dec("dividend_b"),
-        },
         "000688": {
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 1280.35,
             "conditions": [
@@ -339,7 +329,6 @@ def _live_decision_fixture():
     }
     quotes = {
         "H30269": {"base": 11279.21, "live": 10440.0},
-        "000922": {"base": 5564.41, "live": 5564.41},
         "000688": {"base": 1280.35, "live": 1275.17},
         "399006": {"base": 2284.842, "live": 2450.0},
         "NDX": {"base": 27897.916, "live": 30000.0},
@@ -351,7 +340,7 @@ def _live_decision_fixture():
 
 
 def test_advice_engine_live_decisions_all_indices(tmp_path):
-    """盘中实时价驱动全部 6 指数顶栏信号（含 base 复现、升格与降格）。"""
+    """盘中实时价驱动全部 5 指数顶栏信号（含 base 复现、升格与降格）。"""
     root = pathlib.Path(__file__).resolve().parents[1]
     payload = _live_decision_fixture()
     payload_path = tmp_path / "payload.json"
@@ -396,7 +385,6 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
     assert got.pop("_genericAddon") is True
     assert got == {
         "H30269": {"base": "观望", "live": "观望"},
-        "000922": {"base": "观望", "live": "观望"},
         "000688": {"base": "观望", "live": "买入"},
         "399006": {"base": "买入", "live": "观望"},
         "NDX": {"base": "买入", "live": "观望"},
@@ -409,7 +397,7 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
     assert "当前回撤 47.7%" in addons["399006"]["base"]
     assert "当前 4倍" in addons["399006"]["base"]
     assert addons["399006"]["live"] is None
-    for code in ("H30269", "000922", "NDX", "SPX"):
+    for code in ("H30269", "NDX", "SPX"):
         assert addons[code] == {"base": None, "live": None}
 
 
@@ -713,11 +701,11 @@ def test_parse_conditions_from_text():
 def test_build_advice_by_code_has_conditions():
     """byCode 每条建议带 conditions 字段，供卡片逐条渲染。"""
     section = {
-        "code": "000922", "name": "中证红利", "signal_short": "买入",
+        "code": "H30269", "name": "中证红利低波动", "signal_short": "买入",
         "text": "✓ 股息-国债利差: 2.35%（需>0.50%）",
     }
     by = build_advice_by_code([section])
-    assert by["000922"]["conditions"] == [
+    assert by["H30269"]["conditions"] == [
         {"name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）"},
     ]
 

@@ -1,4 +1,4 @@
-"""B 闸门（短分位）与两指数白名单单测。"""
+"""B 闸门（短分位）与红利指数白名单单测。"""
 
 import pytest
 
@@ -7,7 +7,7 @@ from core import build_dividend_signal_eval
 from dividend_data import is_buy_signal
 
 
-DIVIDEND_CODES = ("H30269", "000922")
+DIVIDEND_CODES = ("H30269",)
 
 
 def _gate_ok_inputs(code):
@@ -314,13 +314,12 @@ def test_price_gate_config_single_source():
     from config import DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH
 
     assert DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH == 0.10
-    assert describe_dividend_b_gate("000922")["pct_below_high_floor"] == 0.20
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
-    assert describe_dividend_b_gate("000922")["spread_floor"] == 95.0
     assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
-    assert describe_dividend_b_gate("000922")["pe_ceil"] == 25.0
-    assert describe_dividend_b_gate("000922")["pb_ceil"] == 40.0
+    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
+    assert describe_dividend_b_gate("H30269")["pb_ceil"] == 60.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
+    assert describe_dividend_b_gate("000922") == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
 
 
@@ -331,25 +330,6 @@ def test_price_gate_panel_criterion_and_failed_summary():
     price_item = next(c for c in result["criteria"] if c["name"] == "近252日回撤")
     assert price_item["passed"] is False
     assert "近252日回撤" in result["summary"]
-
-
-def test_000922_price_floor_boundary_and_panel_text():
-    """000922 回撤闸门 20%：低于即停投、等于放行；面板文案保留 1 位小数。"""
-    floor = describe_dividend_b_gate("000922")["pct_below_high_floor"]
-    assert floor == 0.20
-    s = _gate_ok_inputs("000922")
-    assert is_buy_signal(
-        0.03, s["spread"], s["pe"], "000922",
-        pct_below_high=floor - 1e-9, pb_percentile=s["pb"],
-    ) is False
-    assert is_buy_signal(
-        0.03, s["spread"], s["pe"], "000922",
-        pct_below_high=floor, pb_percentile=s["pb"],
-    ) is True
-    result = _eval("000922", s["spread"], s["pe"], pct_below_high=0.199, pb_percentile=s["pb"])
-    price_item = next(c for c in result["criteria"] if c["name"] == "近252日回撤")
-    assert price_item["passed"] is False
-    assert "需≥20%" in price_item["detail"]
 
 
 def test_h30269_price_floor_boundary_and_panel_text():
@@ -379,15 +359,15 @@ def test_env_ratio_or_invalid_falls_back(monkeypatch, raw):
     """非法/越界/NaN env 不使闸门失效，回退默认 0.10。"""
     from config.dividend import _env_ratio_or
 
-    monkeypatch.setenv("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH", raw)
-    assert _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10) == 0.10
+    monkeypatch.setenv("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH", raw)
+    assert _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10) == 0.10
 
 
 def test_env_ratio_or_valid_value(monkeypatch):
     from config.dividend import _env_ratio_or
 
-    monkeypatch.setenv("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH", "0.2")
-    assert _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10) == 0.2
+    monkeypatch.setenv("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH", "0.2")
+    assert _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10) == 0.2
 
 
 def test_h30269_env_price_floor_override_valid_and_invalid(monkeypatch):
@@ -413,30 +393,16 @@ def test_h30269_env_pe_ceil_override(monkeypatch):
     assert _env_float_any((name,), 60.0) == 55.0
 
 
-# --- 分指数 PE 上限覆盖（000922/H30269=60）---
-
-
-def test_pe_ceil_override_000922_and_h30269():
-    """000922 PE 25、H30269 PE 60；未知/None 回退 veto。"""
-    assert describe_dividend_b_gate("000922")["pe_ceil"] == 25.0
+def test_pe_ceil_override_h30269():
+    """H30269 PE 60；未知/已移除指数回退 veto。"""
     assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
+    assert describe_dividend_b_gate("000922") == {"mode": "veto"}
 
 
 def test_pe_ceil_override_boundary_and_panel_consistency():
     """分指数 PE 边界与面板文案同源。"""
-    s922 = _gate_ok_inputs("000922")
-    assert is_buy_signal(
-        0.03, s922["spread"], 25.0, "000922",
-        pct_below_high=s922["pct_below_high"], pb_percentile=s922["pb"],
-    ) is True
-    assert is_buy_signal(
-        0.03, s922["spread"], 25.1, "000922",
-        pct_below_high=s922["pct_below_high"], pb_percentile=s922["pb"],
-    ) is False
-    r922 = _eval("000922", s922["spread"], 25.1, pct_below_high=s922["pct_below_high"], pb_percentile=s922["pb"])
-    assert "≤25%" in next(c for c in r922["criteria"] if c["name"] == "PE分位")["detail"]
     sH = _gate_ok_inputs("H30269")
     assert is_buy_signal(
         0.03, sH["spread"], 60.0, "H30269",

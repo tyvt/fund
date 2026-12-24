@@ -244,9 +244,9 @@ def is_buy_signal(
 ):
     """买入条件须全部满足（阈值按指数读取）。
 
-    B 闸门仅对红利两指数生效：spread_percentile<30 或 pe_percentile>上限（000922/H30269 60）
-    或 pb_percentile>上限（000922/H30269 60）停投，
-    pct_below_high<回撤下限（B 闸：000922/H30269 默认 10%；可用 env 覆盖）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
+    B 闸门仅对 H30269 生效：spread_percentile<30 或 pe_percentile>上限（默认 60）
+    或 pb_percentile>上限（默认 60）停投，
+    pct_below_high<回撤下限（B 闸默认 10%；可用 env 覆盖）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
     其余指数/模式走 veto 旧逻辑。
     """
     gate = describe_dividend_b_gate(index_code)

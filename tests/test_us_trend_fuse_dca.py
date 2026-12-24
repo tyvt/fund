@@ -133,7 +133,7 @@ def test_backtest_amount_constant_for_us():
 
 def test_other_indices_untouched():
     # 非美股代码仍走原金额分支（不因美股固定额改动而变成 50）
-    amounts = {"by_code": {"000922": 777}}
-    assert _index_simulate_amount("000922", amounts, None, None, None) == 777
+    amounts = {"by_code": {"H30269": 777}}
+    assert _index_simulate_amount("H30269", amounts, None, None, None) == 777
     assert config.US_TREND_STOP_NEAR_HIGH_PCT == 0.05
     assert config.US_DAILY_DCA_AMOUNT == 50

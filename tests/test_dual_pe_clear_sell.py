@@ -129,6 +129,8 @@ def test_cn_broad_momentum_trail_floor_and_flat_reset():
 def test_cn_broad_non_whitelisted_not_trigger(monkeypatch):
     # 白名单外指数：即便 PE 分位 99，新规则也不得触发（原有 config 查询拌住未知码，替身）
     monkeypatch.setattr(cn_broad_signal, "cn_broad_sell_enabled", lambda code: False)
+    monkeypatch.setattr(cn_broad_signal, "cn_broad_trailing_sell_enabled", lambda code: False)
+    monkeypatch.setattr(cn_broad_signal, "cn_broad_any_sell_enabled", lambda code: False)
     monkeypatch.setattr(
         cn_broad_signal,
         "get_cn_broad_signal_config",

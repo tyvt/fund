@@ -23,7 +23,11 @@ BANNED = ("全部卖出", "全部清仓", "清仓", "卖出比例", "卖出执�
 
 
 def test_trailing_sell_criteria_rows_use_engine_detail():
-    cfg = get_cn_broad_signal_config("399330")
+    cfg = {
+        "sell_min_unrealized_gain_pct": 0.30,
+        "sell_trailing_drawdown_pct": 0.15,
+        "sell_trailing_min_hold_days": 60,
+    }
     detail = {
         "date": "2026-07-28",
         "close": 5959.7959,
@@ -244,6 +248,14 @@ def test_patch_replays_trailing_once_and_projects_two_sell_days(monkeypatch):
     monkeypatch.setattr(backtest_trade_signals, "_resolve_trade_amount", lambda *a, **k: 100.0)
     monkeypatch.setattr(buy_amount, "get_chart_buy_amount", lambda code, amounts: 100.0)
     monkeypatch.setattr(sell_trailing, "simulate_trades_trailing", fake_sim)
+    monkeypatch.setattr(
+        "config.cn_broad.get_cn_broad_signal_config",
+        lambda code: {
+            "sell_min_unrealized_gain_pct": 0.30,
+            "sell_trailing_drawdown_pct": 0.15,
+            "sell_trailing_min_hold_days": 60,
+        },
+    )
 
     junk = json.dumps([{"name": "股债利差分位", "passed": False, "detail": "18.3%"}])
     frame = pd.DataFrame(
