@@ -28,7 +28,7 @@ def _gate():
 
 def test_b_gate_mode_is_b():
     assert _gate()["mode"] == "B"
-    assert _gate()["pct_below_high_floor"] == 0.10
+    assert _gate()["pct_below_high_floor"] == 0.12
 
 
 def test_intraday_live_drawdown_met_but_daily_not(monkeypatch):

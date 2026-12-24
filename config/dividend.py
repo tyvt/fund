@@ -186,13 +186,16 @@ DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
-# 分指数 PE 分位上限覆盖（2026-12-24）：仅中证红利 000922 收紧至 60，
-# 其余 B 闸门指数沿用全局 90；000922 可用 DIVIDEND_000922_B_STOP_PE_PCT_CEIL 覆盖。
+# 分指数 PE 分位上限覆盖（2026-12-24）：中证红利 000922 与中证红利低波动 H30269 收紧至 60，
+# 其余 B 闸门指数（930955）沿用全局 90；可分别用 DIVIDEND_000922_B_STOP_PE_PCT_CEIL /
+# DIVIDEND_H30269_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
     "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
+    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
 }
 # 价格位置闸门（2026-12-07 锁定）：0-1 小数尺度，回撤不足即停投。
-# 2026-12-24：仅 000922 单独收紧至 0.124（再减少约30%买点），其余 B 闸门指数沿用 0.10。
+# 2026-12-24：000922 收紧至 0.124（再减少约30%买点）；H30269 收紧至 0.12（与 PE 上限 60
+# 合计减少约40%买点）；其余 B 闸门指数（930955）沿用 0.10。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
 )
@@ -211,6 +214,7 @@ def _env_ratio_or(names, default):
 
 DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
     "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.124),
+    "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.12),
 }
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
 
