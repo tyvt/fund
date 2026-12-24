@@ -57,6 +57,9 @@ _CN_BROAD_CFG_SUFFIX = {
     "sell_momentum_weak_ret20_pct": "SELL_MOMENTUM_WEAK_RET20_PCT",
     "sell_momentum_weak_dd60_pct": "SELL_MOMENTUM_WEAK_DD60_PCT",
     "buy_market_pe_pct_max": "BUY_MARKET_PE_PCT_MAX",
+    # 蛋卷周频自身 PE/PB 分位双闸门（仅 399006/000688 面板有对应列）
+    "buy_weekly_pe_pct_max": "BUY_WEEKLY_PE_PCT_MAX",
+    "buy_weekly_pb_pct_max": "BUY_WEEKLY_PB_PCT_MAX",
     "pe_jump_freeze_pct": "PE_JUMP_FREEZE_PCT",
     "pe_freeze_max_days": "PE_FREEZE_MAX_DAYS",
     "pe_jump_freeze_enabled": "PE_JUMP_FREEZE_ENABLED",
@@ -88,6 +91,9 @@ def _cn_broad_index_defaults(**overrides):
         "buy_pe_percentile_max": 0.0,
         # 自身 PB 分位上限：>0 时与 PE 硬门叠加（AND）；0 表示关闸，其余指数零影响
         "buy_pb_percentile_max": 0.0,
+        # 蛋卷周频自身 PE/PB 分位双闸门（<=0 关对应单闸；仅 399006/000688 使用）
+        "buy_weekly_pe_pct_max": 0.0,
+        "buy_weekly_pb_pct_max": 0.0,
         "buy_min_applicable_criteria": 2,
         "buy_min_pass_score_floor": 3,
         "percentile_window": 2520,
@@ -142,8 +148,14 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     # 科创50：夏普偏低但绝对收益高，轻度收紧
     "000688": _cn_broad_index_defaults(
         # 大盘 PE 分位闸门 37→33：2015 年以来回测买次 286→256（约 −10.5%，2026-12-24）；仅本指数覆盖
-        buy_market_pe_pct_max=33.0,
+        # 2026-12-24 移除大盘PE分位，改蛋卷周频自身 PE/PB 分位双闸门；
+        # 全网格消融（output/ablation/weekly_pe_pb.md）PE≤60 且 PB≤10 为双闸内 XIRR/夏普最优：
+        # 买次 312、收益 +136.25%、XIRR 27.84%、夏普 0.11、最大回撤 -48.54%
+        # （原大盘PE分位≤33 基准：买次 256、+145.87%、XIRR 31.93%、夏普 0.18、-47.86%；
+        #   双闸内无组合同时优于基准 XIRR 与夏普，详见消融报告）。
         percentile_min_days=250,
+        buy_weekly_pe_pct_max=60.0,
+        buy_weekly_pb_pct_max=10.0,
         buy_spread_percentile_min=64,
         buy_max_above_low_pct=0.07,
         buy_min_drawdown_from_high_pct=0.14,
@@ -179,7 +191,11 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 联合消融基线 PE≤11/PB≤11 买260、卖2、+76.59%、XIRR 9.6706%；
         # PE≤25/PB≤15 买314、卖2、XIRR 9.6791%（Δ+0.0085pp，几乎无损）；
         # 对称 60 仍 Δ-0.7565pp，对称 70 达 -1.2423pp（1pp 红线约对称 65）
-        buy_max_above_low_pct=0.037,
+        # 价格位置消融（用户 m01204）：移除近120日低点闸门（None）+ 近1年区间上限 0.48→0.40；
+        # 基线 314 买/2 卖/+69.05%/XIRR 9.6791%/夏普 0.041 → 409 买/2 卖/+65.89%/XIRR 9.9407%/夏普 0.046
+        # （Δ+0.2616pp；近120日低点单闸影响 <0.3pp，0.48 放宽无绑定，yr≤0.35 存在收益断崖）
+        buy_max_above_low_pct=None,
+        buy_max_year_range_pct=0.40,
         buy_pe_percentile_max=25.0,
         buy_pb_percentile_max=15.0,
         buy_spread_percentile_min=96,
