@@ -8,6 +8,8 @@ from config import (
     DUAL_PE_CLEAR_SELL_ENABLED,
     DUAL_PE_CLEAR_SELL_PCT,
     cn_broad_sell_enabled,
+    cn_broad_any_sell_enabled,
+    cn_broad_trailing_sell_enabled,
     get_cn_broad_signal_config,
 )
 from drop_to_buy import (
@@ -231,8 +233,51 @@ def cn_broad_valuation_sell_fn(index_code, snapshot):
     return _cn_broad_extreme_tracker(index_code, cfg)({**snapshot, "code": index_code})
 
 
+def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
+    """高波动指数的分指数移动止盈：参数与回测口径同源，不走估值清仓/分档卖出。"""
+    from sell_trailing import trailing_sell_hit
+
+    min_gain = cfg["sell_min_unrealized_gain_pct"]
+    dd = cfg["sell_trailing_drawdown_pct"]
+    hold = cfg["sell_trailing_min_hold_days"]
+    is_sell = trailing_sell_hit(
+        close=snapshot.get("close"),
+        cost_basis=snapshot.get("recent_signal_buy_avg"),
+        peak_price=snapshot.get("peak_since_last_buy"),
+        min_unrealized_gain_pct=min_gain,
+        trailing_drawdown_pct=dd,
+        min_hold_days=hold,
+        days_since_buy=snapshot.get("days_since_last_buy"),
+    )
+    reason = f"浮盈≥{min_gain:.0%}后自峰值回撤≥{dd:.0%}，移动止盈"
+    return {
+        "is_sell": bool(is_sell),
+        "sell_criteria": [
+            make_criterion(
+                "移动止盈卖出",
+                bool(is_sell),
+                reason if is_sell else "浮盈/回撤未达移动止盈",
+                "未达移动止盈条件",
+                applicable=True,
+            )
+        ],
+        "sell_summary": f"触发卖出: {reason}" if is_sell else None,
+    }
+
+
 def evaluate_cn_broad_sell(snapshot):
     """分层极值止盈：新开关走 tracker，关闭回退旧移动止盈。"""
+    index_code = snapshot.get("code")
+    if index_code is not None and not cn_broad_any_sell_enabled(index_code):
+        return {
+            "is_sell": False,
+            "sell_criteria": [],
+            "sell_summary": None,
+        }
+    if index_code is not None and cn_broad_trailing_sell_enabled(index_code):
+        cfg = get_cn_broad_signal_config(index_code)
+        return _evaluate_cn_broad_trailing_sell(snapshot, cfg)
+
     override = snapshot.get("_sell_eval")
     if override is not None:
         is_sell = bool(override.get("is_sell"))

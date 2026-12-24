@@ -80,6 +80,7 @@ flowchart LR
 - 周频估值按交易日前向对齐（`merge_asof(..., direction='backward', tolerance=14天)`），不使用未来数据；无风险利率沿用中国 10Y 国债，港股存在币种与利率口径差异。
 - 股息率近似：蛋卷无历史股息率，用当日 `yeild * 100 * pe` 作为派息率（百分数）代理，再除以历史 PE 还原；`dividend_yield` / `bond_yield` / `spread` 单位与现有宽基一致（百分数）。
 - 腾讯实时行情代码：`hkHSTECH`、`sz399330`（`realtime_quote.TENCENT_SYMBOL_BY_INDEX`）。
+- 卖出指标（高波动分指数移动止盈）：两指数买入沿用宽基低估信号，卖出走 `CN_BROAD_TRAILING_SELL_CODES` 的独立移动止盈（不叠加双 PE 清仓与估值分档卖）：HKHSTECH `0.12/0.30/60`（自峰值回撤≥12%、浮盈≥30%、持有≥60日），399330 `0.15/0.30/60`。基线（仅买）XIRR -8.07% / +1.54%，启用后 +4.03% / +8.62%，分别捕获 2025-10-17 高点及 2021-03-08、2026-07-28 两次波段高点；参数可由 `CN_BROAD_HKHSTECH_*` / `CN_BROAD_399330_*` 环境变量覆盖。
 
 ---
 

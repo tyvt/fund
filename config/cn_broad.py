@@ -153,13 +153,23 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         ],
     ),
     # 恒生科技 / 深证100：蛋卷周频估值前向填充，无中证调样日口径切换，关闭 PE 跳变冻结
+    # 两指数波动显著，买入沿用宽基低估逻辑，卖出走独立分指数移动止盈（抓波段高点）：
+    # HKHSTECH 浮盈≥30% 且自峰值回撤≥12% / 持有≥60日；399330 浮盈≥30% 且回撤≥15% / 持有≥60日
     "HKHSTECH": _cn_broad_index_defaults(
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
+        sell_trailing_drawdown_pct=0.12,
+        sell_min_unrealized_gain_pct=0.30,
+        sell_trailing_min_hold_days=60,
+        sell_extreme_enabled=False,
     ),
     "399330": _cn_broad_index_defaults(
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
+        sell_trailing_drawdown_pct=0.15,
+        sell_min_unrealized_gain_pct=0.30,
+        sell_trailing_min_hold_days=60,
+        sell_extreme_enabled=False,
     ),
 }
 

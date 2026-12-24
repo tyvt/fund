@@ -25,6 +25,8 @@ from config import (
     CYB_INDEX,
     CYB_SELL_ENABLED,
     cn_broad_sell_enabled,
+    cn_broad_any_sell_enabled,
+    cn_broad_trailing_sell_enabled,
     format_backtest_amount_note,
     get_backtest_buy_amount,
     get_chart_buy_amount,
@@ -154,9 +156,16 @@ _UNIFIED_SELL_TRAILING = {
 
 
 def _cn_broad_trailing_cfg(code):
-    if not cn_broad_sell_enabled(code):
-        return None
-    return dict(_UNIFIED_SELL_TRAILING)
+    if cn_broad_sell_enabled(code):
+        return dict(_UNIFIED_SELL_TRAILING)
+    if cn_broad_trailing_sell_enabled(code):
+        cfg = get_cn_broad_signal_config(code)
+        return {
+            "trailing_drawdown_pct": cfg["sell_trailing_drawdown_pct"],
+            "min_unrealized_gain_pct": cfg["sell_min_unrealized_gain_pct"],
+            "min_hold_days": cfg["sell_trailing_min_hold_days"],
+        }
+    return None
 
 
 def _cyb_trailing_cfg():
@@ -588,7 +597,7 @@ def backtest_all(
         panel = panels.cn_broad_panel(item["code"])
         code = item["code"]
         amt = get_backtest_buy_amount(code, amounts)
-        sell_on = cn_broad_sell_enabled(code)
+        sell_on = cn_broad_any_sell_enabled(code)
         trail_cfg = _cn_broad_trailing_cfg(code) if sell_on else None
         buy_fn, sell_fn = _cn_broad_signal_fns(code)
         excluded = _skip_or_excluded_trade(
@@ -791,7 +800,7 @@ def resolve_chart_sell_dates(
     if sim_amt == 0:
         return []
 
-    if cn_broad_sell_enabled(code):
+    if cn_broad_any_sell_enabled(code):
         trail_cfg = _cn_broad_trailing_cfg(code)
         if trail_cfg:
             stats = _run_index_trades(
@@ -984,7 +993,7 @@ def collect_trade_chart_tables(
     for item in CN_BROAD_BACKTEST_INDICES:
         code = item["code"]
         panel = panels.cn_broad_panel(code)
-        sell_on = cn_broad_sell_enabled(code)
+        sell_on = cn_broad_any_sell_enabled(code)
         buy_fn, _ = _cn_broad_signal_fns(code)
 
         def _cn_sell_dates(c=code, p=panel, bf=buy_fn, enabled=sell_on):

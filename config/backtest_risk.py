@@ -8,6 +8,8 @@ BACKTEST_TRADING_DAYS_PER_YEAR = _env_int("BACKTEST_TRADING_DAYS_PER_YEAR", 252)
 
 # --- 卖出开关（自基日回测有明显超额的指数启用移动止盈）---
 CN_BROAD_SELL_ENABLED_CODES = frozenset({"000688"})
+# 仅走分指数移动止盈、不叠加双 PE 清仓/估值分档卖出的高波动宽基
+CN_BROAD_TRAILING_SELL_CODES = frozenset({"HKHSTECH", "399330"})
 US_INDEX_SELL_ENABLED = _env_bool("US_INDEX_SELL_ENABLED", True)
 # 分批/移动止盈触发后：持仓浮盈须回落至该阈值及以下才允许再买入（默认关，与无人为限频一致）
 SELL_REBUY_GATE_ENABLED = _env_bool("SELL_REBUY_GATE_ENABLED", False)
@@ -21,6 +23,16 @@ DUAL_PE_CLEAR_SELL_PCT = _env_float("DUAL_PE_CLEAR_SELL_PCT", 90.0)
 def cn_broad_sell_enabled(index_code):
     """单只 A 股宽基是否启用卖出逻辑。"""
     return index_code in CN_BROAD_SELL_ENABLED_CODES
+
+
+def cn_broad_trailing_sell_enabled(index_code):
+    """是否启用仅移动止盈卖出（不叠加估值清仓/分档卖出）。"""
+    return index_code in CN_BROAD_TRAILING_SELL_CODES
+
+
+def cn_broad_any_sell_enabled(index_code):
+    """是否启用任一卖出逻辑（双 PE 清仓或纯移动止盈）。"""
+    return cn_broad_sell_enabled(index_code) or cn_broad_trailing_sell_enabled(index_code)
 
 
 def us_index_sell_enabled(key=None):
