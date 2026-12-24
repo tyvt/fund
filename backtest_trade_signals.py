@@ -1098,40 +1098,68 @@ def _trade_totals(results, portfolio=None):
     }
 
 
-def _format_config_snapshot():
-    """报告内嵌当前买入阈值摘要，便于核对是否与 config 一致。"""
+def _threshold_fragment(detail):
+    """从条件详情中提取阈值口径（去掉实时读数，避免与图表选日混淆）。"""
+    import re
+
+    text = str(detail or "")
+    m = re.search(r"（(需[^）]*)）", text)
+    if m:
+        return m.group(1).split("，增速")[0]
+    m = re.search(r"（(收盘≤[^）]*)）", text)
+    if m:
+        return m.group(1)
+    m = re.search(r"(>20%起每多跌10%加1倍（严格大于）)", text)
+    if m:
+        return m.group(1)
+    if "买入需≤" in text:
+        return text[text.find("买入需≤"):].rstrip("）)")
+    return text
+
+
+def _format_config_snapshot(daily_tables=None):
+    """报告内嵌当前买入阈值摘要，直接取自回测/HTML 同源的逐日 criteria。"""
+    import json
+
     lines = [
         "## 当前买入阈值（本报告依据）",
         "",
-        "| 指数 | 代码 | 利差分位 | PE/估值 | 距低点 | 年区间 | 卖出 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+        "| 指数 | 代码 | 买入判定条件（与回测、HTML 同源） | 卖出 |",
+        "| --- | --- | --- | --- |",
     ]
-    for item in CN_BROAD_BACKTEST_INDICES:
-        cfg = get_cn_broad_signal_config(item["code"])
-        lines.append(
-            f"| {item['name']} | {item['code']} | "
-            f"≥{cfg['buy_spread_percentile_min']:.0f}% | — | "
-            f"≤{_format_pct_threshold(cfg['buy_max_above_low_pct'])} | "
-            f"≤{cfg['buy_max_year_range_pct'] * 100:.0f}% | 估值+均线 |"
+    by_code = {t["code"]: t["name"] for t in daily_tables or []}
+    for item in list(INDICES) + list(CN_BROAD_BACKTEST_INDICES) + [CYB_INDEX] + [
+        {"code": US_INDEX_META[k]["code"], "name": US_INDEX_META[k]["name"]}
+        for k in US_INDEX_KEYS
+    ]:
+        code = item["code"]
+        name = by_code.get(code, item["name"])
+        buy_text = "—"
+        for entry in daily_tables or []:
+            if entry.get("code") != code or "cond_json" not in entry["table"].columns:
+                continue
+            table = entry["table"]
+            for raw in reversed(table["cond_json"].tolist()):
+                try:
+                    conds = json.loads(raw) if isinstance(raw, str) else []
+                except (TypeError, ValueError):
+                    continue
+                if not conds:
+                    continue
+                parts = [
+                    f"{c.get('name', '')} {_threshold_fragment(c.get('detail'))}".strip()
+                    for c in conds
+                ]
+                buy_text = "；".join(parts).replace("|", "｜")
+                break
+            break
+        sell_text = (
+            "估值+均线" if code in {c["code"] for c in CN_BROAD_BACKTEST_INDICES}
+            else "估值分位(PE/PB≥85%)+PEG≥3.0" if code == CYB_INDEX["code"]
+            else "移动止盈+估值" if code in {US_INDEX_META[k]["code"] for k in US_INDEX_KEYS}
+            else "无（仅买）"
         )
-    lines.extend([
-        f"| 创业板指 | {CYB_INDEX['code']} | — | "
-        f"PEG≤{CYB_BUY_PEG_HIST_MAX:.1f} | "
-        f"≤{_format_pct_threshold(CYB_BUY_MAX_ABOVE_LOW_PCT)} | — | "
-        f"估值分位(PE/PB≥85%)+PEG≥3.0+极值卖 |",
-    ])
-    for key in US_INDEX_KEYS:
-        meta = US_INDEX_META[key]
-        import config as _cfg
-
-        prefix = key.upper()
-        fwd_pe_max = getattr(_cfg, f"{prefix}_BUY_FORWARD_PE_PERCENTILE_MAX")
-        yr_max = getattr(_cfg, f"{prefix}_BUY_MAX_YEAR_RANGE_PCT")
-        lines.append(
-            f"| {meta['name']} | {meta['code']} | — | "
-            f"Fwd PE≤{fwd_pe_max:.0f}% | — | "
-            f"≤{yr_max * 100:.0f}% | 移动止盈+估值 |"
-        )
+        lines.append(f"| {name} | {code} | {buy_text} | {sell_text} |")
     lines.extend([
         "",
         "完整阈值见 `config.py` / `README.md`。",
@@ -1180,7 +1208,7 @@ def _format_amount_snapshot(amounts):
     return []
 
 
-def format_markdown(results, start_date, end_date, amounts, portfolio=None):
+def format_markdown(results, start_date, end_date, amounts, portfolio=None, daily_tables=None):
     generated_at = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
     val_dates = [r.final_date for r in results if r.final_date is not None]
     val_date = max(val_dates).strftime("%Y-%m-%d") if val_dates else "—"
@@ -1199,7 +1227,7 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None):
         "",
         f"估值截至 **{val_date}**。{BACKTEST_RETURN_FOOTNOTE}",
         "",
-        *_format_config_snapshot(),
+        *_format_config_snapshot(daily_tables),
         *_format_amount_snapshot(amounts),
         "## 交易统计",
         "",
@@ -1419,7 +1447,10 @@ def main(argv=None):
         daily_tables = collect_trade_chart_tables(
             args.start, args.end, amounts=amounts, panels=panels
         )
-        md = format_markdown(results, args.start, args.end, amounts, portfolio=portfolio)
+        md = format_markdown(
+            results, args.start, args.end, amounts, portfolio=portfolio,
+            daily_tables=daily_tables,
+        )
         from backtest_html import resolve_return_pct_by_code
 
         path, html_path = save_result(
