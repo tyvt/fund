@@ -186,6 +186,11 @@ DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
+# 分指数 PE 分位上限覆盖（2026-12-24）：仅中证红利 000922 收紧至 60，
+# 其余 B 闸门指数沿用全局 90；000922 可用 DIVIDEND_000922_B_STOP_PE_PCT_CEIL 覆盖。
+DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
+    "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
+}
 # 价格位置闸门（2026-12-07 锁定）：三指数统一，0-1 小数尺度，回撤不足即停投。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
@@ -222,7 +227,7 @@ def describe_dividend_b_gate(index_code):
     """返回 B 闸门的展示口径（单一真源，供面板文案与生产判定共用）。
 
     非白名单或显式 veto 模式返回 mode="veto"；否则返回 mode="B" 以及
-    B 闸门阈值（红利加码已移除，不再含加码阶梯字段）。
+    B 闸门阈值（红利加码已移除，不再含加码阶梯字段）；pe_ceil 支持按指数覆盖。
     """
     if (
         index_code not in DIVIDEND_B_GATE_INDEX_CODES
@@ -230,9 +235,12 @@ def describe_dividend_b_gate(index_code):
     ):
         return {"mode": "veto"}
 
+    pe_ceil = DIVIDEND_B_STOP_PE_PCT_CEIL
+    if isinstance(index_code, str):
+        pe_ceil = DIVIDEND_B_PE_PCT_CEIL_OVERRIDES.get(index_code, pe_ceil)
     return {
         "mode": "B",
         "spread_floor": DIVIDEND_B_STOP_SPREAD_PCT_FLOOR,
-        "pe_ceil": DIVIDEND_B_STOP_PE_PCT_CEIL,
+        "pe_ceil": pe_ceil,
         "pct_below_high_floor": DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH,
     }

@@ -236,7 +236,7 @@ def is_buy_signal(
 ):
     """买入条件须全部满足（阈值按指数读取）。
 
-    B 闸门仅对红利三指数生效：spread_percentile<20 或 pe_percentile>90 停投，
+    B 闸门仅对红利三指数生效：spread_percentile<20 或 pe_percentile>上限（默认90，000922 为60）停投，
     pct_below_high<10% 停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
     其余指数/模式走 veto 旧逻辑。
     """

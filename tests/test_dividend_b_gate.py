@@ -174,3 +174,29 @@ def test_price_gate_panel_criterion_and_failed_summary():
     price_item = next(c for c in result["criteria"] if c["name"] == "价格回撤")
     assert price_item["passed"] is False
     assert "价格回撤" in result["summary"]
+
+
+# --- 分指数 PE 上限覆盖（2026-12-24：000922 由 90 收紧至 60）---
+
+
+def test_pe_ceil_override_only_000922():
+    """仅 000922 使用 PE 分位上限 60；H30269/930955 仍为 90；未知/None 安全回退。"""
+    assert describe_dividend_b_gate("000922")["pe_ceil"] == 60.0
+    for code in ("H30269", "930955"):
+        assert describe_dividend_b_gate(code)["pe_ceil"] == 90.0
+    assert describe_dividend_b_gate(None) == {"mode": "veto"}
+    assert describe_dividend_b_gate("000688") == {"mode": "veto"}
+
+
+def test_pe_ceil_override_boundary_and_panel_consistency():
+    """000922 PE 分位 60 放行、60.1 停投；H30269 60.1 仍放行；面板文案同源。"""
+    assert is_buy_signal(0.03, 45.0, 60.0, "000922", pct_below_high=PRICE_OK) is True
+    assert is_buy_signal(0.03, 45.0, 60.1, "000922", pct_below_high=PRICE_OK) is False
+    assert is_buy_signal(0.03, 45.0, 60.1, "H30269", pct_below_high=PRICE_OK) is True
+    result = _eval("000922", 45.0, 60.1, pct_below_high=PRICE_OK)
+    assert result["is_buy"] is False
+    pe_item = next(c for c in result["criteria"] if c["name"] == "PE 分位")
+    assert pe_item["passed"] is False
+    assert "≤60%" in pe_item["detail"]
+    hz = _eval("H30269", 45.0, 60.1, pct_below_high=PRICE_OK)
+    assert "≤90%" in next(c for c in hz["criteria"] if c["name"] == "PE 分位")["detail"]
