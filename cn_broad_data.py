@@ -6,7 +6,6 @@ import pandas as pd
 
 from config import (
     get_cn_broad_signal_config,
-    HKHSTECH_INDEX,
     KC50_INDEX,
     SZ100_INDEX,
 )
@@ -25,7 +24,6 @@ from signal_format import merge_history_meta
 
 CN_BROAD_INDEX_BY_CODE = {
     KC50_INDEX["code"]: KC50_INDEX,
-    HKHSTECH_INDEX["code"]: HKHSTECH_INDEX,
     SZ100_INDEX["code"]: SZ100_INDEX,
 }
 

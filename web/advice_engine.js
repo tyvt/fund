@@ -383,7 +383,7 @@
 
   function currentCode() {
     var s = document.getElementById('indexSelect');
-    return (s && s.value && state.basis[s.value]) ? s.value : Object.keys(state.basis)[0];
+    return (s && s.value) ? s.value : Object.keys(state.basis)[0];
   }
 
   function refresh() {

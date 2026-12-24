@@ -5,15 +5,13 @@
   返回 ``data.index_eva_{kind}_growths``（周频 ``[{kind, ts}]``，ts 为毫秒时间戳）。
 - 蛋卷估值详情：``GET https://danjuanfunds.com/djapi/index_eva/detail/{code}``
   提供当日 ``pe/pb/yeild/roe/pe_percentile/pb_percentile``；``yeild`` 为小数（0.013 = 1.3%）。
-- 价格：深证100 取国证指数（akshare ``index_hist_cni``），恒生科技取新浪港股指数
-  （akshare ``stock_hk_index_daily_sina``）；东方财富 push2his 作为可选备源。
+- 价格：深证100 取国证指数（akshare ``index_hist_cni``）；东方财富 push2his 作为可选备源。
 
 口径说明：
 - 现有宽基 ``dividend_yield`` / ``bond_yield`` / ``spread`` 单位为百分数（2.5 = 2.5%）。
   蛋卷未提供股息率历史，用当日 ``yeild * 100 * pe`` 作为派息率（百分数）代理，
   再除以历史 PE 还原股息率历史；此为近似，且假设派息率在样本期相对稳定。
-- 无风险利率沿用中国 10 年期国债（与现有宽基同源）；港股存在币种/利率口径差异，
-  通过股债利差相对自身历史分位消化。
+- 无风险利率沿用中国 10 年期国债（与现有宽基同源）。
 - 周频估值按交易日前向对齐（backward merge_asof，容忍上限 14 天），不使用未来数据。
 """
 
@@ -40,7 +38,6 @@ DANJUAN_HEADERS = {**HEADERS, "Referer": "https://danjuanfunds.com/"}
 
 # code -> (蛋卷代码, 显示名, 价格源标识)
 DANJUAN_INDEX_SPECS = {
-    "HKHSTECH": ("HKHSTECH", "恒生科技", "sina_hk"),
     "399330": ("SZ399330", "深证100", "cni"),
 }
 DANJUAN_CODES = frozenset(DANJUAN_INDEX_SPECS)
@@ -183,9 +180,6 @@ def _fetch_price_online(index_code) -> pd.DataFrame:
             end_date=date.today().strftime("%Y%m%d"),
         )
         raw = raw.rename(columns={"日期": "date", "收盘价": "close"})
-    elif source == "sina_hk":
-        raw = ak.stock_hk_index_daily_sina(symbol="HSTECH")
-        raw = raw.rename(columns={"date": "date", "close": "close"})
     else:
         raise ValueError(f"未知价格源: {source}")
     if raw is None or raw.empty:
@@ -200,7 +194,7 @@ def _fetch_price_online(index_code) -> pd.DataFrame:
 
 
 def fetch_danjuan_price_history(index_code, *, force=False) -> pd.DataFrame:
-    """拉取并缓存日频价格（深证100 国证 / 恒生科技新浪）。"""
+    """拉取并缓存日频价格（深证100 国证）。"""
     dj_code = _danjuan_code(index_code)
     internal = DANJUAN_CODE_ALIASES.get(dj_code, dj_code)
     path = cache_path(f"danjuan_{dj_code}_price.csv")

@@ -67,20 +67,19 @@ flowchart LR
 
 ---
 
-## 一（补）、蛋卷估值与非中证指数（恒生科技 / 深证100）
+## 一（补）、蛋卷估值与深证100
 
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
 | `danjuan_eva_history` | PE / PB / ROE 历史 | `https://danjuanfunds.com/djapi/index_eva/{pe\|pb\|roe}_history/{code}?day=all` | 周频 | `danjuan_data.fetch_danjuan_history` |
 | `danjuan_eva_detail` | 当日 PE / PB / 派息率 / ROE | `https://danjuanfunds.com/djapi/index_eva/detail/{code}` | 日频 | `danjuan_data.fetch_danjuan_detail` |
-| `sina_hk_index` | 恒生科技收盘价（HSTECH） | `ak.stock_hk_index_daily_sina('HSTECH')` | 日频 | `danjuan_data.fetch_danjuan_price_history` |
 | `cni_index` | 深证100 收盘价（399330） | `ak.index_hist_cni('399330', ...)` | 日频 | `danjuan_data.fetch_danjuan_price_history` |
 
-- 蛋卷代码：恒生科技 `HKHSTECH`，深证100 `SZ399330`（项目内部代码 `HKHSTECH` / `399330`）。中证 perf/indicator 同步仅遍历 `CSINDEX_BROAD_INDICES`，避免把非中证代码送入中证接口。
-- 周频估值按交易日前向对齐（`merge_asof(..., direction='backward', tolerance=14天)`），不使用未来数据；无风险利率沿用中国 10Y 国债，港股存在币种与利率口径差异。
+- 蛋卷代码：深证100 `SZ399330`（项目内部代码 `399330`）。中证 perf/indicator 同步仅遍历 `CSINDEX_BROAD_INDICES`，避免把非中证代码送入中证接口。
+- 周频估值按交易日前向对齐（`merge_asof(..., direction='backward', tolerance=14天)`），不使用未来数据；无风险利率沿用中国 10Y 国债。
 - 股息率近似：蛋卷无历史股息率，用当日 `yeild * 100 * pe` 作为派息率（百分数）代理，再除以历史 PE 还原；`dividend_yield` / `bond_yield` / `spread` 单位与现有宽基一致（百分数）。
-- 腾讯实时行情代码：`hkHSTECH`、`sz399330`（`realtime_quote.TENCENT_SYMBOL_BY_INDEX`）。
-- 卖出指标（高波动分指数移动止盈）：两指数买入沿用宽基低估信号，卖出走 `CN_BROAD_TRAILING_SELL_CODES` 的独立移动止盈（不叠加双 PE 清仓与估值分档卖）：HKHSTECH `0.12/0.30/60`（自峰值回撤≥12%、浮盈≥30%、持有≥60日），399330 `0.15/0.30/60`。基线（仅买）XIRR -8.07% / +1.54%，启用后 +4.03% / +8.62%，分别捕获 2025-10-17 高点及 2021-03-08、2026-07-28 两次波段高点；参数可由 `CN_BROAD_HKHSTECH_*` / `CN_BROAD_399330_*` 环境变量覆盖。
+- 腾讯实时行情代码：`sz399330`（`realtime_quote.TENCENT_SYMBOL_BY_INDEX`）。
+- 卖出指标（高波动分指数移动止盈）：深证100 买入沿用宽基低估信号，卖出走 `CN_BROAD_TRAILING_SELL_CODES` 的独立移动止盈（不叠加双 PE 清仓与估值分档卖）：`0.15/0.30/60`（自峰值回撤≥15%、浮盈≥30%、持有≥60日）。基线（仅买）XIRR +1.54%，启用后 +8.62%，捕获 2021-03-08 与 2026-07-28 两次波段高点；参数可由 `CN_BROAD_399330_*` 环境变量覆盖。
 
 ---
 

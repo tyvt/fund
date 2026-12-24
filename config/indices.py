@@ -19,7 +19,6 @@ def get_dividend_total_return_code(index_code):
     return DIVIDEND_TOTAL_RETURN_INDEX.get(index_code)
 
 KC50_INDEX = {"code": "000688", "name": "科创50"}
-HKHSTECH_INDEX = {"code": "HKHSTECH", "name": "恒生科技"}
 SZ100_INDEX = {"code": "399330", "name": "深证100"}
 CYB_INDEX = {"code": "399006", "name": "创业板指"}
 NDX_INDEX = {"code": "NDX", "name": "纳斯达克100"}
@@ -27,10 +26,9 @@ NDX_MARKET_DATA_START = "2010-01-01"
 SPX_INDEX = {"code": "SPX", "name": "标普500"}
 SPX_MARKET_DATA_START = "2013-01-01"
 
-# 宽基信号族（含非中证来源：HKHSTECH 蛋卷+新浪、399330 蛋卷+国证）
+# 宽基信号族（含非中证来源：399330 蛋卷+国证）
 CN_BROAD_INDICES = [
     KC50_INDEX,
-    HKHSTECH_INDEX,
     SZ100_INDEX,
 ]
 # 仅中证 csindex perf/indicator API 有数据的代码

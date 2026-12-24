@@ -1,4 +1,4 @@
-"""恒生科技 / 深证100 买卖指标消融与参数网格扫描。
+"""深证100 买卖指标消融与参数网格扫描。
 
 不修改生产配置；在内存里覆盖 config/cn_broad.py 的信号参数，
 复用现有 validate/backtest 框架（vectorized_cn_broad_buy_mask、
@@ -33,9 +33,9 @@ from market_data import configure_stdout_utf8  # noqa: E402
 from sell_trailing import simulate_trades_trailing  # noqa: E402
 from backtest_trade_signals import simulate_trades  # noqa: E402
 
-CODES = ("HKHSTECH", "399330")
-NAMES = {"HKHSTECH": "恒生科技", "399330": "深证100"}
-START_DATE = "2017-01-01"  # 统一起点，覆盖两指数共有的历史区间
+CODES = ("399330",)
+NAMES = {"399330": "深证100"}
+START_DATE = "2017-01-01"  # 统一起点，覆盖 399330 历史区间
 END_DATE = None
 AMOUNT = 100.0
 
@@ -293,17 +293,17 @@ def main():
     sell_best_df.to_csv(out_dir / "new_indices_sell_best_buy.csv", index=False, encoding="utf-8-sig")
 
     report_lines = [
-        "# 恒生科技 / 深证100 买卖指标消融与参数建议",
+        "# 深证100 买卖指标消融与参数建议",
         "",
         "## 1. 回测口径",
         f"- 样本起点 `{START_DATE}`，终点为最新缓存交易日；固定每笔买入 `{AMOUNT}` 元（与生产回测金额缩放一致），买入冷却期沿用现有配置。",
         "- 买入信号复用 `cn_broad_signal.vectorized_cn_broad_buy_mask`，仅覆盖 `buy_spread_percentile_min`（股债利差分位门槛）、`buy_max_above_low_pct`（距120日低点上限）、`buy_min_drawdown_from_high_pct`（距252日高点回撤下限）。",
         "- 收益指标 XIRR（资金加权年化）、夏普、最大回撤均由 `backtest_metrics` 计算，无前视偏差：周频估值按 backward merge_asof(14天) 对齐，国债收益率按当日/年度可用值对齐。",
-        "- 口径局限：蛋卷未提供历史股息率，用当日 `yeild*100*pe` 作为派息率代理再除以历史 PE；恒生科技以中国10年期国债作无风险利率，港股币种/利率口径存在差异，靠利差相对自身历史分位消化。",
+        "- 口径局限：蛋卷未提供历史股息率，用当日 `yeild*100*pe` 作为派息率代理再除以历史 PE。",
         "",
-        "## 2. 买入参数网格（卖出关闭，共 48 组/指数）",
+        "## 2. 买入参数网格（卖出关闭，共 48 组）",
         "",
-        "按 XIRR 排序的前 8 组（完整 96 行见 `new_indices_buy_grid.csv`）：",
+        "按 XIRR 排序的前 8 组（完整 48 行见 `new_indices_buy_grid.csv`）：",
         "",
     ]
     for code in CODES:
@@ -343,8 +343,7 @@ def main():
             "",
             "## 5. 推荐参数与解读",
             "",
-            f"- 恒生科技最优买入参数：`{ {k: float(v) for k, v in best_buy['HKHSTECH'].items()} }`；深证100最优买入参数：`{ {k: float(v) for k, v in best_buy['399330'].items()} }`。",
-            "- 恒生科技：48 组买入参数全部为负 XIRR（最优 -6.85%、默认 -8.07%，夏普 -0.127、最大回撤 -59.32%），5 种卖出机制均未触发卖出；现有估值+均线指标族在 2020 年以来的港股科技长熊样本中无正向择时能力，仅建议保留为小额度观察仓位，不宜依据本信号加码（收益率排名已自动压至最低档额度）。",
+            f"- 深证100最优买入参数：`{ {k: float(v) for k, v in best_buy['399330'].items()} }`。",
             "- 深证100：默认参数「仅买入」XIRR +1.54%，统一移动止盈 12.5%/50%/60 日升至 +5.90%（最优买入参数下 +7.32%），夏普 0.068、最大回撤 -54.82%；极值 PE 卖点几乎不触发，说明改善来自移动止盈而非估值顶逃顶。",
             "- 参数筛选以历史回测为据，不保证未来有效；周频估值导致阈值调整敏感度低于日频宽基，避免过度拟合网格最优的个别组合。",
             "",

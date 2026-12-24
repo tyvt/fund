@@ -322,6 +322,17 @@ _DAILY_ADVICE_RE = re.compile(
 )
 
 
+def _advice_basis_codes(block: str) -> set[str]:
+    """提取旧建议区块中 __ADVICE_INLINE__.basis 的代码集合。"""
+    match = re.search(r"window\.__ADVICE_INLINE__=(\{.*?\});</script>", block, re.DOTALL)
+    if not match:
+        return set()
+    try:
+        return set(json.loads(match.group(1)).get("basis", {}))
+    except (ValueError, AttributeError):
+        return set()
+
+
 def refresh_daily_advice(path, modules=None, *, generate=None):
     """只刷新回测 HTML 中的当日建议区块，图表数据原样保留；原子写。"""
     if generate is None:
@@ -1762,15 +1773,20 @@ def save_backtest_html(
     return_pct_by_code: dict[str, float | None] | None = None,
     daily_sections: list[dict] | None = None,
 ) -> str:
-    """写入 HTML 并返回路径；目标已存在时保留其当日建议卡片，避免回测重写覆盖。"""
+    """写入 HTML 并返回路径；目标已存在且建议区块覆盖全部图表代码时保留其当日建议卡片。"""
+    needed_codes = set(build_chart_payload(daily_tables))
     if daily_sections is None and Path(path).exists():
         old = Path(path).read_text(encoding="utf-8")
         match = _DAILY_ADVICE_RE.search(old)
-        if match:
+        if match and _advice_basis_codes(match.group(0)) == needed_codes:
             # 复用旧区块（含卡片与生成时间），保持回测重写幂等
             daily_block = match.group(0)
         else:
-            daily_block = render_daily_advice_block()
+            # 旧区块缺代码（如新增指数）或与当前图表代码不一致：重建建议区，避免卡片回退到别的指数
+            from report import generate_reports  # 局部导入避免与 report 循环依赖
+
+            _, sections = generate_reports(modules=["all"])
+            daily_block = render_daily_advice_block(sections)
     else:
         daily_block = render_daily_advice_block(daily_sections)
 
@@ -1807,5 +1823,5 @@ def save_backtest_html(
         except (ValueError, KeyError):
             pass
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(html, encoding="utf-8")
+    _atomic_write(path, _sync_advice_engine(html))
     return str(path)

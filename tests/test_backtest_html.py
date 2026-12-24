@@ -998,3 +998,81 @@ def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
     assert "this.tipSignal.textContent = badge;" in html
     for code in ("399006", "000688", "000300"):
         assert f'"{code}": {{' in html
+
+def test_save_backtest_html_rebuilds_stale_advice_basis(monkeypatch, tmp_path):
+    """旧建议区块 basis 与图表代码不一致时重建内联基准，避免切换指数卡片回退。"""
+    import json as _json
+
+    import report
+
+    from backtest_html import (
+        DAILY_ADVICE_END,
+        DAILY_ADVICE_START,
+        _DAILY_ADVICE_RE,
+        save_backtest_html,
+    )
+
+    daily_tables = [
+        {"code": code, "name": name, "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+        for code, name in (("000688", "科创50"), ("399330", "深证100"))
+    ]
+    path = tmp_path / "backtest.html"
+    initial = render_backtest_html("测试", daily_tables)
+    stale_block = (
+        f"{DAILY_ADVICE_START}\n"
+        '<script>window.__ADVICE_INLINE__={"basis":{"000688":{"code":"000688"}}};</script>'
+        f'<section id="daily-advice">旧卡片</section>\n{DAILY_ADVICE_END}'
+    )
+    path.write_text(_DAILY_ADVICE_RE.sub(lambda _m: stale_block, initial, count=1), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    def fake_generate(modules):
+        assert modules == ["all"]
+        return {}, [
+            {"code": code, "name": name, "signal_short": "买入", "text": "实时 100.00 +0.10% 150000"}
+            for code, name in (("000688", "科创50"), ("399330", "深证100"))
+        ]
+
+    monkeypatch.setattr(report, "generate_reports", fake_generate)
+    save_backtest_html(path, "测试", daily_tables)
+    out = path.read_text(encoding="utf-8")
+    m = re.search(r"window\.__ADVICE_INLINE__=(\{.*?\});</script>", out, re.DOTALL)
+    assert m
+    assert set(_json.loads(m.group(1))["basis"]) == {"000688", "399330"}
+    assert "旧卡片" not in out
+    assert ADVICE_ENGINE_START in out and ADVICE_ENGINE_END in out
+    assert out != before
+
+
+def test_save_backtest_html_preserves_file_when_rebuild_fails(monkeypatch, tmp_path):
+    """重建建议区失败时不覆盖原 HTML，避免写入缺 basis 的半成品。"""
+    import report
+
+    from backtest_html import (
+        DAILY_ADVICE_END,
+        DAILY_ADVICE_START,
+        _DAILY_ADVICE_RE,
+        save_backtest_html,
+    )
+
+    daily_tables = [
+        {"code": code, "name": name, "table": _daily_frame([100.0, 95.0])}
+        for code, name in (("000688", "科创50"), ("399330", "深证100"))
+    ]
+    path = tmp_path / "backtest.html"
+    initial = render_backtest_html("测试", daily_tables)
+    stale_block = (
+        f"{DAILY_ADVICE_START}\n"
+        '<script>window.__ADVICE_INLINE__={"basis":{"000688":{}}};</script>'
+        f'<section id="daily-advice">旧卡片</section>\n{DAILY_ADVICE_END}'
+    )
+    before = _DAILY_ADVICE_RE.sub(lambda _m: stale_block, initial, count=1)
+    path.write_text(before, encoding="utf-8")
+
+    def boom(modules):
+        raise RuntimeError("重建失败")
+
+    monkeypatch.setattr(report, "generate_reports", boom)
+    with pytest.raises(RuntimeError, match="重建失败"):
+        save_backtest_html(path, "测试", daily_tables)
+    assert path.read_text(encoding="utf-8") == before
