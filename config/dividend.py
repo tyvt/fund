@@ -181,21 +181,20 @@ SPREAD_PERCENTILE_MIN_DAYS = DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS
 # --- B 规则：短分位闸门 + 按指数差异化回撤加码（2026-12-06 锁定）---
 # 闸门阈值用面板 0-100 分位尺度；回撤阶梯用 pct_below_high 的 0-1 小数尺度。
 DIVIDEND_B_STOP_SPREAD_PCT_FLOOR = _env_float_any(
-    ("DIVIDEND_B_STOP_SPREAD_PCT_FLOOR",), 20.0
+    ("DIVIDEND_B_STOP_SPREAD_PCT_FLOOR",), 30.0
 )
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
-# 分指数 PE 分位上限覆盖（2026-12-24）：中证红利 000922 与中证红利低波动 H30269 收紧至 60，
-# 其余 B 闸门指数（930955）沿用全局 90；可分别用 DIVIDEND_000922_B_STOP_PE_PCT_CEIL /
-# DIVIDEND_H30269_B_STOP_PE_PCT_CEIL 覆盖。
+# 分指数 PE 分位上限覆盖：000922 为 60；H30269 单独收紧至 50（2026-12-24）；
+# 930955 沿用全局 90。可分别用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
     "000922": _env_float_any(("DIVIDEND_000922_B_STOP_PE_PCT_CEIL",), 60.0),
-    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
+    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 50.0),
 }
-# 价格位置闸门（2026-12-07 锁定）：0-1 小数尺度，回撤不足即停投。
-# 2026-12-24：000922 收紧至 0.124（再减少约30%买点）；H30269 收紧至 0.12（与 PE 上限 60
-# 合计减少约40%买点）；其余 B 闸门指数（930955）沿用 0.10。
+# 价格位置闸门（0-1 小数尺度，回撤不足即停投）。2026-12-24：在 PE≤60 等既有约束上，
+# 仅再收紧 B 闸价格回撤下限约 10% 买点（2015 年以来回测：H30269 632→561、000922 643→565、930955 660→597）。
+# 同日：红利三指数 B 闸利差分位下限统一 30%；H30269 PE 上限 50（约 −21% 买点，价格回撤仍 12.6%）。
 DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH = _env_float_any(
     ("DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH",), 0.10
 )
@@ -213,8 +212,9 @@ def _env_ratio_or(names, default):
 
 
 DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
-    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.124),
-    "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.12),
+    "000922": _env_ratio_or(("DIVIDEND_000922_B_BUY_MIN_PCT_BELOW_HIGH",), 0.133),
+    "H30269": _env_ratio_or(("DIVIDEND_H30269_B_BUY_MIN_PCT_BELOW_HIGH",), 0.126),
+    "930955": _env_ratio_or(("DIVIDEND_930955_B_BUY_MIN_PCT_BELOW_HIGH",), 0.105),
 }
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269", "000922", "930955")
 

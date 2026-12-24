@@ -49,10 +49,10 @@ def test_build_advice_by_code_structured_criteria_keeps_price_pullback():
         "code": "930955",
         "name": "中证红利低波动100",
         "signal_short": "观望",
-        "text": "930955\n✓ 利差分位: 30%（需≥20%）\n✓ PE 分位: 25%（需≤40%）",
+        "text": "930955\n✓ 利差分位: 35%（需≥30%）\n✓ PE 分位: 25%（需≤90%）",
         "criteria": [
-            {"name": "利差分位", "passed": True, "detail": "30%（需≥20%）", "applicable": True},
-            {"name": "PE 分位", "passed": True, "detail": "25%（需≤40%）", "applicable": True},
+            {"name": "利差分位", "passed": True, "detail": "35%（需≥30%）", "applicable": True},
+            {"name": "PE 分位", "passed": True, "detail": "25%（需≤90%）", "applicable": True},
             {"name": "价格回撤", "passed": False, "detail": "5.0%（需≥10%）", "applicable": True},
             {"name": "不适用项", "passed": False, "detail": "—", "applicable": False},
         ],
@@ -219,11 +219,11 @@ def test_export_recompute_meta_and_decision_payload():
 
     by_code, _ = _build_payload(sections=[{
         **section,
-        "text": "✓ 利差分位: 24.6%（需≥20%）\n✗ 价格回撤: 2.9%（需≥10%）",
+        "text": "✓ 利差分位: 34.6%（需≥30%）\n✗ 价格回撤: 2.9%（需≥12.6%）",
         "signal_short": "观望",
         "criteria": [
-            {"name": "利差分位", "passed": True, "detail": "24.6%（需≥20%）"},
-            {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥10%）"},
+            {"name": "利差分位", "passed": False, "detail": "24.6%（需≥30%）"},
+            {"name": "价格回撤", "passed": False, "detail": "2.9%（需≥12.6%）"},
         ],
     }])
     assert by_code["H30269"]["decision"]["mode"] == "dividend_b"
@@ -256,30 +256,30 @@ def _live_decision_fixture():
         "H30269": {
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 11279.21,
             "conditions": [
-                c("利差分位", True, "24.6%（需≥20%）"),
-                c("PE 分位", False, "93.7%（需≤90%）"),
-                c("价格回撤", False, "2.9%（需≥10%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.10}),
+                c("利差分位", False, "24.6%（需≥30%）"),
+                c("PE 分位", False, "93.7%（需≤50%）"),
+                c("价格回撤", False, "2.9%（需≥12.6%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 11616.0, "threshold": 0.126}),
             ],
             "decision": dec("dividend_b"),
         },
         "000922": {
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 5564.41,
             "conditions": [
-                c("利差分位", False, "8.7%（需≥20%）"),
-                c("PE 分位", False, "95.9%（需≤90%）"),
-                c("价格回撤", False, "6.9%（需≥10%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.10}),
+                c("利差分位", False, "8.7%（需≥30%）"),
+                c("PE 分位", False, "95.9%（需≤60%）"),
+                c("价格回撤", False, "6.9%（需≥13.3%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 5976.0, "threshold": 0.133}),
             ],
             "decision": dec("dividend_b"),
         },
         "930955": {
             "signal": "观望", "signalClass": "sig-hold", "baseClose": 11947.83,
             "conditions": [
-                c("利差分位", True, "38.5%（需≥20%）"),
+                c("利差分位", True, "38.5%（需≥30%）"),
                 c("PE 分位", True, "80.8%（需≤90%）"),
-                c("价格回撤", False, "2.8%（需≥10%）",
-                  {"kind": "drawdown", "lookback": 252, "high": 12291.0, "threshold": 0.10}),
+                c("价格回撤", False, "2.8%（需≥10.5%）",
+                  {"kind": "drawdown", "lookback": 252, "high": 12291.0, "threshold": 0.105}),
             ],
             "decision": dec("dividend_b"),
         },

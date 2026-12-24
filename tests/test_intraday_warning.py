@@ -28,18 +28,18 @@ def _gate():
 
 def test_b_gate_mode_is_b():
     assert _gate()["mode"] == "B"
-    assert _gate()["pct_below_high_floor"] == 0.12
+    assert _gate()["pct_below_high_floor"] == 0.126
 
 
 def test_intraday_live_drawdown_met_but_daily_not(monkeypatch):
-    """日频回撤 5% 不达标、盘中推演 12% 达标：结论为盘中满足，但不改判定。"""
+    """日频回撤 5% 不达标、盘中推演 13% 达标：结论为盘中满足，但不改判定。"""
     monkeypatch.setattr(
         "config.signal.INTRADAY_WARNING_ENABLED",
         True,
     )
     buy_eval = _buy_eval(
         pct_below_high=0.05,
-        pct_below_high_live=0.12,
+        pct_below_high_live=0.13,
         live_price=True,
     )
     warning = core.build_intraday_warning(buy_eval, _gate())
@@ -85,7 +85,7 @@ def test_no_warning_without_live_data(monkeypatch):
 
 def test_switch_off_yields_no_section(monkeypatch):
     monkeypatch.setattr("config.signal.INTRADAY_WARNING_ENABLED", False)
-    buy_eval = _buy_eval(pct_below_high_live=0.12, live_price=True)
+    buy_eval = _buy_eval(pct_below_high_live=0.13, live_price=True)
     assert core.build_intraday_warning(buy_eval, _gate()) is None
 
 
@@ -121,7 +121,7 @@ def test_judgement_isolated_from_live_keys():
 
 def test_format_intraday_warning_lines(monkeypatch):
     monkeypatch.setattr("config.signal.INTRADAY_WARNING_ENABLED", True)
-    buy_eval = _buy_eval(pct_below_high_live=0.12, live_price=True)
+    buy_eval = _buy_eval(pct_below_high_live=0.13, live_price=True)
     warning = core.build_intraday_warning(buy_eval, _gate())
     lines = core.format_intraday_warning(warning)
     assert lines[0] == "盘中预警（仅供参考）"
@@ -152,7 +152,7 @@ def test_daily_price_row_dropped_when_intraday_present(monkeypatch):
     warning = core.build_intraday_warning(
         _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
     )
-    text = "H30269 红利\n✗ 利差分位: 7.3%（需≥20%）\n✗ 价格回撤: 2.0%（需≥10%）\n建议: 观望"
+    text = "H30269 红利\n✗ 利差分位: 7.3%（需≥30%）\n✗ 价格回撤: 2.0%（需≥12.6%）\n建议: 观望"
     out = core.drop_intraday_price_row(text, warning)
     assert "利差分位" in out
     assert "价格回撤: 2.0%" not in out
