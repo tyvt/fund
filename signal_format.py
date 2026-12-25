@@ -152,6 +152,12 @@ def make_criterion(
     }
     if indicator_id:
         out["indicator_id"] = indicator_id
+        if "tip" not in out:
+            from indicator_registry import tip_for as registry_tip_for
+
+            tip = registry_tip_for(indicator_id)
+            if tip:
+                out["tip"] = tip
     return out
 
 

@@ -56,7 +56,7 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-meta { color: #666; font-size: 0.8rem; margin-bottom: 10px; }
   #daily-advice .advice-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
   #daily-advice .advice-card { border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08);
-    width: fit-content; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+    width: fit-content; max-width: 100%; overflow: visible;
     border-left: 5px solid #9ca3af; align-self: start; }
   #daily-advice .sig-buy { border-left-color: #16a34a; }
   #daily-advice .sig-sell { border-left-color: #dc2626; }
@@ -81,18 +81,28 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .cond-ok .cond-mark { color: #16a34a; }
   #daily-advice .cond-fail .cond-mark { color: #dc2626; }
   #daily-advice .cond-name { flex: 0 0 auto; color: #333; font-weight: 600; }
+  #daily-advice .cond-detail { color: #666; flex: 0 1 auto; min-width: 0; }
   #daily-advice .cond-info { flex: 0 0 auto; color: #888; font-size: 0.78rem;
     cursor: help; border-bottom: 1px dotted #aaa; position: relative; }
   #daily-advice .cond-info:hover::after { content: attr(data-tip);
-    position: absolute; left: -6px; top: 130%; z-index: 20; white-space: nowrap;
+    position: absolute; left: 0; top: calc(100% + 4px); z-index: 20;
+    width: max-content; max-width: min(360px, 92vw);
+    white-space: normal; word-break: normal; overflow-wrap: break-word;
     background: #333; color: #fff; padding: 4px 8px; border-radius: 4px;
     font-size: 0.75rem; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
-  #daily-advice .cond-detail { color: #666; }
   #daily-advice .advice-empty { color: #666; font-size: 0.875rem; }
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
   #daily-advice .advice-day-badge { margin: 0; padding: 6px 12px 0; font-size: 0.75rem; color: #6b7280; }
   #daily-advice .advice-sell-title { margin: 0; padding: 6px 12px 0; font-size: 0.78rem; font-weight: 600; color: #dc2626; }
   #daily-advice .advice-sell-metrics { list-style: none; margin: 0; padding: 2px 12px 8px; }
+  .stats-text .cond-info, .stats-sample .cond-info { color: #888; font-size: 0.78rem;
+    cursor: help; border-bottom: 1px dotted #aaa; position: relative; margin: 0 1px; }
+  .stats-text .cond-info:hover::after, .stats-sample .cond-info:hover::after {
+    content: attr(data-tip); position: absolute; left: 50%; transform: translateX(-50%);
+    top: calc(100% + 4px); z-index: 20; width: max-content; max-width: min(360px, 92vw);
+    white-space: normal; word-break: normal; overflow-wrap: break-word;
+    background: #333; color: #fff; padding: 4px 8px; border-radius: 4px;
+    font-size: 0.75rem; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
 """
 
 
@@ -903,6 +913,9 @@ def render_backtest_html(
     advice_by_date_json = json.dumps(advice_by_date, ensure_ascii=False).replace(
         "</", "<\\/"
     )
+    from indicator_registry import STATS_TIPS
+
+    stats_tips_json = json.dumps(STATS_TIPS, ensure_ascii=False).replace("</", "<\\/")
     advice_block = render_daily_advice_block(daily_sections)
     advice_engine_block = _render_advice_engine_block()
     chart_canvas_js = (Path(__file__).parent / "web" / "chart_canvas.js").read_text(encoding="utf-8")
@@ -986,6 +999,7 @@ def render_backtest_html(
     const DEFAULT_END = {json.dumps(default_filter_end)};
     const DEFAULT_GRANULARITY = 'day';
     const DEFAULT_PERIOD = 'ytd';
+    const STATS_TIPS = {stats_tips_json};
 
     const chartEl = document.getElementById('chart');
     const chart = SelfChart.init(chartEl);
@@ -1343,23 +1357,37 @@ def render_backtest_html(
       return value.toFixed(2);
     }}
 
-    function buildStatsText(stats) {{
-      const parts = [];
-      parts.push('XIRR ' + formatPct(stats.xirrPct));
-      parts.push('持仓成本均价 ' + (stats.avgCost != null && Number.isFinite(stats.avgCost)
-        ? Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'));
-      parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
-      parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
-      parts.push('回撤持续 ' + (stats.drawdownUnrecovered
-        ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
-        : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—')));
-      parts.push('最大浮亏 ' + (stats.maxFloatLoss != null && Number.isFinite(stats.maxFloatLoss)
-        ? '-' + Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—'));
-      return parts.join(' · ');
+    function statMetricHtml(label, valueText) {{
+      const tip = STATS_TIPS[label];
+      const tipHtml = tip
+        ? `<span class="cond-info" data-tip="${{escapeHtml(tip)}}">ⓘ</span> `
+        : '';
+      return `${{escapeHtml(label)}} ${{tipHtml}}${{escapeHtml(valueText)}}`;
     }}
 
-    function buildSampleText(stats) {{
-      return '样本 ' + stats.sampleDays + '日 · 买入 ' + stats.buyCount + '次';
+    function buildStatsHtml(stats) {{
+      const avgCostVal = stats.avgCost != null && Number.isFinite(stats.avgCost)
+        ? Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—';
+      const ddDurVal = stats.drawdownUnrecovered
+        ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
+        : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—');
+      const maxLossVal = stats.maxFloatLoss != null && Number.isFinite(stats.maxFloatLoss)
+        ? '-' + Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—';
+      const segs = [
+        statMetricHtml('XIRR', formatPct(stats.xirrPct)),
+        statMetricHtml('持仓成本均价', avgCostVal),
+        statMetricHtml('持仓成本折价率', formatPct(stats.avgCostDiscountPct)),
+        statMetricHtml('最大回撤', formatPct(stats.maxDrawdownPct)),
+        statMetricHtml('回撤持续', ddDurVal),
+        statMetricHtml('最大浮亏', maxLossVal),
+      ];
+      return segs.join('<span class="stat-sep"> · </span>');
+    }}
+
+    function buildSampleHtml(stats) {{
+      return statMetricHtml('样本', stats.sampleDays + '日')
+        + '<span class="stat-sep"> · </span>'
+        + statMetricHtml('买入', stats.buyCount + '次');
     }}
 
     function periodKey(dateStr, granularity) {{
@@ -1573,10 +1601,10 @@ def render_backtest_html(
       const stats = simulateTradeStats(filtered);
       const chartData = aggregateSeries(filtered, granularity);
       const unit = chartData.unit;
-      const statsText = buildStatsText(stats);
-      if (statsEl) statsEl.textContent = statsText;
-      const sampleText = buildSampleText(stats);
-      if (statsSampleEl) statsSampleEl.textContent = sampleText;
+      const statsHtml = buildStatsHtml(stats);
+      if (statsEl) statsEl.innerHTML = statsHtml;
+      const sampleHtml = buildSampleHtml(stats);
+      if (statsSampleEl) statsSampleEl.innerHTML = sampleHtml;
 
       chart.setOption({{
         title: series.name + ' (' + code + ')',

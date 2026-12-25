@@ -1,9 +1,14 @@
 """指标库注册表单测。"""
 
 from indicator_registry import (
+    STATS_TIPS,
+    all_indicator_ids,
+    condition_tips,
     display_name,
+    get_spec,
     match_dynamic_display_name,
     resolve_indicator_id,
+    stats_tip_for,
     tip_for,
 )
 
@@ -30,3 +35,48 @@ def test_match_dynamic_display_name():
 def test_trend_fuse_tip():
     tip = tip_for("趋势熔断")
     assert tip and "买入上限" in tip
+
+
+def test_all_core_and_meta_have_tips():
+    for iid in all_indicator_ids():
+        spec = get_spec(iid)
+        if spec.tier in ("core", "meta", "sell_only", "experimental"):
+            assert spec.tip, f"missing tip for {iid}"
+
+
+def test_dynamic_display_name_tips():
+    assert tip_for("近252日高点回撤")
+    assert tip_for("近90日低点涨幅")
+    assert tip_for("买入上限")
+    assert "252" in condition_tips().get("近1年高点回撤", "")
+
+
+def test_stats_tips_cover_chart_labels():
+    for key in ("XIRR", "持仓成本均价", "持仓成本折价率", "最大回撤", "回撤持续", "最大浮亏", "样本", "买入"):
+        assert STATS_TIPS.get(key)
+        assert stats_tip_for(key) == STATS_TIPS[key]
+
+
+def test_all_literal_criterion_names_have_tips():
+    """所有 make_criterion 字面量条件名均应可调出 ⓘ 说明。"""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    names = set()
+    for path in root.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "make_criterion"
+            ):
+                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    names.add(node.args[0].value)
+                for kw in node.keywords:
+                    if kw.arg == "name" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        names.add(kw.value.value)
+    assert names
+    missing = sorted(n for n in names if not tip_for(n))
+    assert not missing, f"missing tips: {missing}"

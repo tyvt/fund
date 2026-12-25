@@ -383,19 +383,21 @@ def test_advice_engine_live_decisions_all_indices(tmp_path):
     addons = got.pop("_addons")
     assert got.pop("_genericAddon") is True
     assert got == {
-        "H30269": {"base": "观望", "live": "观望"},
-        "000688": {"base": "观望", "live": "买入"},
-        "399006": {"base": "买入", "live": "观望"},
-        "NDX": {"base": "买入", "live": "观望"},
-        "SPX": {"base": "买入", "live": "观望"},
-    }
-    assert addons["000688"]["base"] is None
+            "H30269": {"base": "观望", "live": "观望"},
+            "000688": {"base": "观望", "live": "买入"},
+            "399006": {"base": "买入", "live": "观望"},
+            "NDX": {"base": "买入", "live": "观望"},
+            "SPX": {"base": "买入", "live": "观望"},
+        }
+    assert "当前回撤 42.0%" in addons["000688"]["base"]
+    assert "当前 4倍" in addons["000688"]["base"]
     assert "当前回撤 42.2%" in addons["000688"]["live"]
     assert "当前 4倍" in addons["000688"]["live"]
     assert ">20%起每多跌10%加1倍（严格大于）" in addons["000688"]["live"]
     assert "当前回撤 47.7%" in addons["399006"]["base"]
     assert "当前 4倍" in addons["399006"]["base"]
-    assert addons["399006"]["live"] is None
+    assert "当前回撤" in addons["399006"]["live"]
+    assert "当前 4倍" in addons["399006"]["live"]
     for code in ("H30269", "NDX", "SPX"):
         assert addons[code] == {"base": None, "live": None}
 
@@ -546,7 +548,7 @@ def test_holding_avg_cost_metric():
     assert "const avgCost = totalBought / totalUnitsBought;" in html
     assert "result.avgCostDiscountPct = (marketAvg - avgCost) / marketAvg * 100;" in html
     # 指标区展示「持仓成本均价」，空值显示破折号
-    assert "持仓成本均价 " in html
+    assert "statMetricHtml('持仓成本均价'" in html
     assert "Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'" in html
 
 
@@ -685,6 +687,15 @@ def test_advice_card_renders_conditions():
     assert "formatAmountLine" not in html
 
 
+def test_advice_card_css_no_horizontal_scroll_overflow():
+    """建议卡不应使用 overflow-x:auto，避免悬停 tip 时出现横向滚动条。"""
+    html = _rendered_html()
+    assert "overflow-x: auto" not in html
+    assert "overflow: visible" in html
+    assert "#daily-advice .cond-row" in html
+    assert "white-space: nowrap" in html
+
+
 def test_parse_conditions_from_text():
     """从 section 文本解析逐条判定：✓/✗ 名称: 当前读数（含阈值）。"""
     text = chr(10).join([
@@ -695,7 +706,10 @@ def test_parse_conditions_from_text():
     ])
     conds = _parse_conditions(text)
     assert conds == [
-        {"name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）"},
+        {
+            "name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）",
+            "tip": "股息率减去10年期国债收益率；衡量红利资产相对无风险收益的补偿。",
+        },
         {"name": "PE 分位", "passed": False, "detail": "85%（需<70%）"},
     ]
 
@@ -708,7 +722,10 @@ def test_build_advice_by_code_has_conditions():
     }
     by = build_advice_by_code([section])
     assert by["H30269"]["conditions"] == [
-        {"name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）"},
+        {
+            "name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）",
+            "tip": "股息率减去10年期国债收益率；衡量红利资产相对无风险收益的补偿。",
+        },
     ]
 
 
@@ -1060,7 +1077,7 @@ def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
     """所有指数共用同一右上角买卖徽标；回撤加码不再在非买入日过滤。"""
     daily_tables = [
         {"code": code, "name": name, "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
-        for code, name in (("399006", "创业板指"), ("000688", "科创50"), ("000300", "沪深300"))
+        for code, name in (("399006", "创业板指"), ("000688", "科创50"), ("000852", "中证1000"))
     ]
     html = render_backtest_html(title="测试", daily_tables=daily_tables)
     # 单图表按 indexSelect.value 切换 code，所有指数共用同一徽标与条件过滤链路
@@ -1070,7 +1087,7 @@ def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
     assert "var byCode = ADVICE_BY_DATE[code];" in html
     assert "if (!isBuy && c.name === '回撤加码') continue;" not in html
     assert "this.tipSignal.textContent = badge;" in html
-    for code in ("399006", "000688", "000300"):
+    for code in ("399006", "000688", "000852"):
         assert f'"{code}": {{' in html
 
 
@@ -1296,3 +1313,20 @@ def test_save_backtest_html_keeps_fresh_advice_block(monkeypatch, tmp_path):
     out = path.read_text(encoding="utf-8")
     assert '"generated_at": "2026-12-24 16:23:38"' in out
     assert "新卡片" in out
+
+
+def test_render_backtest_html_includes_stats_tips():
+    from indicator_registry import STATS_TIPS
+
+    daily_tables = [
+        {"code": "NDX", "name": "纳斯达克100", "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+    ]
+    html = render_backtest_html("测试", daily_tables)
+    assert 'const STATS_TIPS = ' in html
+    for key, tip in STATS_TIPS.items():
+        assert f'"{key}"' in html
+        assert tip[:12] in html
+    assert "statsEl.innerHTML = statsHtml" in html
+    assert "buildStatsHtml(stats)" in html
+    assert "statsEl.textContent" not in html
+
