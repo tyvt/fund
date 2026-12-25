@@ -116,10 +116,16 @@ _REASON_SIGNALS = {
 }
 _REALTIME_PRICE_RE = re.compile(r"实时\s+([\d,]+\.?\d*)")
 _CONDITION_LINE_RE = re.compile(r"^\s*([✓✗])\s+(.+)$")
-_CONDITION_TIPS = {
-    # 纯规则说明，不复读卡片已展示的回撤/收盘/高点/买入上限等数值。
-    "趋势熔断": "距近252日高点回撤达标即可定投（收盘低于买入上限）",
-}
+def _condition_tips_lookup(name: str) -> str | None:
+    from indicator_registry import match_dynamic_display_name, resolve_indicator_id, tip_for
+
+    tip = tip_for(name)
+    if tip:
+        return tip
+    iid = match_dynamic_display_name(name) or resolve_indicator_id(name)
+    if iid:
+        return tip_for(iid)
+    return None
 
 
 def _parse_conditions(text):
@@ -140,7 +146,7 @@ def _parse_conditions(text):
             "passed": mark == "✓",
             "detail": detail.strip(),
         }
-        tip = _CONDITION_TIPS.get(cond["name"])
+        tip = _condition_tips_lookup(cond["name"])
         if tip:
             cond["tip"] = tip
         conditions.append(cond)
@@ -181,7 +187,7 @@ def _conditions_from_criteria(section, *, include_buy_only=False):
                     cond["aux"] = True
                 if show_if_buy:
                     cond["show_if_buy"] = True
-                tip = _CONDITION_TIPS.get(name)
+                tip = _condition_tips_lookup(name)
                 if tip:
                     cond["tip"] = tip
                 conditions.append(cond)
@@ -196,9 +202,11 @@ def _conditions_from_criteria(section, *, include_buy_only=False):
             }
             if is_aux:
                 cond["aux"] = True
+            if c.get("display_only"):
+                cond["hard_gate"] = True
             if show_if_buy:
                 cond["show_if_buy"] = True
-            tip = _CONDITION_TIPS.get(name) or c.get("tip")
+            tip = _condition_tips_lookup(name) or c.get("tip")
             if tip:
                 cond["tip"] = tip
             conditions.append(cond)

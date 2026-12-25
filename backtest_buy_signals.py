@@ -492,6 +492,9 @@ def _cn_broad_buy_snapshot(row, index_code):
     return evaluate_cn_broad_buy(
         {
             "code": index_code,
+            "pe": row_field(row, "pe"),
+            "pb": row_field(row, "pb"),
+            "volume_ratio": row_field(row, "volume_ratio"),
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
             "dividend_percentile": row_field(row, "dividend_percentile"),
@@ -537,6 +540,7 @@ def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
         "code": code,
         "pe": _f("pe"),
         "pb": _f("pb"),
+        "volume_ratio": _f("volume_ratio"),
         "pe_percentile": _f("pe_percentile"),
         "pb_percentile": _f("pb_percentile"),
         "dividend_percentile": _f("dividend_percentile"),
@@ -631,14 +635,16 @@ def _dividend_daily_criteria(row, code, snap):
     pe_max = cfg["buy_pe_percentile_max"]
     return [
         make_criterion(
-            "股债利差分位",
+            None,
             _valid(sp) and float(sp) >= sp_min,
             f"{float(sp):.1f}%（需≥{sp_min:g}%）" if _valid(sp) else "—",
+            indicator_id="spread_pct",
         ),
         make_criterion(
-            "PE分位",
+            None,
             _valid(pe_pct) and float(pe_pct) <= pe_max,
             f"{float(pe_pct):.1f}%（需≤{pe_max:g}%）" if _valid(pe_pct) else "—",
+            indicator_id="pe_pct",
         ),
     ]
 

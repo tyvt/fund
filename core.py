@@ -73,9 +73,11 @@ def build_intraday_warning(buy_eval, gate):
     spread_ok = spread_valid and float(spread_pct) >= gate["spread_floor"]
     pe_ok = pe_valid and float(pe_pct) <= gate["pe_ceil"]
 
+    from indicator_registry import display_name as indicator_display_name
+
     rows = [
         {
-            "name": "股债利差分位",
+            "name": indicator_display_name("spread_pct"),
             "passed": spread_ok,
             "detail": (
                 f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%，T-1 日频）"
@@ -84,7 +86,7 @@ def build_intraday_warning(buy_eval, gate):
             ),
         },
         {
-            "name": "PE分位",
+            "name": indicator_display_name("pe_pct"),
             "passed": pe_ok,
             "detail": (
                 f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%，T-1 日频）"
@@ -93,7 +95,7 @@ def build_intraday_warning(buy_eval, gate):
             ),
         },
         {
-            "name": "近252日回撤",
+            "name": indicator_display_name("dd_intraday_252"),
             "passed": price_ok,
             "detail": price_text,
         },

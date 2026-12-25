@@ -125,16 +125,34 @@ def pct_text(value):
     return f"{float(value):.1f}%"
 
 
-def make_criterion(name, passed, detail, fail_reason=None, applicable=True, **extra):
+def make_criterion(
+    name,
+    passed,
+    detail,
+    fail_reason=None,
+    applicable=True,
+    *,
+    indicator_id=None,
+    lookback_days=None,
+    **extra,
+):
     """构造单条判定结果；extra 仅供展示层使用，不参与评分。"""
-    return {
-        "name": name,
+    from indicator_registry import display_name as registry_display_name
+
+    resolved_name = name
+    if indicator_id:
+        resolved_name = registry_display_name(indicator_id, lookback_days=lookback_days)
+    out = {
+        "name": resolved_name,
         "passed": bool(passed),
         "detail": detail,
         "fail_reason": fail_reason,
         "applicable": applicable,
         **extra,
     }
+    if indicator_id:
+        out["indicator_id"] = indicator_id
+    return out
 
 
 def _weekly_pct_number(value):
@@ -145,7 +163,7 @@ def _weekly_pct_number(value):
     return num if num == num else None  # 排除 NaN
 
 
-def weekly_valuation_gate(snapshot, key, limit, name):
+def weekly_valuation_gate(snapshot, key, limit, name=None, *, indicator_id=None):
     """蛋卷周频 PE/PB 分位闸门 criterion。
 
     - ``limit <= 0``：关闸，不适用且通过。
@@ -153,30 +171,57 @@ def weekly_valuation_gate(snapshot, key, limit, name):
     - 仅一侧缺失（覆盖期内断档）：fail-closed，适用且不通过。
     - 正常：当前分位 ≤ limit 才通过。
     """
+    label = None
+    if indicator_id:
+        from indicator_registry import display_name as registry_display_name
+
+        label = registry_display_name(indicator_id)
+    elif name:
+        label = name
+    else:
+        raise ValueError("weekly_valuation_gate requires name or indicator_id")
     if limit <= 0:
         return make_criterion(
-            name, True, f"闸门关闭（阈值 {limit:g}）", "自身估值分位偏高",
+            label,
+            True,
+            f"闸门关闭（阈值 {limit:g}）",
+            "自身估值分位偏高",
             applicable=False,
+            indicator_id=indicator_id,
         )
     val = _weekly_pct_number(snapshot.get(key))
     pe_missing = _weekly_pct_number(snapshot.get("weekly_pe_pct")) is None
     pb_missing = _weekly_pct_number(snapshot.get("weekly_pb_pct")) is None
     if val is None and pe_missing and pb_missing:
         return make_criterion(
-            name, True, "周频估值未覆盖", "自身估值分位偏高", applicable=False
+            label,
+            True,
+            "周频估值未覆盖",
+            "自身估值分位偏高",
+            applicable=False,
+            indicator_id=indicator_id,
         )
     passed = val is not None and val <= limit
     detail = f"{val:.1f}（需≤{limit:g}）" if val is not None else "缺失/无效"
     return make_criterion(
-        name, passed, detail, "自身估值分位偏高", applicable=True
+        label,
+        passed,
+        detail,
+        "自身估值分位偏高",
+        applicable=True,
+        indicator_id=indicator_id,
     )
 
 
 def weekly_valuation_ok(snapshot, pe_limit, pb_limit):
     """周频 PE/PB 分位双闸门：两项同时通过才放行。"""
     gates = (
-        weekly_valuation_gate(snapshot, "weekly_pe_pct", pe_limit, "PE分位(周频)"),
-        weekly_valuation_gate(snapshot, "weekly_pb_pct", pb_limit, "PB分位(周频)"),
+        weekly_valuation_gate(
+            snapshot, "weekly_pe_pct", pe_limit, indicator_id="weekly_pe"
+        ),
+        weekly_valuation_gate(
+            snapshot, "weekly_pb_pct", pb_limit, indicator_id="weekly_pb"
+        ),
     )
     return all(g["passed"] for g in gates)
 

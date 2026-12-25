@@ -440,28 +440,30 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     weekly_pe_limit = cfg.get("buy_weekly_pe_pct_max", 0.0)
     weekly_pb_limit = cfg.get("buy_weekly_pb_pct_max", 0.0)
     pe_gate = weekly_valuation_gate(
-        snapshot, "weekly_pe_pct", weekly_pe_limit, "PE分位(周频)"
+        snapshot, "weekly_pe_pct", weekly_pe_limit, indicator_id="weekly_pe"
     )
     pb_gate = weekly_valuation_gate(
-        snapshot, "weekly_pb_pct", weekly_pb_limit, "PB分位(周频)"
+        snapshot, "weekly_pb_pct", weekly_pb_limit, indicator_id="weekly_pb"
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
     if pe_mode:
         first_criterion = make_criterion(
-            "自身PE分位",
+            None,
             pe_ok,
             f"{pct_text(pe_val if pe_applicable else None)}（需≤{pe_limit:g}%）",
             "自身PE分位偏高",
             applicable=pe_applicable,
+            indicator_id="pe_pct_self",
         )
     else:
         first_criterion = make_criterion(
-            "股债利差分位",
+            None,
             spread_ok,
             f"{pct_text(spread_pct)}（需≥{spread_min:.0f}%）",
             "股息率相对国债优势不足",
             applicable=spread_pct is not None,
+            indicator_id="spread_pct",
         )
     criteria = [first_criterion]
     price_criterion = make_price_position_criterion(
@@ -511,12 +513,13 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         _dd_mult = drawdown_amount_multiplier(_dd_pct, snapshot.get("code"))
         applicable.append(
             make_criterion(
-                "回撤加码",
+                None,
                 True,
                 f"当前回撤 {format_drawdown_pct(_dd_pct)}；"
                 f"{ADDON_RULE_TEXT}；当前 {_dd_mult:g}倍",
                 show_if_buy=True,
                 mark_passed=_dd_mult > 1,
+                indicator_id="addon_dd",
             )
         )
     if total >= 3:
@@ -531,12 +534,40 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and score >= need
         and total >= cfg["buy_min_applicable_criteria"]
     )
+    # 绝对 PE/PB 硬门与成交额缩量比硬门（<=0 关闸；不参与评分，仅作 AND 硬门）
+    pe_abs_max = cfg.get("buy_pe_abs_max", 0.0)
+    pe_abs_ok = True
+    if pe_abs_max > 0:
+        _pe_abs = snapshot.get("pe")
+        try:
+            pe_abs_ok = _pe_abs is not None and float(_pe_abs) <= pe_abs_max
+        except (TypeError, ValueError):
+            pe_abs_ok = False
+    pb_abs_max = cfg.get("buy_pb_abs_max", 0.0)
+    pb_abs_ok = True
+    if pb_abs_max > 0:
+        _pb_abs = snapshot.get("pb")
+        try:
+            pb_abs_ok = _pb_abs is not None and float(_pb_abs) <= pb_abs_max
+        except (TypeError, ValueError):
+            pb_abs_ok = False
+    vr_max = cfg.get("buy_volume_ratio_max", 0.0)
+    vr_ok = True
+    if vr_max > 0:
+        _vr = snapshot.get("volume_ratio")
+        try:
+            vr_ok = _vr is not None and float(_vr) <= vr_max
+        except (TypeError, ValueError):
+            vr_ok = False
     is_buy = (
         base_buy
         and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
         and drawdown_from_high_ok(snapshot.get("pct_below_high"), min_drawdown)
         and year_range_ok(year_range, cfg.get("buy_max_year_range_pct"))
         and weekly_ok
+        and pe_abs_ok
+        and pb_abs_ok
+        and vr_ok
     )
 
     if is_buy and not buy_only:
@@ -581,6 +612,12 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = "股债利差未达买入门槛，是主要制约因素"
     elif not weekly_ok:
         summary = "自身周频PE/PB分位未达买入门槛，是主要制约因素"
+    elif not pe_abs_ok:
+        summary = f"绝对PE({pe_abs_max:g}倍上限)未达买入门槛，是主要制约因素"
+    elif not pb_abs_ok:
+        summary = f"绝对PB({pb_abs_max:g}倍上限)未达买入门槛，是主要制约因素"
+    elif not vr_ok:
+        summary = f"成交额未缩量(量比上限{vr_max:g})，是主要制约因素"
     elif failed:
         summary = f"未达标项: {'、'.join(failed)}（需{need}/{total}项达标）"
     else:
@@ -592,25 +629,72 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         display_criteria = [
             *display_criteria,
             make_criterion(
-                "自身PB分位",
+                None,
                 pb_ok,
                 f"{pct_text(pb_val if pb_applicable else None)}（需≤{pb_max:g}%）",
                 "自身PB分位偏高",
                 applicable=True,
                 display_only=True,
+                indicator_id="pb_pct_self",
             ),
         ]
+    if not is_sell and (pe_abs_max > 0 or pb_abs_max > 0 or vr_max > 0):
+        # 绝对估值 / 缩量硬门展示项（display_only，不参与评分）
+        extra_display = []
+        if pe_abs_max > 0:
+            _pe_v = snapshot.get("pe")
+            extra_display.append(
+                make_criterion(
+                    None,
+                    pe_abs_ok,
+                    f"{_pe_v if _pe_v is not None else '—'}倍（需≤{pe_abs_max:g}倍）",
+                    "绝对PE偏高",
+                    applicable=True,
+                    display_only=True,
+                    indicator_id="pe_abs",
+                )
+            )
+        if pb_abs_max > 0:
+            _pb_v = snapshot.get("pb")
+            extra_display.append(
+                make_criterion(
+                    None,
+                    pb_abs_ok,
+                    f"{_pb_v if _pb_v is not None else '—'}倍（需≤{pb_abs_max:g}倍）",
+                    "绝对PB偏高",
+                    applicable=True,
+                    display_only=True,
+                    indicator_id="pb_abs",
+                )
+            )
+        if vr_max > 0:
+            _vr_v = snapshot.get("volume_ratio")
+            extra_display.append(
+                make_criterion(
+                    None,
+                    vr_ok,
+                    f"{_vr_v:.2f}（需≤{vr_max:g}）"
+                    if _vr_v is not None
+                    else f"—（需≤{vr_max:g}）",
+                    "成交额未缩量",
+                    applicable=True,
+                    display_only=True,
+                    indicator_id="vol_ratio",
+                )
+            )
+        display_criteria = [*display_criteria, *extra_display]
     freeze_note = snapshot.get("pe_freeze_note")
     if freeze_note:
         # 调样日口径切换：分位沿用前值，作为展示项标注（不参与评分）。
         display_criteria = [
             *display_criteria,
             make_criterion(
-                "调样估值口径保护",
+                None,
                 True,
                 freeze_note,
                 applicable=False,
                 display_only=True,
+                indicator_id="pe_freeze",
             ),
         ]
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
@@ -761,10 +845,24 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         & (score.to_numpy() >= need)
         & (total.to_numpy() >= cfg["buy_min_applicable_criteria"])
     )
+    pe_abs_max = cfg.get("buy_pe_abs_max", 0.0)
+    extra_hard = pd.Series(True, index=panel.index)
+    if pe_abs_max > 0:
+        pe_abs = _col("pe")
+        extra_hard &= pe_abs.notna() & (pe_abs <= pe_abs_max)
+    pb_abs_max = cfg.get("buy_pb_abs_max", 0.0)
+    if pb_abs_max > 0:
+        pb_abs = _col("pb")
+        extra_hard &= pb_abs.notna() & (pb_abs <= pb_abs_max)
+    vr_max = cfg.get("buy_volume_ratio_max", 0.0)
+    if vr_max > 0:
+        vr = _col("volume_ratio")
+        extra_hard &= vr.notna() & (vr <= vr_max)
+
     return pd.Series(
         base_buy & price_ok.to_numpy() & dd_ok.to_numpy() & yr_ok.to_numpy(),
         index=panel.index,
-    )
+    ) & extra_hard
 
 
 def format_cn_broad_section(snapshot, buy_eval, module="cn_broad"):

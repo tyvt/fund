@@ -278,7 +278,6 @@ def make_year_range_criterion(
     if max_year_range_pct is None:
         return None
     ok = year_range_ok(year_range_position, max_year_range_pct)
-    label = "近1年价格区间" if lookback_days == 252 else f"近{lookback_days}日价格区间"
     max_close = _max_close_in_year_range(range_low, range_high, max_year_range_pct)
     if close is not None and range_low is not None and range_high is not None:
         detail = (
@@ -294,11 +293,13 @@ def make_year_range_criterion(
     else:
         detail = "—"
     return make_criterion(
-        label,
+        None,
         ok,
         detail,
         "指数处于近1年偏高位置" if lookback_days == 252 else "指数处于近期偏高位置",
         applicable=year_range_position is not None and not pd.isna(year_range_position),
+        indicator_id="yr_range",
+        lookback_days=lookback_days,
     )
 
 
@@ -327,11 +328,13 @@ def make_drawdown_from_high_criterion(
     else:
         detail = "—"
     return make_criterion(
-        f"近{lookback_days}日高点",
+        None,
         dd_ok,
         detail,
         "指数距近期高点回撤不足",
         applicable=pct_below_high is not None and not pd.isna(pct_below_high),
+        indicator_id="dd_from_high",
+        lookback_days=lookback_days,
     )
 
 
@@ -360,11 +363,13 @@ def make_price_position_criterion(
     else:
         detail = "—"
     return make_criterion(
-        f"近{lookback_days}日低点",
+        None,
         price_ok,
         detail,
         "指数已从近期低点反弹较多",
         applicable=pct_above_low is not None and not pd.isna(pct_above_low),
+        indicator_id="above_low",
+        lookback_days=lookback_days,
     )
 
 

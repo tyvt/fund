@@ -158,16 +158,16 @@ def evaluate_cyb_signal(snapshot):
     # 蛋卷周频自身 PE/PB 历史分位双闸门（替代原大盘 000906 PE 分位一票否决）。
     # 阈值<=0 关对应单闸；两侧周频分位均缺失视为未覆盖不适用，单侧缺失否决。
     pe_gate = weekly_valuation_gate(
-        snapshot, "weekly_pe_pct", CYB_BUY_WEEKLY_PE_PCT_MAX, "PE分位(周频)"
+        snapshot, "weekly_pe_pct", CYB_BUY_WEEKLY_PE_PCT_MAX, indicator_id="weekly_pe"
     )
     pb_gate = weekly_valuation_gate(
-        snapshot, "weekly_pb_pct", CYB_BUY_WEEKLY_PB_PCT_MAX, "PB分位(周频)"
+        snapshot, "weekly_pb_pct", CYB_BUY_WEEKLY_PB_PCT_MAX, indicator_id="weekly_pb"
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
     buy_criteria = [
         make_criterion(
-            "PEG(近5年增速)",
+            None,
             peg_hist_ok,
             (
                 f"{peg_historical:.2f}（需≤{CYB_BUY_PEG_HIST_MAX:.1f}，"
@@ -177,6 +177,7 @@ def evaluate_cyb_signal(snapshot):
             ),
             "估值相对历史盈利增速偏贵",
             applicable=peg_historical is not None,
+            indicator_id="peg_hist",
         ),
     ]
     price_criterion = make_price_position_criterion(
@@ -204,12 +205,13 @@ def evaluate_cyb_signal(snapshot):
         _dd_mult = drawdown_amount_multiplier(_dd_pct, snapshot.get("code"))
         criteria.append(
             make_criterion(
-                "回撤加码",
+                None,
                 True,
                 f"当前回撤 {format_drawdown_pct(_dd_pct)}；"
                 f"{ADDON_RULE_TEXT}；当前 {_dd_mult:g}倍",
                 show_if_buy=True,
                 mark_passed=_dd_mult > 1,
+                indicator_id="addon_dd",
             )
         )
     is_buy = (

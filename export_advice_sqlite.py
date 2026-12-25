@@ -56,6 +56,7 @@ def _source_fingerprint() -> str:
             "cn_broad_data.py",
             "dividend_signal.py",
             "dividend_data.py",
+            "indicator_registry.py",
             "signal_format.py",
             "backtest_html.py",
             "export_advice_sqlite.py",
@@ -149,10 +150,9 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
     name = condition.get("name") or ""
     sn = section.get("snapshot") or {}
     cfg_meta = None
-    if name.endswith("日低点"):
-        # 条件名「近N日低点」由信号侧按 config 生成，是权威口径；快照字段可能缺失
-        # （旧面板/缓存），此时不能兜底成 90，否则前端详情会拼出「近90日低」与名字冲突。
-        m = re.match(r"近(\d+)日低点$", name)
+    if name.endswith("低点涨幅") or name.endswith("日低点"):
+        # 条件名「近N日低点涨幅」/ 旧「近N日低点」；快照字段可能缺失不得乱兜底。
+        m = re.match(r"近(\d+)日低点(?:涨幅)?$", name)
         name_lb = int(m.group(1)) if m else None
         cfg_meta = {
             "kind": "low",
@@ -220,7 +220,7 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
             "high": _num(sn.get("lookback_high_price")),
             "ladder": ladder,
         }
-    elif name == "近252日高点":
+    elif name.endswith("高点回撤") or name in ("近252日高点", "近1年高点回撤"):
         cfg_meta = {"kind": "trend_aux"}
     return cfg_meta
 
@@ -254,6 +254,8 @@ def _condition_payload(section: dict, cond: dict) -> dict:
     }
     if cond.get("aux"):
         entry["aux"] = True
+    if cond.get("hard_gate"):
+        entry["hardGate"] = True
     if cond.get("show_if_buy"):
         entry["showIfBuy"] = True
     rm = _recompute_meta(section, cond)

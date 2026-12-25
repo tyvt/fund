@@ -85,11 +85,12 @@ def evaluate_signal(key: str, snapshot):
         fail_reason = "收盘价高于近252日高点95%，触发趋势熔断停投"
 
     criterion = make_criterion(
-        "趋势熔断",
+        None,
         is_buy,
         detail,
         fail_reason,
         applicable=True,
+        indicator_id="trend_fuse",
     )
     # 卡片分行展示：criterion 的 detail 保持单串（报告/既有断言不变），
     # 另挂 display_rows 供 append_signal_block 输出多条 ✓ 行，风格与其他卡片一致。
@@ -98,9 +99,13 @@ def evaluate_signal(key: str, snapshot):
             ("趋势熔断", "数据不足，暂缓定投", False),
         ]
     else:
+        from indicator_registry import display_name as reg_name
+
+        fuse = reg_name("trend_fuse")
+        ceil = reg_name("buy_ceil")
         rows = [
             (
-                "趋势熔断",
+                fuse,
                 f"{pct_text(pct * 100)}（需≥{threshold * 100:.0f}%）",
                 is_buy,
             )
@@ -110,7 +115,7 @@ def evaluate_signal(key: str, snapshot):
         if recover_price is not None:
             rows.append(
                 (
-                    "买入上限",
+                    ceil,
                     f"{format_index_price(recover_price)}（收盘≤此价方可定投）",
                     True,
                 )

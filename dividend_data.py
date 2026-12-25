@@ -403,7 +403,7 @@ def build_dividend_b_criteria(
     )
     return [
         make_criterion(
-            "股债利差分位",
+            None,
             _valid(spread_pct) and float(spread_pct) >= gate["spread_floor"],
             (
                 f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%）"
@@ -411,9 +411,10 @@ def build_dividend_b_criteria(
             ),
             reasons[0],
             applicable=_valid(spread_pct),
+            indicator_id="spread_pct",
         ),
         make_criterion(
-            "PE分位",
+            None,
             _valid(pe_pct) and float(pe_pct) <= gate["pe_ceil"],
             (
                 f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%）"
@@ -421,9 +422,10 @@ def build_dividend_b_criteria(
             ),
             reasons[1],
             applicable=_valid(pe_pct),
+            indicator_id="pe_pct",
         ),
         make_criterion(
-            "PB分位",
+            None,
             _valid(pb_pct) and float(pb_pct) <= gate["pb_ceil"],
             (
                 f"{pct_text(pb_pct)}（需≤{gate['pb_ceil']:.0f}%）"
@@ -431,9 +433,10 @@ def build_dividend_b_criteria(
             ),
             reasons[2],
             applicable=_valid(pb_pct),
+            indicator_id="pb_pct",
         ),
         make_criterion(
-            "近252日回撤",
+            None,
             _valid(pct_below_high) and float(pct_below_high) >= gate["pct_below_high_floor"],
             (
                 f"{float(pct_below_high):.1%}（需≥{format_dividend_gate_pct(gate['pct_below_high_floor'])}）"
@@ -441,6 +444,7 @@ def build_dividend_b_criteria(
             ),
             reasons[3],
             applicable=_valid(pct_below_high),
+            indicator_id="dd_intraday_252",
         ),
     ]
 
