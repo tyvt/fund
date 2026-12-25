@@ -18,6 +18,10 @@ _CN_BROAD_CFG_SUFFIX = {
     "buy_require_spread": "BUY_REQUIRE_SPREAD",
     "buy_pe_percentile_max": "BUY_PE_PERCENTILE_MAX",
     "buy_pb_percentile_max": "BUY_PB_PERCENTILE_MAX",
+    "buy_pe_abs_max": "BUY_PE_ABS_MAX",
+    "buy_pb_abs_max": "BUY_PB_ABS_MAX",
+    "buy_volume_ratio_max": "BUY_VOLUME_RATIO_MAX",
+    "buy_volume_ma_days": "BUY_VOLUME_MA_DAYS",
     "buy_min_applicable_criteria": "BUY_MIN_APPLICABLE_CRITERIA",
     "buy_min_pass_score_floor": "BUY_MIN_PASS_SCORE_FLOOR",
     "percentile_window": "PERCENTILE_WINDOW",
@@ -68,6 +72,7 @@ _CN_BROAD_CFG_SUFFIX = {
 _CN_BROAD_INT_KEYS = {
     "buy_min_applicable_criteria",
     "buy_min_pass_score_floor",
+    "buy_volume_ma_days",
     "percentile_window",
     "percentile_min_days",
     "buy_low_lookback_days",
@@ -94,6 +99,11 @@ def _cn_broad_index_defaults(**overrides):
         # 蛋卷周频自身 PE/PB 分位双闸门（<=0 关对应单闸；仅 399006/000688 使用）
         "buy_weekly_pe_pct_max": 0.0,
         "buy_weekly_pb_pct_max": 0.0,
+        # 绝对估值硬门（<=0 关闸）与成交额缩量比硬门（成交额/均量 <= 上限，<=0 关闸）
+        "buy_pe_abs_max": 0.0,
+        "buy_pb_abs_max": 0.0,
+        "buy_volume_ratio_max": 0.0,
+        "buy_volume_ma_days": 60,
         "buy_min_applicable_criteria": 2,
         "buy_min_pass_score_floor": 3,
         "percentile_window": 2520,
@@ -159,10 +169,14 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         percentile_min_days=250,
         buy_weekly_pe_pct_max=60.0,
         buy_weekly_pb_pct_max=15.0,
-        buy_spread_percentile_min=64,
+        # 2026-12-25 指标库消融（output/ablation/indicator_library_ablation_non_us.md）：绝对 PE≤44 硬门，
+        # 买次 420→370（-11.9%）、XIRR 26.58%→29.63%、MDD -60.1%→-45.2%。仅本指数覆盖。
+        buy_pe_abs_max=44.0,
+        buy_spread_percentile_min=0,
+        buy_require_spread=False,
         buy_max_above_low_pct=0.12,
-        buy_min_drawdown_from_high_pct=0.14,
-        buy_max_year_range_pct=0.42,
+        buy_min_drawdown_from_high_pct=None,
+        buy_max_year_range_pct=None,
         buy_mid_range_max_above_low_pct=0.05,
         buy_trend_downtrend_max_range_pct=0.06,
         # 科创50 极值卖点首档 85→90（全量敏感度测试：split 档 XIRR 极差 2.05pp，为有效旋钮；
@@ -203,8 +217,10 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_max_year_range_pct=0.55,
         buy_pe_percentile_max=32.0,
         buy_pb_percentile_max=15.0,
-        buy_spread_percentile_min=96,
-        buy_near_year_low_spread_relax=5.0,
+        # 消融：PE 主门下利差/近低利差放松冗余，不再参与判定
+        buy_spread_percentile_min=0,
+        buy_require_spread=False,
+        buy_near_year_low_spread_relax=0.0,
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
         sell_trailing_drawdown_pct=0.10,
@@ -213,6 +229,84 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         sell_extreme_enabled=False,
     ),
 }
+
+# 沪深300/中证500/1000/2000：消融校准起点（scripts/ablation_csi_breadth.py），达标后写回注释证据
+_CSI_CALIBRATION_DEFAULTS = {
+    # 沪深300：增买次平台配置（2026-12-25，scripts/verify_clean_picks.py 官方标量核验）
+    # PE分位≤22 + 距1260日高点回撤≥15% + 年区间≤30% + 评分门2 + 移动止盈浮盈40%/回撤4%/持有15日
+    # 官方口径（2015起，涨跌缩放金额）：149 买 / 1 卖 / XIRR≈12.13%（fixed≈12.15%）；
+    # 较原 82 买 / 13.06% 买次 +82%，XIRR 仅 -0.93pp；回撤 2.5%~5% 邻域 XIRR 均约 12.0%~12.5%。
+    "000300": _cn_broad_index_defaults(
+        buy_pe_percentile_max=22.0,
+        buy_pb_percentile_max=0.0,
+        buy_spread_percentile_min=0,
+        buy_high_lookback_days=1260,
+        buy_max_above_low_pct=None,
+        buy_min_drawdown_from_high_pct=0.15,
+        buy_near_year_low_drawdown_waive_pct=-0.001,
+        buy_near_year_low_range_pct=0.0,
+        buy_near_year_low_pe_relax=0.0,
+        buy_near_year_low_above_low_relax=0.0,
+        buy_max_year_range_pct=0.3,
+        buy_min_pass_score_floor=2,
+        sell_trailing_drawdown_pct=0.04,
+        sell_min_unrealized_gain_pct=0.40,
+        sell_trailing_min_hold_days=15,
+        sell_extreme_enabled=False,
+    ),
+    # 中证500：增买次平台配置（2026-12-25，官方标量核验）
+    # 绝对PE≤28 + 绝对PB≤1.75 + 量比≤1.0 + 利差分位≥50 + 年区间≤80% + 移动止盈60%/回撤3%/0日
+    # 官方口径（2015起，涨跌缩放金额）：315 买 / 2 卖 / XIRR≈12.30%（fixed≈13.20%）；
+    # 较原 35 买 / 12.12% 买次约 9 倍，XIRR 微升 0.18pp，覆盖 2018/2019/2022-2025 六个年份。
+    "000905": _cn_broad_index_defaults(
+        buy_pe_percentile_max=0.0,
+        buy_pb_percentile_max=0.0,
+        buy_pe_abs_max=28.0,
+        buy_pb_abs_max=1.75,
+        buy_volume_ratio_max=1.0,
+        buy_spread_percentile_min=50,
+        buy_require_spread=True,
+        buy_near_year_low_spread_relax=0.0,
+        buy_near_year_low_drawdown_waive_pct=0.0,
+        buy_max_above_low_pct=None,
+        buy_min_drawdown_from_high_pct=None,
+        buy_max_year_range_pct=0.8,
+        buy_min_pass_score_floor=2,
+        buy_min_applicable_criteria=2,
+        sell_trailing_drawdown_pct=0.03,
+        sell_min_unrealized_gain_pct=0.60,
+        sell_trailing_min_hold_days=0,
+        sell_extreme_enabled=False,
+        pe_jump_freeze_enabled=False,
+    ),
+    # 中证1000：增买次平台配置（2026-12-25，官方标量核验）
+    # 绝对PE≤40 + 绝对PB≤2.0 + 量比≤1.1 + 评分门2 + 移动止盈浮盈60%/回撤3%/持有15日
+    # 官方口径（2015起，涨跌缩放金额）：288 买 / 2 卖 / XIRR≈12.93%（fixed≈14.32%）；
+    # 较原 177 买 / 11.24% 买次 +63%，XIRR +1.69pp；回撤 4% 邻域仍 XIRR≈12.64%。
+    "000852": _cn_broad_index_defaults(
+        buy_pe_percentile_max=0.0,
+        buy_pb_percentile_max=0.0,
+        buy_pe_abs_max=40.0,
+        buy_pb_abs_max=2.0,
+        buy_volume_ratio_max=1.1,
+        buy_spread_percentile_min=0,
+        buy_require_spread=False,
+        buy_near_year_low_spread_relax=0.0,
+        buy_near_year_low_drawdown_waive_pct=0.0,
+        buy_max_above_low_pct=None,
+        buy_min_drawdown_from_high_pct=None,
+        buy_max_year_range_pct=None,
+        buy_min_pass_score_floor=2,
+        buy_min_applicable_criteria=1,
+        sell_trailing_drawdown_pct=0.03,
+        sell_min_unrealized_gain_pct=0.60,
+        sell_trailing_min_hold_days=15,
+        sell_extreme_enabled=False,
+        pe_jump_freeze_enabled=False,
+    ),
+}
+_CSI_CALIBRATION_DEFAULTS.update(_CN_BROAD_PER_INDEX_DEFAULTS)
+_CN_BROAD_PER_INDEX_DEFAULTS = _CSI_CALIBRATION_DEFAULTS
 
 
 @lru_cache(maxsize=None)

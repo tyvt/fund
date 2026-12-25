@@ -1,4 +1,4 @@
-"""深证100（399330）PE/PB 分位（32/15）与近1年区间 0.55、科创50（000688）距低点 0.12 / 近1年区间 0.42 / 周频 PB 15 买入阈值边界、env 覆盖单测。"""
+"""深证100（399330）PE/PB 分位（32/15）与近1年区间 0.55、科创50（000688）距低点 0.12 / 周频 PB 15 买入阈值边界、env 覆盖单测。"""
 
 from config.cn_broad import get_cn_broad_signal_config
 from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
@@ -190,6 +190,9 @@ def test_000688_above_low_boundary_and_relax():
     def _688(pct_above_low):
         return {
             "code": "000688",
+            "pe": 30.0,
+            "weekly_pe_pct": 10.0,
+            "weekly_pb_pct": 5.0,
             "pe_percentile": 99.0,
             "pb_percentile": None,
             "market_pe_percentile": 20.0,
@@ -208,6 +211,41 @@ def test_000688_above_low_boundary_and_relax():
     assert blocked["is_buy"] is False
     price_b = next(c for c in blocked["criteria"] if "日低点" in c["name"])
     assert price_b["passed"] is False
+
+
+def test_000688_absolute_pe_gate_boundary():
+    """000688 绝对 PE 硬门（指标库消融）：≤44 放行，>44 拦截；缺失也拦截。"""
+    cfg = get_cn_broad_signal_config("000688")
+    assert cfg["buy_pe_abs_max"] == 44.0
+
+    def _snap(pe):
+        return {
+            "code": "000688",
+            "pe": pe,
+            "weekly_pe_pct": 10.0,
+            "weekly_pb_pct": 5.0,
+            "pe_percentile": 99.0,
+            "pb_percentile": None,
+            "market_pe_percentile": 20.0,
+            "spread_percentile": 96.0,
+            "year_range_position": 0.30,
+            "pct_above_low": 0.12,
+            "pct_below_high": 0.30,
+        }
+
+    ok = evaluate_cn_broad_buy(_snap(44.0))
+    assert ok["is_buy"] is True
+    gate = next(c for c in ok["criteria"] if c["name"] == "绝对PE")
+    assert gate["passed"] is True
+    assert "需≤44倍" in gate["detail"]
+
+    blocked = evaluate_cn_broad_buy(_snap(44.1))
+    assert blocked["is_buy"] is False
+    gate_b = next(c for c in blocked["criteria"] if c["name"] == "绝对PE")
+    assert gate_b["passed"] is False
+
+    missing = evaluate_cn_broad_buy(_snap(None))
+    assert missing["is_buy"] is False
 
 
 def test_000688_buy_max_above_low_env_override(monkeypatch):
@@ -284,7 +322,7 @@ def test_399330_pe_max_env_override(monkeypatch):
 
 
 def test_399330_pe_zero_falls_back_to_spread_gate(monkeypatch):
-    """env 关闭 PE 门后精确回退原利差≥96（近一年低位 91）硬门。"""
+    """env 关闭 PE 门后不再使用利差门（消融冗余）；估值门关闭且不要求利差时允许买入。"""
     key = "CN_BROAD_399330_BUY_PE_PERCENTILE_MAX"
     try:
         monkeypatch.setenv(key, "0")
@@ -294,9 +332,11 @@ def test_399330_pe_zero_falls_back_to_spread_gate(monkeypatch):
         )["is_buy"] is True
         assert evaluate_cn_broad_buy(
             _snapshot(spread_percentile=95.9, pe_percentile=1.0)
-        )["is_buy"] is False
+        )["is_buy"] is True
+        # 低位（year_range 0.10）会豁免回撤项，适用项只剩 2 条 < 最低通过分 3，与利差无关；
+        # 这里用中位区间验证「PE 门关闭后利差 91（低于旧 96 阈值）仍允许买入」。
         assert evaluate_cn_broad_buy(
-            _snapshot(spread_percentile=91.0, pe_percentile=99.0, year_range_position=0.10)
+            _snapshot(spread_percentile=91.0, pe_percentile=99.0, year_range_position=0.30)
         )["is_buy"] is True
     finally:
         monkeypatch.delenv(key, raising=False)
@@ -372,6 +412,9 @@ def test_other_cn_broad_index_pb_gate_disabled():
     )
     snap["code"] = "000688"
     snap["market_pe_percentile"] = 20.0
+    snap["pe"] = 30.0
+    snap["weekly_pe_pct"] = 10.0
+    snap["weekly_pb_pct"] = 5.0
     assert evaluate_cn_broad_buy(snap)["is_buy"] is True
     assert all(c["name"] != "自身PB分位" for c in evaluate_cn_broad_buy(snap)["criteria"])
 

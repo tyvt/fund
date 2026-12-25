@@ -1,22 +1,29 @@
 from valuation_trend_sell import drawdown_amount_multiplier
 
 
-def test_drawdown_bands():
-    assert drawdown_amount_multiplier(0.20) == 1.0
-    assert drawdown_amount_multiplier(0.31) == 1.5
-    assert drawdown_amount_multiplier(0.45) == 2.0
+def test_drawdown_bands_without_ladder_index_is_one():
+    assert drawdown_amount_multiplier(0.31, "ZZZ") == 1.0
+    assert drawdown_amount_multiplier(0.45, "ZZZ") == 1.0
     assert drawdown_amount_multiplier(None) == 1.0
 
 
-def test_drawdown_bands_legacy_explicit_index():
-    """非红利/非双创指数传 index_code 走 legacy，保持向后兼容。"""
-    assert drawdown_amount_multiplier(0.31, "NDX") == 1.5
-    assert drawdown_amount_multiplier(0.45, "NDX") == 2.0
+def test_us_and_dividend_no_addon():
+    """美股与红利恒 1×，不走加码阶梯。"""
+    for code in ("NDX", "SPX", "H30269"):
+        assert drawdown_amount_multiplier(0.45, code) == 1.0
+        assert drawdown_amount_multiplier(0.91, code) == 1.0
 
 
 def test_dual_innovation_addon_ladder_strict_gt():
-    """双创与深证100 回撤加码阶梯：>20% 起每多跌 10% 加 1 倍，严格大于。"""
-    for code in ("399006", "000688", "399330"):
+    """宽基+创业板回撤加码阶梯：>20% 起每多跌 10% 加 1 倍，严格大于。"""
+    for code in (
+        "399006",
+        "000688",
+        "399330",
+        "000300",
+        "000905",
+        "000852",
+    ):
         assert drawdown_amount_multiplier(0.10, code) == 1.0
         assert drawdown_amount_multiplier(0.20, code) == 1.0  # 严格 >，等于不触发
         assert drawdown_amount_multiplier(0.21, code) == 2.0

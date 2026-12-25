@@ -311,6 +311,9 @@ def _cn_broad_row_snapshot(row, index_code):
 
     return {
         "code": index_code,
+        "pe": row_field(row, "pe"),
+        "pb": row_field(row, "pb"),
+        "volume_ratio": row_field(row, "volume_ratio"),
         "pe_percentile": row_field(row, "pe_percentile"),
         "pb_percentile": row_field(row, "pb_percentile"),
         "dividend_percentile": row_field(row, "dividend_percentile"),

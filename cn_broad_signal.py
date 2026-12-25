@@ -447,6 +447,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
+    spread_gate_active = pe_mode or cfg["buy_require_spread"] or spread_min > 0
+
     if pe_mode:
         first_criterion = make_criterion(
             None,
@@ -456,7 +458,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             applicable=pe_applicable,
             indicator_id="pe_pct_self",
         )
-    else:
+    elif spread_gate_active:
         first_criterion = make_criterion(
             None,
             spread_ok,
@@ -465,7 +467,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             applicable=spread_pct is not None,
             indicator_id="spread_pct",
         )
-    criteria = [first_criterion]
+    else:
+        first_criterion = None
+    criteria = [first_criterion] if first_criterion else []
     price_criterion = make_price_position_criterion(
         snapshot.get("pct_above_low"),
         max_above_low,
@@ -517,7 +521,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 True,
                 f"当前回撤 {format_drawdown_pct(_dd_pct)}；"
                 f"{ADDON_RULE_TEXT}；当前 {_dd_mult:g}倍",
-                show_if_buy=True,
+                show_if_buy=False,
                 mark_passed=_dd_mult > 1,
                 indicator_id="addon_dd",
             )
@@ -529,10 +533,13 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     valuation_gate = pe_ok if pe_mode else (spread_ok or not cfg["buy_require_spread"])
     if pb_mode:
         valuation_gate = valuation_gate and pb_ok
+    min_app = cfg["buy_min_applicable_criteria"]
+    score_ok = score >= need if total > 0 else True
+    total_ok = total >= min_app if total > 0 else True
     base_buy = (
         valuation_gate
-        and score >= need
-        and total >= cfg["buy_min_applicable_criteria"]
+        and score_ok
+        and total_ok
     )
     # 绝对 PE/PB 硬门与成交额缩量比硬门（<=0 关闸；不参与评分，仅作 AND 硬门）
     pe_abs_max = cfg.get("buy_pe_abs_max", 0.0)
@@ -757,6 +764,9 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
             spread_min_arr = spread_min
         first_ok = spread_pct.notna() & (spread_pct >= spread_min_arr)
         first_applicable = spread_pct.notna()
+        if not cfg["buy_require_spread"] and spread_min <= 0:
+            first_ok = pd.Series(True, index=panel.index)
+            first_applicable = pd.Series(False, index=panel.index)
 
     max_above = cfg["buy_max_above_low_pct"]
     if max_above is not None:
@@ -840,10 +850,14 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
             | (w_pb.notna() & (w_pb.to_numpy() <= weekly_pb_limit))
         )
         valuation_gate = valuation_gate & w_pe_ok & w_pb_ok
+    min_app = cfg["buy_min_applicable_criteria"]
+    tot_arr = total.to_numpy()
+    score_need_ok = np.where(tot_arr > 0, score.to_numpy() >= need, True)
+    total_min_ok = np.where(tot_arr > 0, tot_arr >= min_app, True)
     base_buy = (
         valuation_gate
-        & (score.to_numpy() >= need)
-        & (total.to_numpy() >= cfg["buy_min_applicable_criteria"])
+        & score_need_ok
+        & total_min_ok
     )
     pe_abs_max = cfg.get("buy_pe_abs_max", 0.0)
     extra_hard = pd.Series(True, index=panel.index)

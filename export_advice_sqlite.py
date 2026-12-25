@@ -85,6 +85,7 @@ def _config_payload() -> dict:
         get_dividend_signal_config,
     )
     from config import describe_dividend_b_gate
+    from config.indices import CN_BROAD_INDICES
 
     cfg = {
         "BUY_AMOUNT_DEFAULT": BUY_AMOUNT_DEFAULT,
@@ -107,7 +108,8 @@ def _config_payload() -> dict:
                 get_dividend_signal_config(code).get("buy_max_above_low_pct")
             ),
         }
-    for code in ("000688", "399330"):
+    for item in CN_BROAD_INDICES:
+        code = item["code"]
         kc = get_cn_broad_signal_config(code)
         cfg["cn_broad"][code] = {
             k: _num(v)

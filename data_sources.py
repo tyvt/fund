@@ -213,6 +213,17 @@ DATA_SOURCES = [
         "notes": "中证 official indicator.xls 无 PB 列；perf API 亦无 PB。",
     },
     {
+        "id": "legu_index_pe",
+        "name": "乐咕乐股指数市盈率",
+        "url": "akshare.stock_index_pe_lg",
+        "provider": "乐咕乐股（经 akshare）",
+        "frequency": "日/月末混合",
+        "fields": "滚动市盈率分位数（col[7]）等",
+        "used_by": ["csindex_legu.align_legu_pe_percentile"],
+        "indices": "000300、000905、000852",
+        "notes": "分位列为乐咕自算历史分位；股息分位接口未暴露，仍用自算 dividend_percentile。",
+    },
+    {
         "id": "csindex_closeweight",
         "name": "中证指数成分股权重",
         "url": f"{CSINDEX_CLOSEWEIGHT_BASE_URL}/{{code}}closeweight.xls",

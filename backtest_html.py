@@ -1512,9 +1512,6 @@ def render_backtest_html(
         conds = (card.sellMetrics || []).slice();
       }} else {{
         conds = (card.conditions || []).slice();
-        if (!card.isBuy) {{
-          conds = conds.filter(function (c) {{ return c.name !== '回撤加码'; }});
-        }}
       }}
       var closeVal = card.close;
       if (closeVal == null && typeof date === 'string') {{
@@ -1564,7 +1561,6 @@ def render_backtest_html(
       var conds = card.conditions || [];
       for (var i = 0; i < conds.length; i++) {{
         var c = conds[i];
-        if (!isBuy && c.name === '回撤加码') continue;
         lines.push((c.passed ? '✓' : '✗') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
       }}
       return lines;

@@ -117,35 +117,37 @@ def test_conditions_from_criteria_marks_aux():
     assert conds["买入上限"].get("aux") is True
     assert conds["回撤加码"].get("aux") is True
     assert conds["调样估值口径保护"].get("aux") is True
+    assert conds["调样估值口径保护"].get("hard_gate") is True
     assert "aux" not in conds["近30日低点"]
+    assert "hard_gate" not in conds["近30日低点"]
 
 
 def test_build_advice_by_code_keeps_buy_only_rows_for_live_display():
-    """收盘观望时仅买入行单独下发；收盘买入时带标记随基础条件展示。"""
+    """回撤加码常驻基础条件；其他 show_if_buy 仍进 buyConditions。"""
     criteria = [
         {"name": "利差分位", "passed": True, "detail": "80.2%（需≥54%）"},
         {"name": "回撤加码", "passed": True, "detail": "当前 3倍",
-         "show_if_buy": True, "mark_passed": True},
+         "show_if_buy": False, "mark_passed": True},
+        {"name": "仅买入行", "passed": True, "detail": "x",
+         "show_if_buy": True},
     ]
     section = {
         "code": "000688", "name": "科创50", "signal_short": "观望",
         "is_buy": False, "text": "", "criteria": criteria,
     }
     card = build_advice_by_code([section])["000688"]
-    assert [c["name"] for c in card["conditions"]] == ["利差分位"]
-    hidden = card["buyConditions"]
-    assert [c["name"] for c in hidden] == ["回撤加码"]
-    assert hidden[0]["show_if_buy"] is True and hidden[0]["aux"] is True
+    assert [c["name"] for c in card["conditions"]] == ["利差分位", "回撤加码"]
+    assert [c["name"] for c in card["buyConditions"]] == ["仅买入行"]
 
     bought = build_advice_by_code([{**section, "signal_short": "买入", "is_buy": True}])
     card = bought["000688"]
-    assert [c["name"] for c in card["conditions"]] == ["利差分位", "回撤加码"]
-    assert card["conditions"][1]["show_if_buy"] is True
+    names = [c["name"] for c in card["conditions"]]
+    assert names == ["利差分位", "回撤加码", "仅买入行"]
     assert card["buyConditions"] == []
 
 
 def test_export_hidden_buy_conditions_with_recompute_meta():
-    """收盘未触发的回撤加码也导出实时重算模板，且不混入普通条件。"""
+    """回撤加码随普通条件导出并带实时重算模板。"""
     from export_advice_sqlite import _build_payload
 
     section = {
@@ -158,7 +160,7 @@ def test_export_hidden_buy_conditions_with_recompute_meta():
         "criteria": [
             {"name": "股债利差分位", "passed": True, "detail": "80.2%（需≥54%）"},
             {"name": "回撤加码", "passed": True, "detail": "当前 3倍",
-             "show_if_buy": True, "mark_passed": True},
+             "show_if_buy": False, "mark_passed": True},
         ],
         "live_decision": {
             "mode": "enriched", "is_sell": False, "cooldown_ok": True,
@@ -169,12 +171,9 @@ def test_export_hidden_buy_conditions_with_recompute_meta():
     }
     by_code, _ = _build_payload([section])
     card = by_code["000688"]
-    assert [c["name"] for c in card["conditions"]] == ["股债利差分位"]
-    hidden = card["buyConditions"]
-    assert len(hidden) == 1
-    assert hidden[0]["name"] == "回撤加码"
-    assert hidden[0]["showIfBuy"] is True and hidden[0]["aux"] is True
-    assert hidden[0]["recompute"] == {
+    rows = {c["name"]: c for c in card["conditions"]}
+    assert "股债利差分位" in rows and "回撤加码" in rows
+    assert rows["回撤加码"]["recompute"] == {
         "kind": "addon", "lookback": 252, "high": 2207.86,
         "ladder": [
             [0.9, 9.0], [0.8, 8.0], [0.7, 7.0], [0.6, 6.0],
@@ -1036,13 +1035,13 @@ def test_render_html_advice_tooltip_hooks_by_date():
     assert "lines.push('点位  '" in html
     assert "closes[idx2]" in html  # chart_canvas.js 透传当日点位
     assert "涨跌幅" in html
-    # 买卖信号由右上角徽标展示；非买入日隐藏回撤加码
+    # 买卖信号由右上角徽标展示；回撤加码在历史卡片与 tooltip 中常驻
     assert "this.tipSignal = document.createElement('span')" in html
     assert "top:5px;right:8px" in html
     assert "#52c41a" in html and "#ff4d4f" in html and "#fa8c16" in html
     assert "this.tipBody.textContent = tipLines.join('\\n')" in html
     assert "lines.push('信号  ' + signal)" not in html
-    assert "if (!isBuy && c.name === '回撤加码') continue;" in html
+    assert "if (!isBuy && c.name === '回撤加码') continue;" not in html
     assert "buys: filtered.buys," in html and "sells: filtered.sells," in html
     assert "this.tipLines(labels[idx2], closes[idx2], isBuy, isSell)" in html
     assert "c.passed ? '✓' : '✗'" in html
@@ -1055,7 +1054,7 @@ def test_render_html_advice_tooltip_hooks_by_date():
 
 
 def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
-    """所有指数共用同一右上角买卖徽标与非买入隐藏回撤加码逻辑。"""
+    """所有指数共用同一右上角买卖徽标；回撤加码不再在非买入日过滤。"""
     daily_tables = [
         {"code": code, "name": name, "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
         for code, name in (("399006", "创业板指"), ("000688", "科创50"), ("000300", "沪深300"))
@@ -1066,7 +1065,7 @@ def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
     assert html.count("tipLines: function (date, close, isBuy, isSell)") == 1
     assert "buys: filtered.buys," in html and "sells: filtered.sells," in html
     assert "var byCode = ADVICE_BY_DATE[code];" in html
-    assert "if (!isBuy && c.name === '回撤加码') continue;" in html
+    assert "if (!isBuy && c.name === '回撤加码') continue;" not in html
     assert "this.tipSignal.textContent = badge;" in html
     for code in ("399006", "000688", "000300"):
         assert f'"{code}": {{' in html

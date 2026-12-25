@@ -284,6 +284,8 @@
     }
     var gates = conditions.filter(function (c) { return !c.aux; });
     var criteriaMet = gates.length > 0 && gates.every(function (c) { return c.passed; });
+    // display_only 硬门（绝对PE/PB、缩量比等）不参与评分，但仍须全部通过才允许买入。
+    var hardGatesOk = conditions.every(function (c) { return !c.hardGate || c.passed; });
     if (decision.mode === 'dividend_b') {
       return signalResult(criteriaMet ? '买入' : '观望');
     }
@@ -293,8 +295,8 @@
     var strongMin = num(decision.strong_min) != null ? num(decision.strong_min) : 60;
     var eligibleMin = num(decision.eligible_min) != null ? num(decision.eligible_min) : 40;
     var nearMargin = num(decision.near_buy_margin) != null ? num(decision.near_buy_margin) : 5;
-    if (criteriaMet && cooldownOk && strength >= strongMin) return signalResult('买入');
-    if (criteriaMet && (!cooldownOk || strength >= eligibleMin)) return signalResult('可买');
+    if (hardGatesOk && criteriaMet && cooldownOk && strength >= strongMin) return signalResult('买入');
+    if (hardGatesOk && criteriaMet && (!cooldownOk || strength >= eligibleMin)) return signalResult('可买');
     if (detectNearBuy(conditions, nearMargin)) return signalResult('接近买入');
     return signalResult('观望');
   }
@@ -315,10 +317,9 @@
       return recomputeCondition(c, code, live.price, baseClose);
     });
     var decided = decideSignal(base, conditions, live.price);
-    // 仅买入展示的条件（如回撤加码）与实时信号同源：升格为买入才出现，降格即隐藏。
-    // 是否带 showIfBuy 由后端按条件定义下发，不按指数硬编码。
     var isBuy = decided.signal === '买入';
     conditions = conditions.filter(function (c) {
+      if (c.name === '回撤加码') return true;
       return !c.showIfBuy || isBuy;
     });
     return {

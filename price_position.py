@@ -218,7 +218,9 @@ def effective_max_above_low_pct(
     if is_near_year_low(year_range_position, near_threshold):
         return max_above_low_pct + near_low_relax
     if (
-        year_range_position is not None
+        mid_range_threshold is not None
+        and mid_range_cap is not None
+        and year_range_position is not None
         and not pd.isna(year_range_position)
         and year_range_position > mid_range_threshold
     ):

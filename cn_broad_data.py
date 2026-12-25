@@ -4,11 +4,7 @@ from datetime import date
 
 import pandas as pd
 
-from config import (
-    get_cn_broad_signal_config,
-    KC50_INDEX,
-    SZ100_INDEX,
-)
+from config import CN_BROAD_INDICES, get_cn_broad_signal_config
 from danjuan_data import build_danjuan_valuation_history, is_danjuan_index
 from market_data import (
     asof_datetime,
@@ -22,10 +18,7 @@ from dividend_data import calibrate_dividend_ratio
 from price_position import attach_ma_trend, attach_pct_above_low, attach_pct_below_high, attach_year_range_position, row_price_position_fields
 from signal_format import merge_history_meta
 
-CN_BROAD_INDEX_BY_CODE = {
-    KC50_INDEX["code"]: KC50_INDEX,
-    SZ100_INDEX["code"]: SZ100_INDEX,
-}
+CN_BROAD_INDEX_BY_CODE = {item["code"]: item for item in CN_BROAD_INDICES}
 
 
 def read_cn_broad_indicator(index_code):
@@ -162,6 +155,11 @@ def build_cn_broad_valuation_history(
 
     panel = panel.dropna(subset=["pe", "dividend_yield", "bond_yield"])
     panel["spread"] = panel["dividend_yield"] - panel["bond_yield"]
+    from csindex_broad_pb import align_csindex_broad_pb
+
+    panel["pb"] = align_csindex_broad_pb(index_code, panel["date"]).to_numpy(
+        dtype=float
+    )
     drop_cols = [
         c
         for c in ("date_dt", "official_pe", "official_div")
@@ -224,6 +222,24 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
         ma_days=cfg["buy_trend_ma_days"],
         slope_lookback=cfg["buy_trend_slope_lookback_days"],
     )
+    # 成交额缩量比：当日成交额 / 近 N 日均成交额（转折点缩量判据；缺列时为 NaN）
+    vol_days = int(cfg.get("buy_volume_ma_days") or 60)
+    if "trading_value" in out.columns:
+        _tv = pd.to_numeric(out["trading_value"], errors="coerce")
+        _tv_mean = _tv.rolling(vol_days, min_periods=max(1, vol_days // 2)).mean()
+        out["volume_ratio"] = _tv / _tv_mean
+    else:
+        out["volume_ratio"] = float("nan")
+    from csindex_legu import (
+        align_legu_dividend_percentile,
+        align_legu_pe_percentile,
+        align_legu_pb_percentile,
+    )
+
+    dates = out["date"]
+    out["legu_pe_pct"] = align_legu_pe_percentile(index_code, dates)
+    out["legu_pb_pct"] = align_legu_pb_percentile(index_code, dates)
+    out["legu_div_pct"] = align_legu_dividend_percentile(index_code, dates)
     from cyb_data import _market_pe_percentile_by_date
 
     # 面板 date 为 datetime64，而映射 key 是 "%Y-%m-%d" 字符串；需先转换再 map，
@@ -278,6 +294,16 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "date": latest_row["date"],
         "close": float(latest_row["close"]),
         "pe": pe,
+        "pb": (
+            float(latest_row["pb"])
+            if pd.notna(latest_row.get("pb"))
+            else None
+        ),
+        "volume_ratio": (
+            float(latest_row["volume_ratio"])
+            if pd.notna(latest_row.get("volume_ratio"))
+            else None
+        ),
         "dividend_yield": dividend_yield,
         "bond_yield": bond_yield,
         "spread": spread,
@@ -345,7 +371,16 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             else None
         ),
         "high_lookback_days": cfg.get("buy_high_lookback_days", 252),
-        "pb": None,
+        "pb": (
+            float(latest_row["pb"])
+            if pd.notna(latest_row.get("pb"))
+            else None
+        ),
+        "volume_ratio": (
+            float(latest_row["volume_ratio"])
+            if pd.notna(latest_row.get("volume_ratio"))
+            else None
+        ),
         "history_days": int(panel["pe"].notna().sum()),
         "panel": panel,
         **row_price_position_fields(latest_row),
@@ -367,6 +402,9 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         return {
             "code": index_code,
             "close": row_field(row, "close"),
+            "pe": row_field(row, "pe"),
+            "pb": row_field(row, "pb"),
+            "volume_ratio": row_field(row, "volume_ratio"),
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
             "spread_percentile": row_field(row, "spread_percentile"),

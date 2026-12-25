@@ -232,7 +232,7 @@ def format_backtest_amount_note(amounts):
     )
     from config import get_addon_ladder
 
-    if get_addon_ladder("399330"):
+    if get_addon_ladder("000300"):
         change_suffix += (
             " + 回撤加码（近252日高点回撤>20%起每多跌10%加1倍，严格大于）"
         )

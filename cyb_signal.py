@@ -6,8 +6,6 @@ from config import (
     BUY_RANGE_LOOKBACK_DAYS,
     CYB_BUY_LOW_LOOKBACK_DAYS,
     CYB_BUY_MAX_ABOVE_LOW_PCT,
-    CYB_BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
-    CYB_BUY_MID_RANGE_POSITION_PCT,
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
     CYB_BUY_PEG_HIST_MAX,
     CYB_BUY_WEEKLY_PE_PCT_MAX,
@@ -149,8 +147,8 @@ def evaluate_cyb_signal(snapshot):
         year_range,
         CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
         BUY_NEAR_YEAR_LOW_ABOVE_LOW_RELAX,
-        CYB_BUY_MID_RANGE_POSITION_PCT,
-        CYB_BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
+        None,
+        None,
     )
 
     peg_hist_ok = peg_historical is not None and peg_historical <= CYB_BUY_PEG_HIST_MAX
@@ -194,7 +192,9 @@ def evaluate_cyb_signal(snapshot):
     criteria = [c for c in buy_criteria if c["applicable"]]
     score = sum(1 for c in criteria if c["passed"])
     # 回撤加码仅展示，不参与评分/买入判定；双创 >20% 起每多跌 10% 加 1 倍
-    if snapshot.get("code") in ("399006", "000688"):
+    from config import get_addon_ladder
+
+    if get_addon_ladder(snapshot.get("code")) is not None:
         from valuation_trend_sell import (
             ADDON_RULE_TEXT,
             drawdown_amount_multiplier,
@@ -209,7 +209,7 @@ def evaluate_cyb_signal(snapshot):
                 True,
                 f"当前回撤 {format_drawdown_pct(_dd_pct)}；"
                 f"{ADDON_RULE_TEXT}；当前 {_dd_mult:g}倍",
-                show_if_buy=True,
+                show_if_buy=False,
                 mark_passed=_dd_mult > 1,
                 indicator_id="addon_dd",
             )
@@ -299,8 +299,8 @@ def format_cyb_section(snapshot, signal_eval):
         year_range,
         CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
         BUY_NEAR_YEAR_LOW_ABOVE_LOW_RELAX,
-        CYB_BUY_MID_RANGE_POSITION_PCT,
-        CYB_BUY_MID_RANGE_MAX_ABOVE_LOW_PCT,
+        None,
+        None,
     )
     price_ceilings = build_buy_price_ceilings(
         snapshot,

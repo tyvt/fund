@@ -8,7 +8,7 @@ from export_advice_sqlite import _config_payload
 
 
 def test_export_no_dividend_addon_ladder_but_keeps_addon_indices():
-    """红利两指数不再下发 ladder_text/addon_ladder；双创与深证100 ladder 仍下发。"""
+    """红利不下发 addon_ladder；宽基与创业板均下发同一加码阶梯。"""
     cfg = _config_payload()
     for code in ("H30269",):
         d = cfg["dividend"][code]
@@ -20,6 +20,9 @@ def test_export_no_dividend_addon_ladder_but_keeps_addon_indices():
     ]
     assert cfg["cn_broad"]["000688"]["addon_ladder"] == ladder
     assert cfg["cn_broad"]["399330"]["addon_ladder"] == ladder
+    assert cfg["cn_broad"]["000300"]["addon_ladder"] == ladder
+    assert cfg["cn_broad"]["000905"]["addon_ladder"] == ladder
+    assert cfg["cn_broad"]["000852"]["addon_ladder"] == ladder
     assert cfg["cyb"]["addon_ladder"] == ladder
 
 

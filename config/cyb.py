@@ -38,7 +38,9 @@ CYB_BUY_MARKET_PE_PCT_MAX = _env_float("CYB_BUY_MARKET_PE_PCT_MAX", 0.0)
 # （距低点：近一年低位(区间≤0.20)按全局 +0.04 放宽到 18%，中高位(>0.45)收紧到 6%）→ 买次 260→340、
 # 卖 2、收益 +115.33%、XIRR 18.63%（Δ-0.39pp）、夏普 0.819、MDD -21.38%。
 CYB_BUY_WEEKLY_PE_PCT_MAX = _env_float("CYB_BUY_WEEKLY_PE_PCT_MAX", 20.0)
-CYB_BUY_WEEKLY_PB_PCT_MAX = _env_float("CYB_BUY_WEEKLY_PB_PCT_MAX", 16.0)
+# 2026-12-25 指标库消融（output/ablation/indicator_library_ablation_non_us.md）：周频PB分位上限 16→10，
+# 买次 340→301（-11.5%）、XIRR 18.62%→19.40%、MDD -20.3% 持平。
+CYB_BUY_WEEKLY_PB_PCT_MAX = _env_float("CYB_BUY_WEEKLY_PB_PCT_MAX", 10.0)
 CYB_PERCENTILE_WINDOW = _env_int("CYB_PERCENTILE_WINDOW", 2520)
 CYB_DIV_PERCENTILE_WINDOW = _env_int("CYB_DIV_PERCENTILE_WINDOW", 1260)
 CYB_PERCENTILE_MIN_DAYS = _env_int("CYB_PERCENTILE_MIN_DAYS", 120)

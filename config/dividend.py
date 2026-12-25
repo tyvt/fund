@@ -17,6 +17,8 @@ from config.price_position import (
     BUY_NEAR_YEAR_LOW_PE_RELAX,
 )
 
+from config.indices import CN_BROAD_INDICES, CYB_INDEX
+
 # --- 红利指数（H30269，按指数拆分阈值）---
 # 买入：股息率-国债利差 > 阈值，且利差分位高、PE 分位低、距 N 日低点涨幅不过高（须同时满足）。
 # 红利指数仅配置买入阈值，不设卖点。
@@ -209,15 +211,19 @@ DIVIDEND_B_MIN_PCT_BELOW_HIGH_OVERRIDES = {
 DIVIDEND_B_GATE_INDEX_CODES = ("H30269",)
 
 # 红利指数回撤加码已移除（买入倍数恒 1×）；价格闸门阈值仍保留于本文件。
-# 双创与深证100（创业板 399006 / 科创50 000688 / 深证100 399330）回撤加码阶梯（2026-12-23 用户确认，2026-12-24 纳入 399330）：
+# 宽基 + 创业板回撤加码阶梯（除美股 NDX/SPX、红利 H30269 外；基数默认 50 元，见 buy_amount）：
 # 近252日高点回撤严格大于 20% 起，每多跌 10% 加 1 倍（>20%→2倍、>30%→3倍、>40%→4倍…）。
 # 阈值单位 0-1 小数、按降序排列；回撤不超过 100%，最高档 >90%→9倍。
+ADDON_LADDER_EXCLUDED_CODES = frozenset(("NDX", "SPX", "H30269"))
 _DUAL_INNOVATION_ADDON_TIERS = tuple(range(90, 19, -10))
+_ADDON_LADDER_STEP = tuple(
+    (pct / 100.0, float(pct // 10)) for pct in _DUAL_INNOVATION_ADDON_TIERS
+)
+_ADDON_LADDER_ELIGIBLE_CODES = tuple(
+    sorted({i["code"] for i in CN_BROAD_INDICES} | {CYB_INDEX["code"]})
+)
 DUAL_INNOVATION_ADDON_LADDER = {
-    code: tuple(
-        (pct / 100.0, float(pct // 10)) for pct in _DUAL_INNOVATION_ADDON_TIERS
-    )
-    for code in ("399006", "000688", "399330")
+    code: _ADDON_LADDER_STEP for code in _ADDON_LADDER_ELIGIBLE_CODES
 }
 
 
@@ -230,7 +236,9 @@ def get_dividend_buy_gate_mode(index_code):
 
 
 def get_addon_ladder(index_code):
-    """回撤加码阶梯：创业板/科创50/深证100；红利已移除、其余返回 None。"""
+    """回撤加码阶梯：宽基+创业板；美股/红利豁免；无阶梯返回 None。"""
+    if index_code in ADDON_LADDER_EXCLUDED_CODES:
+        return None
     return DUAL_INNOVATION_ADDON_LADDER.get(index_code)
 
 
