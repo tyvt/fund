@@ -67,6 +67,12 @@ _CN_BROAD_CFG_SUFFIX = {
     "pe_jump_freeze_pct": "PE_JUMP_FREEZE_PCT",
     "pe_freeze_max_days": "PE_FREEZE_MAX_DAYS",
     "pe_jump_freeze_enabled": "PE_JUMP_FREEZE_ENABLED",
+    # 低位极端估值救援分支（OR 叠加于主闸，仅开启的指数生效）
+    "buy_rescue_enabled": "BUY_RESCUE_ENABLED",
+    "buy_rescue_year_range_max": "BUY_RESCUE_YEAR_RANGE_MAX",
+    "buy_rescue_spread_min": "BUY_RESCUE_SPREAD_MIN",
+    "buy_rescue_dividend_yield_min": "BUY_RESCUE_DIVIDEND_YIELD_MIN",
+    "buy_rescue_pe_abs_max": "BUY_RESCUE_PE_ABS_MAX",
 }
 
 _CN_BROAD_INT_KEYS = {
@@ -149,6 +155,11 @@ def _cn_broad_index_defaults(**overrides):
         "pe_jump_freeze_pct": 30.0,
         "pe_freeze_max_days": 3,
         "pe_jump_freeze_enabled": True,
+        "buy_rescue_enabled": False,
+        "buy_rescue_year_range_max": 0.0,
+        "buy_rescue_spread_min": 90.0,
+        "buy_rescue_dividend_yield_min": 0.0,
+        "buy_rescue_pe_abs_max": 0.0,
     }
     cfg.update(overrides)
     return cfg
@@ -236,19 +247,30 @@ _CSI_CALIBRATION_DEFAULTS = {
     # PE分位≤22 + 距1260日高点回撤≥15% + 年区间≤30% + 评分门2 + 移动止盈浮盈40%/回撤4%/持有15日
     # 官方口径（2015起，涨跌缩放金额）：149 买 / 1 卖 / XIRR≈12.13%（fixed≈12.15%）；
     # 较原 82 买 / 13.06% 买次 +82%，XIRR 仅 -0.93pp；回撤 2.5%~5% 邻域 XIRR 均约 12.0%~12.5%。
+    # 2026-12-25 指标库消融：主闸回撤 0.15→0.40（91 买 / 14.46% / MDD -15.7%）腾出 XIRR 空间，
+    # 再 OR 叠加低位极端估值救援（年区间位置≤0 ∧ 利差分位≥90 ∧ 股息率≥3.7% ∧ 绝对PE≤12）
+    # 补抓 2016-01-28 / 2018-12-27 / 2019-01-02 / 2019-01-03；
+    # 官方口径：99 买 / XIRR≈12.27%（较基线 -0.03pp）/ MDD≈-14.9% / Sharpe≈0.63。
+    # 2026-12-25 增买次：PE分位22→25、主闸回撤0.40→0.38、年区间0.30→0.50（救援/卖出不动）；
+    # 官方口径：175 买 / XIRR≈12.02%（较上一版 -0.25pp）/ MDD≈-15.1% / Sharpe≈0.61。
     "000300": _cn_broad_index_defaults(
-        buy_pe_percentile_max=22.0,
+        buy_pe_percentile_max=25.0,
         buy_pb_percentile_max=0.0,
         buy_spread_percentile_min=0,
         buy_high_lookback_days=1260,
         buy_max_above_low_pct=None,
-        buy_min_drawdown_from_high_pct=0.15,
+        buy_min_drawdown_from_high_pct=0.38,
         buy_near_year_low_drawdown_waive_pct=-0.001,
         buy_near_year_low_range_pct=0.0,
         buy_near_year_low_pe_relax=0.0,
         buy_near_year_low_above_low_relax=0.0,
-        buy_max_year_range_pct=0.3,
+        buy_max_year_range_pct=0.5,
         buy_min_pass_score_floor=2,
+        buy_rescue_enabled=True,
+        buy_rescue_year_range_max=0.0,
+        buy_rescue_spread_min=90.0,
+        buy_rescue_dividend_yield_min=0.037,
+        buy_rescue_pe_abs_max=12.0,
         sell_trailing_drawdown_pct=0.04,
         sell_min_unrealized_gain_pct=0.40,
         sell_trailing_min_hold_days=15,
@@ -324,6 +346,7 @@ def get_cn_broad_signal_config(index_code):
             "sell_extreme_enabled",
             "sell_momentum_confirm_enabled",
             "pe_jump_freeze_enabled",
+            "buy_rescue_enabled",
         ):
             raw = None
             for name in env_names:
