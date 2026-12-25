@@ -563,8 +563,11 @@ def test_capital_metrics():
     assert "const floatLoss = costBasis - units * c;" in html
     assert "if (floatLoss > maxFloatLoss) maxFloatLoss = floatLoss;" in html
     assert "result.maxFloatLoss = maxFloatLoss;" in html
-    assert "parts.push('绝对收益净值 ' + formatRatio(stats.navMultiple));" in html
-    assert "parts.push('资金使用率 ' + formatPct(stats.capitalUtilPct));" in html
+    assert "parts.push('夏普 " not in html
+    assert "parts.push('卡玛 " not in html
+    assert "parts.push('Ulcer " not in html
+    assert "parts.push('绝对收益净值 " not in html
+    assert "parts.push('资金使用率 " not in html
     assert "Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—'" in html
 
 

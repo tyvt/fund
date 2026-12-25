@@ -1350,14 +1350,9 @@ def render_backtest_html(
         ? Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'));
       parts.push('持仓成本折价率 ' + formatPct(stats.avgCostDiscountPct));
       parts.push('最大回撤 ' + formatPct(stats.maxDrawdownPct));
-      parts.push('夏普 ' + formatRatio(stats.sharpe));
-      parts.push('卡玛 ' + formatRatio(stats.calmar));
-      parts.push('Ulcer ' + formatRatio(stats.ulcerIndex));
       parts.push('回撤持续 ' + (stats.drawdownUnrecovered
         ? '未收复（至样本末' + stats.drawdownDaysToEnd + '交易日）'
         : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—')));
-      parts.push('绝对收益净值 ' + formatRatio(stats.navMultiple));
-      parts.push('资金使用率 ' + formatPct(stats.capitalUtilPct));
       parts.push('最大浮亏 ' + (stats.maxFloatLoss != null && Number.isFinite(stats.maxFloatLoss)
         ? '-' + Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—'));
       return parts.join(' · ');
