@@ -94,6 +94,26 @@
   /** 提取某指数默认阈值定义（按指标名，取最近一次定义）。 */
   function collectIndicatorDefs(series) {
     var defs = {};
+    // 当日建议下发的显式清单是唯一来源：保留顺序，info 只读，空清单也不得回退扫历史。
+    if (series && Array.isArray(series.indicators)) {
+      for (var k = 0; k < series.indicators.length; k++) {
+        var it = series.indicators[k];
+        if (!it || !it.name) continue;
+        var isGate = it.role === 'gate';
+        defs[it.name] = {
+          threshold: isGate ? num(it.threshold) : null,
+          op: it.op || (isGate ? '≤' : ''),
+          unit: it.unit || '',
+          kind: it.kind || '',
+          hint: it.hint || '',
+          role: it.role || 'gate',
+          detail: it.detail || '',
+          tip: it.tip || '',
+          degraded: !!it.degraded,
+        };
+      }
+      return defs;
+    }
     var cbd = (series && series.cond_by_date) || {};
     var dates = Object.keys(cbd).sort().reverse();
     for (var di = 0; di < dates.length; di++) {

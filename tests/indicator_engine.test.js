@@ -93,6 +93,35 @@ test('collectIndicatorDefs 跳过信息行与卖出判据行', () => {
   assert.equal(defs['PE分位'].unit, '%');
 });
 
+test('collectIndicatorDefs 优先显式当日清单：保序并保留只读项', () => {
+  const s = sampleSeries();
+  s.indicators = [
+    {
+      name: '自身PE分位', role: 'gate', threshold: 32, op: '≤', unit: '%',
+      kind: 'compare', hint: '需≤32%', detail: '5.8%（需≤32%）', tip: 'pe tip',
+    },
+    { name: '回撤加码', role: 'info', detail: '当前回撤 38.5%；规则；当前 3倍', tip: 'addon tip' },
+    { name: '绝对PE', role: 'info', detail: '暂不可用', degraded: true },
+    { name: '自身PB分位', role: 'gate', threshold: 20, op: '≤', unit: '%', hint: '需≤20%' },
+  ];
+  const defs = E.collectIndicatorDefs(s);
+  assert.deepEqual(Object.keys(defs), ['自身PE分位', '回撤加码', '绝对PE', '自身PB分位']);
+  assert.deepEqual(defs['自身PE分位'], {
+    threshold: 32, op: '≤', unit: '%', kind: 'compare', hint: '需≤32%', role: 'gate',
+    detail: '5.8%（需≤32%）', tip: 'pe tip', degraded: false,
+  });
+  assert.equal(defs['回撤加码'].role, 'info');
+  assert.equal(defs['回撤加码'].threshold, null);
+  assert.equal(defs['回撤加码'].detail, '当前回撤 38.5%；规则；当前 3倍');
+  assert.equal(defs['绝对PE'].degraded, true);
+});
+
+test('collectIndicatorDefs 显式空清单不回退历史并集', () => {
+  const s = sampleSeries();
+  s.indicators = [];
+  assert.deepEqual(E.collectIndicatorDefs(s), {});
+});
+
 test('多指数对比取最早起点，较短指数按自身起点归一化并仅在实际交易段连续', () => {
   const aligned = E.normalizeCompareSeries([
     {

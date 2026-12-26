@@ -216,11 +216,14 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
             ]
         except Exception:  # noqa: BLE001 - 配置缺失时前端沿用静态展示
             ladder = []
+        from valuation_trend_sell import ADDON_RULE_TEXT
+
         cfg_meta = {
             "kind": "addon",
             "lookback": int(sn.get("high_lookback_days") or 252),
             "high": _num(sn.get("lookback_high_price")),
             "ladder": ladder,
+            "ruleText": ADDON_RULE_TEXT,
         }
     elif name.endswith("高点回撤") or name in ("近252日高点", "近1年高点回撤"):
         cfg_meta = {"kind": "trend_aux"}
@@ -314,6 +317,11 @@ def build_inline_payload(sections=None) -> dict:
     sections 由回测内存传入时跳过 generate_reports，避免二次全量回测。
     """
     basis, cfg = _build_payload(sections=sections)
+    from backtest_html import _panel_indicators_from_basis
+
+    for card in basis.values():
+        if isinstance(card, dict):
+            card["panelIndicators"] = _panel_indicators_from_basis(card)
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "schema_version": SCHEMA_VERSION,

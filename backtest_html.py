@@ -567,6 +567,86 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
     return {"k": "compare", "v": value, "t": th, "o": op, "u": unit, "l": None, "h": None, "c": close}
 
 
+def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
+    """把当日建议 basis.conditions 转成面板唯一的只读指标清单。
+
+    顺序与卡片 conditions 完全一致；core 才可调门槛，meta/未知/降级项只展示。
+    前端卡片与买入门槛面板共用这份清单，不再扫描历史条件并集。
+    """
+    if not isinstance(basis, dict):
+        return []
+    conditions = basis.get("conditions")
+    buy_conditions = basis.get("buyConditions")
+    raw = (
+        (conditions if isinstance(conditions, list) else [])
+        + (buy_conditions if isinstance(buy_conditions, list) else [])
+    )
+    if not raw:
+        return []
+    from indicator_registry import (
+        get_spec,
+        match_dynamic_display_name,
+        resolve_indicator_id,
+    )
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for cond in raw:
+        if not isinstance(cond, dict):
+            continue
+        name = str(cond.get("name") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        detail = str(cond.get("detail") or "")
+        tip = cond.get("tip") or ""
+        iid = resolve_indicator_id(name) or match_dynamic_display_name(name)
+        spec = None
+        if iid:
+            try:
+                spec = get_spec(iid)
+            except Exception:  # noqa: BLE001 - 口径表异常不得中断 HTML 生成
+                spec = None
+        if spec is None:
+            out.append({"id": iid, "name": name, "role": "info", "detail": detail, "tip": tip})
+            continue
+        if spec.tier == "sell_only":
+            continue
+        if spec.tier != "core":
+            out.append({
+                "id": iid, "name": name, "role": "info", "detail": detail,
+                "tip": tip or spec.tip or "",
+            })
+            continue
+        try:
+            metric = _parse_indicator_metric(name, detail)
+            th = float(metric["t"]) if metric and metric.get("t") is not None else None
+        except Exception:  # noqa: BLE001 - 单条口径解析失败只降级该项
+            metric, th = None, None
+        if metric is None or th is None:
+            print(f"[warn] 指标清单降级为只读：{name}")
+            out.append({
+                "id": iid, "name": name, "role": "info", "detail": detail,
+                "tip": tip or spec.tip or "", "degraded": True,
+            })
+            continue
+        op = metric.get("o") or "≤"
+        unit = metric.get("u") or ""
+        out.append({
+            "id": iid,
+            "name": name,
+            "role": "gate",
+            "kind": metric.get("k") or "compare",
+            "op": op,
+            "threshold": th,
+            "unit": unit,
+            "hint": f"需{op}{th:g}{unit}",
+            "detail": detail,
+            "tip": tip or spec.tip or "",
+        })
+    return out
+
+
 def _table_to_series(table: pd.DataFrame) -> dict:
     """将逐日表转为图表序列。"""
     if table is None or table.empty:
@@ -1089,6 +1169,8 @@ def render_backtest_html(
       color: #444; border: 1px solid #e6e8eb; border-radius: 6px; padding: 4px 8px;
       background: #fafbfc; white-space: nowrap; }}
     .ind-item.is-off {{ opacity: 0.55; }}
+    .ind-item.is-info {{ border-style: dashed; background: #fff; color: #777; cursor: default; }}
+    .ind-item .ind-info-tag {{ font-size: 0.7rem; color: #999; }}
     .ind-item .ind-name {{ max-width: 180px; overflow: hidden; text-overflow: ellipsis; }}
     .ind-item input[type=number] {{ width: 68px; padding: 3px 5px; border: 1px solid #ccc;
       border-radius: 4px; font-size: 0.8rem; }}
@@ -1163,6 +1245,7 @@ def render_backtest_html(
       if (!INDICATOR_STATE[code]) INDICATOR_STATE[code] = {{}};
       return INDICATOR_STATE[code];
     }}
+    window.getIndicatorOverrides = getOverrideMap;
 
     function baseBuyAmount(series) {{
       if (!series || !Array.isArray(series.buy_amounts)) return 0;
@@ -1176,24 +1259,45 @@ def render_backtest_html(
       const code = indexSelect.value;
       const series = ALL_DATA[code];
       if (!series || !indicatorPanel) return;
-      const defs = window.IndicatorEngine ? IndicatorEngine.collectIndicatorDefs(series) : {{}};
+      const inlineBasis = (window.__ADVICE_INLINE__ && window.__ADVICE_INLINE__.basis) || {{}};
+      const basisCard = inlineBasis[code];
+      let defs = {{}};
+      if (window.IndicatorEngine) {{
+        defs = basisCard && Array.isArray(basisCard.panelIndicators)
+          ? IndicatorEngine.collectIndicatorDefs(
+              Object.assign({{}}, series, {{ indicators: basisCard.panelIndicators }}))
+          : IndicatorEngine.collectIndicatorDefs(series);
+      }}
       const ov = getOverrideMap(code);
       indicatorPanel.innerHTML = '<span class="ind-head">买入门槛控制 · '
         + escapeHtml(series.name || code) + '</span>';
-      const names = Object.keys(defs).sort();
+      const names = Object.keys(defs);
       if (!names.length) {{
         indicatorPanel.innerHTML += '<span class="ind-item">该指数暂无可调买门</span>';
         return;
       }}
       for (const name of names) {{
         const d = defs[name];
+        if (d.role === 'info') {{
+          const info = document.createElement('span');
+          info.className = 'ind-item is-info';
+          // 只读项不重复展示会随盘中价重算的 detail，避免悬浮文案与卡片实时读数不一致。
+          let title = d.tip ? d.tip.replace(/[。；; ]+$/, '') + '；' : '';
+          title += '仅展示，不参与买入判定';
+          if (d.degraded) title += '；指标口径未识别，已降级为只读';
+          info.title = title;
+          info.innerHTML = '<span class="ind-name">' + escapeHtml(name) + '</span>'
+            + '<span class="ind-info-tag">仅展示</span>';
+          indicatorPanel.appendChild(info);
+          continue;
+        }}
         const cur = ov[name] || {{}};
         const enabled = cur.enabled !== false;
         const th = cur.threshold != null ? cur.threshold : d.threshold;
         const label = document.createElement('label');
         label.className = 'ind-item' + (enabled ? '' : ' is-off');
-        label.title = name + '（默认 ' + (d.op === '≥' ? '需≥' : '需≤')
-          + ' ' + d.threshold + (d.unit || '') + '）';
+        label.title = name + '（默认 ' + (d.hint
+          || ((d.op === '≥' ? '需≥' : '需≤') + d.threshold + (d.unit || ''))) + '）';
         label.innerHTML = '<input type="checkbox" class="ind-toggle">'
           + '<span class="ind-name">' + escapeHtml(name) + '</span>'
           + '<span class="ind-op">' + escapeHtml(d.op || '≤') + '</span>'
@@ -1208,6 +1312,7 @@ def render_backtest_html(
           ov[name].enabled = toggle.checked;
           label.classList.toggle('is-off', !toggle.checked);
           render();
+          if (window.AdviceEngine && typeof AdviceEngine.refreshCard === 'function') AdviceEngine.refreshCard();
         }});
         input.addEventListener('input', () => {{
           if (input.value === '' || !input.checkValidity()) return; // 非法阈值不触发重算
@@ -1216,6 +1321,7 @@ def render_backtest_html(
           if (!ov[name]) ov[name] = {{}};
           ov[name].threshold = Math.abs(v - d.threshold) < 1e-9 ? null : v;
           render();
+          if (window.AdviceEngine && typeof AdviceEngine.refreshCard === 'function') AdviceEngine.refreshCard();
         }});
         indicatorPanel.appendChild(label);
       }}

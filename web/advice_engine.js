@@ -51,10 +51,41 @@
     return { price: price, prev: prev, pct: pct, time: time };
   }
 
-  function recomputeCondition(entry, code, live, baseClose) {
+  function trimNum(v) {
+    if (v == null || !isFinite(v)) return '';
+    return String(Math.round(v * 10000) / 10000);
+  }
+
+  // 手工门槛覆盖与回测图共用同一份 override；没有覆盖时保持原有实时重算口径。
+  function recomputeCondition(entry, code, live, baseClose, overrides) {
     var rc = entry.recompute;
-    if (!rc) return entry;
-    var out = Object.assign({}, entry);
+    var ov = overrides && entry && entry.name ? overrides[entry.name] : null;
+    var ovThreshold = ov && ov.threshold != null && isFinite(Number(ov.threshold))
+      ? Number(ov.threshold) : null;
+    var out;
+    if (!rc) {
+      if (!ov) return entry;
+      out = Object.assign({}, entry);
+      if (ovThreshold != null) {
+        var detail = String(entry.detail || '');
+        var m = detail.match(/^([\d.]+)(?:%|倍)?（需([≥≤<>]+)\s*([\d.]+)/);
+        if (m) {
+          var current = parseFloat(m[1]);
+          var op = m[2];
+          out.detail = detail.replace(/(需[≥≤<>]+\s*)[\d.]+/, '$1' + trimNum(ovThreshold));
+          if (op === '≤') out.passed = current <= ovThreshold;
+          else if (op === '<') out.passed = current < ovThreshold;
+          else if (op === '≥') out.passed = current >= ovThreshold;
+          else if (op === '>') out.passed = current > ovThreshold;
+        }
+      }
+      if (ov.enabled === false) {
+        out.passed = true;
+        out.detail = String(out.detail || '') + '（已停用）';
+      }
+      return out;
+    }
+    out = Object.assign({}, entry);
     var kind = rc.kind;
     if (kind === 'trend_aux') return out;
     var high = Number(rc.high);
@@ -71,12 +102,21 @@
     if (kind === 'low') {
       if (!isFinite(low) || low <= 0) return out;
       var above = live / low - 1;
-      // 买入上限口径：近N日低点 × (1 + 动态放宽)。导出端已把上限写入 detail 的解析中，
-      // 这里用 detail 中「买入需≤X」的数值，保证与 Python 口径一致。
-      var ceil = extractCeil(entry.detail);
-      out.passed = ceil != null ? live <= ceil : above <= 0.07;
-      out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
-        '（买入需≤' + fmtPrice(ceil) + extractDerivation(entry.detail) + '）';
+      if (ovThreshold != null) {
+        var lowFactor = 1 + ovThreshold / 100;
+        var lowCeil = low * lowFactor;
+        out.passed = live <= lowCeil;
+        out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
+          '（买入需≤' + fmtPrice(lowCeil) + '，=低点×' + trimNum(lowFactor) +
+          '，较该低点涨幅≤' + trimNum(ovThreshold) + '%）';
+      } else {
+        // 买入上限口径：近N日低点 × (1 + 动态放宽)。导出端已把上限写入 detail 的解析中，
+        // 这里用 detail 中「买入需≤X」的数值，保证与 Python 口径一致。
+        var ceil = extractCeil(entry.detail);
+        out.passed = ceil != null ? live <= ceil : above <= 0.07;
+        out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
+          '（买入需≤' + fmtPrice(ceil) + extractDerivation(entry.detail) + '）';
+      }
     } else if (kind === 'high') {
       if (!isFinite(high) || high <= 0) return out;
       var ceilH = extractCeil(entry.detail);
@@ -84,25 +124,39 @@
       out.detail = '近' + lookback + '日高 ' + fmtPrice(high) +
         '（买入需≤' + fmtPrice(ceilH) + extractDerivation(entry.detail) + '）';
     } else if (kind === 'range') {
-      var ceilR = extractCeil(entry.detail);
-      out.passed = ceilR != null ? live <= ceilR : out.passed;
-      out.detail = '区间 ' + fmtPrice(low) + '–' + fmtPrice(high) +
-        '（买入需≤' + fmtPrice(ceilR) + extractDerivation(entry.detail) + '）';
+      if (ovThreshold != null) {
+        var rangeCeil = low + (high - low) * ovThreshold / 100;
+        out.passed = live <= rangeCeil;
+        out.detail = '区间 ' + fmtPrice(low) + '–' + fmtPrice(high) +
+          '（买入需≤' + fmtPrice(rangeCeil) + '，=区间低+' + trimNum(ovThreshold) + '%×区间跨度）';
+      } else {
+        var ceilR = extractCeil(entry.detail);
+        out.passed = ceilR != null ? live <= ceilR : out.passed;
+        out.detail = '区间 ' + fmtPrice(low) + '–' + fmtPrice(high) +
+          '（买入需≤' + fmtPrice(ceilR) + extractDerivation(entry.detail) + '）';
+      }
     } else if (kind === 'trend') {
       if (!isFinite(high) || high <= 0) return out;
+      if (ovThreshold != null) threshold = ovThreshold / 100;
       var below = 1 - live / high;
       out.passed = below >= threshold;
       // 只回显回撤读数与阈值；收盘价卡片头部已有、高点/买入上限由独立 detail 行展示，
       // 不再在此重复拼接，避免阈值归一错值与买入上限错显。
-      out.detail = pctText(below * 100) + '（需≥' + (threshold * 100).toFixed(0) + '%）';
+      out.detail = pctText(below * 100) + '（需≥' + gatePctText(threshold * 100) + '）';
     } else if (kind === 'trend_ceil') {
       if (!isFinite(high) || high <= 0) return out;
+      var trendOv = overrides && overrides['趋势熔断'];
+      if (trendOv && trendOv.threshold != null && isFinite(Number(trendOv.threshold))) {
+        threshold = Number(trendOv.threshold) / 100;
+      } else if (ovThreshold != null) {
+        threshold = ovThreshold / 100;
+      }
       var ceilT = high * (1 - threshold);
       out.passed = live <= ceilT;
       out.detail = fmtPrice(ceilT) + '（收盘≤此价方可定投）';
     } else if (kind === 'drawdown') {
       if (!isFinite(high) || high <= 0) return out;
-      var ddTh = num(rc.threshold);
+      var ddTh = ovThreshold != null ? ovThreshold / 100 : num(rc.threshold);
       if (ddTh == null) {
         var mPct = String(entry.detail || '').match(/需≥\s*([\d.]+)\s*%/);
         ddTh = mPct ? parseFloat(mPct[1]) / 100 : 0.10;
@@ -127,8 +181,13 @@
         }
       });
       out.passed = true;
+      var ruleAddon = rc.ruleText || '>20%起每多跌10%加1倍（严格大于）';
       out.detail = '当前回撤 ' + (belowAddon * 100).toFixed(1) +
-        '%；>20%起每多跌10%加1倍（严格大于）；当前 ' + multAddon + '倍';
+        '%；' + ruleAddon + '；当前 ' + multAddon + '倍';
+    }
+    if (ov && ov.enabled === false) {
+      out.passed = true;
+      out.detail = String(out.detail || '') + '（已停用）';
     }
     return out;
   }
@@ -301,9 +360,12 @@
     return signalResult('观望');
   }
 
-  function computeCard(code, live) {
+  function computeCard(code, live, overrides) {
     var base = state.basis[code];
     if (!base) return null;
+    if (overrides == null && typeof window.getIndicatorOverrides === 'function') {
+      overrides = window.getIndicatorOverrides(code);
+    }
     var baseClose = Number(base.baseClose);
     var pct = live.pct;
     if (pct == null && isFinite(baseClose) && baseClose > 0) pct = live.price / baseClose - 1;
@@ -314,7 +376,7 @@
 
     var allConditions = (base.conditions || []).concat(base.buyConditions || []);
     var conditions = allConditions.map(function (c) {
-      return recomputeCondition(c, code, live.price, baseClose);
+      return recomputeCondition(c, code, live.price, baseClose, overrides);
     });
     var decided = decideSignal(base, conditions, live.price);
     var isBuy = decided.signal === '买入';
@@ -393,6 +455,32 @@
     return (s && s.value) ? s.value : Object.keys(state.basis)[0];
   }
 
+  function readOverrides(code) {
+    return typeof window.getIndicatorOverrides === 'function'
+      ? window.getIndicatorOverrides(code) : null;
+  }
+
+  function hasManualOverrides(ov) {
+    if (!ov) return false;
+    for (var name in ov) {
+      if (!Object.prototype.hasOwnProperty.call(ov, name)) continue;
+      var item = ov[name] || {};
+      if (item.enabled === false) return true;
+      if (item.threshold != null && isFinite(Number(item.threshold))) return true;
+    }
+    return false;
+  }
+
+  function applyBaseSignal(card, code) {
+    var base = state.basis[code];
+    if (card && base) {
+      card.signal = base.signal;
+      card.signalClass = base.signalClass;
+      card.reason = base.reason;
+    }
+    return card;
+  }
+
   function refresh() {
     var code = currentCode();
     var base = state.basis[code];
@@ -401,14 +489,14 @@
     function fallback() {
       setLiveLine('行情暂不可用，展示最近收盘基准');
       var close = num(base.baseClose);
+      var ov = readOverrides(code);
       var card;
       if (close != null && close > 0) {
-        card = computeCard(code, { price: close, pct: 0 });
-        if (card) {
-          card.signal = base.signal;
-          card.signalClass = base.signalClass;
-          card.reason = base.reason;
-        }
+        var quote = { price: close, pct: 0 };
+        state.lastLive = { code: code, quote: quote, fallback: true };
+        card = computeCard(code, quote, ov);
+        // 无手工覆盖时沿用基准结论；手工调整后必须展示重算后的结论。
+        if (!hasManualOverrides(ov)) applyBaseSignal(card, code);
       } else {
         card = {
           code: code, name: base.name, title: base.title,
@@ -426,9 +514,21 @@
       if (!raw) { fallback(); return; }
       var q = parseTencentLine(raw);
       if (!q) { fallback(); return; }
+      state.lastLive = { code: code, quote: q };
       setLiveLine('盘中 ' + fmtPrice(q.price) + '（' + (q.pct != null ? (q.pct * 100).toFixed(2) + '%' : '—') + '）' + (q.time ? ' · ' + q.time : ''));
-      renderCard(computeCard(code, q));
+      renderCard(computeCard(code, q, readOverrides(code)));
     });
+  }
+
+  // 手工调整买入门槛后立即用最近一笔盘中报价重算卡片，不等下一次行情轮询。
+  function refreshCard() {
+    if (!state.lastLive) return;
+    var code = currentCode();
+    if (state.lastLive.code !== code) return;
+    var ov = readOverrides(code);
+    var card = computeCard(code, state.lastLive.quote, ov);
+    if (state.lastLive.fallback && !hasManualOverrides(ov)) applyBaseSignal(card, code);
+    if (card) renderCard(card);
   }
 
   function loadDb() {
@@ -445,6 +545,7 @@
   window.AdviceEngine = {
     load: loadDb,
     refresh: refresh,
+    refreshCard: refreshCard,
     parseTencentLine: parseTencentLine,
     computeCard: computeCard,
     getCurrentCard: function () {

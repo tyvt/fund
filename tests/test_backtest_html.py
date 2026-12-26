@@ -179,6 +179,7 @@ def test_export_hidden_buy_conditions_with_recompute_meta():
             [0.9, 9.0], [0.8, 8.0], [0.7, 7.0], [0.6, 6.0],
             [0.5, 5.0], [0.4, 4.0], [0.3, 3.0], [0.2, 2.0],
         ],
+        "ruleText": ">20%起每多跌10%加1倍（严格大于）",
     }
 
 
@@ -1330,3 +1331,295 @@ def test_render_backtest_html_includes_stats_tips():
     assert "buildStatsHtml(stats)" in html
     assert "statsEl.textContent" not in html
 
+
+def test_parse_indicator_metric_variants():
+    from backtest_html import _parse_indicator_metric
+
+    assert _parse_indicator_metric("PEG", "1.70（需≤1.7，增速 16.6%）") == {
+        "k": "compare", "v": 1.7, "t": 1.7, "o": "≤", "u": "", "l": None, "h": None, "c": None,
+    }
+    assert _parse_indicator_metric("绝对PE", "90.7倍（需≤44倍）") == {
+        "k": "compare", "v": 90.7, "t": 44.0, "o": "≤", "u": "倍", "l": None, "h": None, "c": None,
+    }
+    assert _parse_indicator_metric("股债利差分位", "66.7%（需≥30%）") == {
+        "k": "compare", "v": 66.7, "t": 30.0, "o": "≥", "u": "%", "l": None, "h": None, "c": None,
+    }
+    assert _parse_indicator_metric("近30日低点涨幅",
+        "收盘 1,377.30（近30日低 1,349.78，买入需≤1,592.74，=低点×1.18，较该低点涨幅≤18%）") == {
+        "k": "low_pct", "v": None, "t": 18.0, "o": "≤", "u": "%",
+        "l": 1349.78, "h": None, "c": 1377.30,
+    }
+    assert _parse_indicator_metric("近1年价格区间",
+        "收盘 3,000.00（区间 2,000.00–4,000.00，买入需≤3,100.00，=区间低+55%×区间跨度）") == {
+        "k": "range_pct", "v": None, "t": 55.0, "o": "≤", "u": "%",
+        "l": 2000.0, "h": 4000.0, "c": 3000.0,
+    }
+    assert _parse_indicator_metric("近1年高点回撤",
+        "收盘 3,400.00（近1年高 4,000.00，买入需≤3,440.00，距该高点回撤≥14%）") == {
+        "k": "high_dd", "v": None, "t": 14.0, "o": "≥", "u": "%",
+        "l": None, "h": 4000.0, "c": 3400.0,
+    }
+    assert _parse_indicator_metric("买入上限", "收盘 5,000.00（买入需≤5,000.00）") is None
+    assert _parse_indicator_metric("路径A", "触发：20日收益 ≥ 5%，买入需≤100") is None
+    assert _parse_indicator_metric("回撤加码", "当前 2 倍") is None
+
+
+def test_render_backtest_html_includes_indicator_controls_and_compare():
+    frame = _daily_frame([100.0, 98.0, 95.0])
+    html = render_backtest_html(
+        "测试",
+        [{"code": "000001", "name": "测试指数", "table": frame}],
+    )
+    assert "<!-- INDICATOR_ENGINE_START -->" in html
+    assert "<!-- INDICATOR_ENGINE_END -->" in html
+    assert 'id="indicatorPanel"' in html
+    assert 'id="indexCards"' in html
+    assert "removedPoints" in html and "addedPoints" in html
+    assert "compareSeries" in html
+    assert "IndicatorEngine.recomputeBuys" in html
+    assert "overflow-x: auto" not in html
+    assert '<script src=' not in html
+    assert '<link rel="stylesheet"' not in html
+
+
+def test_save_result_always_writes_html(monkeypatch, tmp_path):
+    import backtest_html
+    import backtest_trade_signals
+
+    monkeypatch.setattr(backtest_trade_signals, "BACKTEST_DIR", tmp_path)
+    calls = []
+
+    def fake_save(path, title, daily_tables, **kwargs):
+        calls.append(path)
+        pathlib.Path(path).write_text("<html></html>", encoding="utf-8")
+        return str(path)
+
+    monkeypatch.setattr(backtest_html, "save_backtest_html", fake_save)
+    daily_tables = [
+        {"code": "000922", "name": "中证红利", "table": _daily_frame([100.0])}
+    ]
+    md_path, html_path = backtest_trade_signals.save_result(
+        "# 回测", filename="result.md", daily_tables=daily_tables, title="测试"
+    )
+    assert md_path == tmp_path / "result.md"
+    assert calls == [tmp_path / "result.html"]
+    assert html_path == str(tmp_path / "result.html")
+
+
+def test_panel_indicators_follow_basis_order_and_roles():
+    """面板清单与卡片 conditions 同序；core 可调，meta 原样只读，重名去重。"""
+    from backtest_html import _panel_indicators_from_basis
+
+    basis = {"conditions": [
+        {"name": "自身PE分位", "detail": "5.8%（需≤32%）"},
+        {"name": "近1年价格区间",
+         "detail": "收盘 4,338.95（区间 4,338.95–7,056.28，买入需≤5,833.48，=区间低+55%×区间跨度）"},
+        {"name": "回撤加码", "detail": "当前回撤 38.5%；>20%起每多跌10%加1倍（严格大于）；当前 3倍",
+         "show_if_buy": False},
+        {"name": "自身PB分位", "detail": "14.8%（需≤20%）"},
+        {"name": "自身PB分位", "detail": "重复项应忽略"},
+    ], "buyConditions": [
+        {"name": "自身PE分位", "detail": "重复项应忽略"},
+        {"name": "成交额缩量比", "detail": "0.84（需≤1）"},
+    ]}
+    items = _panel_indicators_from_basis(basis)
+    assert [x["name"] for x in items] == ["自身PE分位", "近1年价格区间", "回撤加码", "自身PB分位", "成交额缩量比"]
+    assert [x["role"] for x in items] == ["gate", "gate", "info", "gate", "gate"]
+    pe, yr, addon, pb, vol = items
+    assert pe == {
+        "id": "pe_pct_self", "name": "自身PE分位", "role": "gate", "kind": "compare",
+        "op": "≤", "threshold": 32.0, "unit": "%", "hint": "需≤32%",
+        "detail": "5.8%（需≤32%）", "tip": pe["tip"],
+    }
+    assert yr["kind"] == "range_pct" and yr["threshold"] == 55.0
+    assert yr["op"] == "≤" and yr["unit"] == "%" and yr["hint"] == "需≤55%"
+    assert addon["detail"].startswith("当前回撤 38.5%；") and "threshold" not in addon
+    assert pb["threshold"] == 20.0 and pb["hint"] == "需≤20%"
+    assert vol["threshold"] == 1.0 and vol["unit"] == "" and vol["hint"] == "需≤1"
+
+
+@pytest.mark.parametrize("name,detail,kind,threshold,op,unit", [
+    ("股债利差分位", "17.3%（需≥30%）", "compare", 30.0, "≥", "%"),
+    ("PE分位", "96.2%（需≤80%）", "compare", 80.0, "≤", "%"),
+    ("PB分位", "90.1%（需≤60%）", "compare", 60.0, "≤", "%"),
+    ("近252日回撤", "2.0%（需≥10%）", "compare", 10.0, "≥", "%"),
+    ("近120日低点涨幅",
+     "收盘 1,234.62（近120日低1,151.28，买入需≤1,427.59，=低点×1.24，较该低点涨幅≤24%）",
+     "low_pct", 24.0, "≤", "%"),
+    ("PE分位(周频)", "14.3（需≤60）", "compare", 60.0, "≤", ""),
+    ("PB分位(周频)", "90.5（需≤15）", "compare", 15.0, "≤", ""),
+    ("绝对PE", "30.72倍（需≤44倍）", "compare", 44.0, "≤", "倍"),
+    ("自身PE分位", "5.8%（需≤32%）", "compare", 32.0, "≤", "%"),
+    ("近1年价格区间",
+     "收盘 4,338.95（区间 4,338.95–7,056.28，买入需≤5,833.48，=区间低+55%×区间跨度）",
+     "range_pct", 55.0, "≤", "%"),
+    ("自身PB分位", "14.8%（需≤20%）", "compare", 20.0, "≤", "%"),
+    ("绝对PE", "24.0倍（需≤40倍）", "compare", 40.0, "≤", "倍"),
+    ("绝对PB", "1.87倍（需≤2倍）", "compare", 2.0, "≤", "倍"),
+    ("成交额缩量比", "0.84（需≤1）", "compare", 1.0, "≤", ""),
+    ("PEG(近5年增速)", "1.49（需≤1.6，增速 16.6%）", "compare", 1.6, "≤", ""),
+    ("近30日低点涨幅",
+     "收盘 2,189.33（近30日低2183.58，买入需≤2,576.63，=低点×1.18，较该低点涨幅≤18%）",
+     "low_pct", 18.0, "≤", "%"),
+    ("PB分位(周频)", "19.0（需≤28）", "compare", 28.0, "≤", ""),
+    ("趋势熔断", "10.3%（需≥5%）", "compare", 5.0, "≥", "%"),
+    ("趋势熔断", "4.96%（需≥5%）", "compare", 5.0, "≥", "%"),
+])
+def test_panel_indicators_all_real_core_formats_are_gates(name, detail, kind, threshold, op, unit):
+    """当前 7 指数 basis 的 19 条 core 行全部可调，不降级。"""
+    from backtest_html import _panel_indicators_from_basis
+
+    items = _panel_indicators_from_basis({"conditions": [{"name": name, "detail": detail}]})
+    assert len(items) == 1
+    item = items[0]
+    assert item["role"] == "gate" and not item.get("degraded")
+    assert (item["kind"], item["threshold"], item["op"], item["unit"]) == (kind, threshold, op, unit)
+    assert item["hint"] == f"需{op}{threshold:g}{unit}"
+    assert item["detail"] == detail
+
+
+def test_panel_indicators_info_sell_degrade_and_bad_input(capsys):
+    from backtest_html import _panel_indicators_from_basis
+
+    items = _panel_indicators_from_basis({"conditions": [
+        {"name": "买入上限", "detail": "29,663.46（收盘≤此价方可定投）"},
+        {"name": "移动止盈", "detail": "卖出侧指标不应出现在买入面板"},
+        {"name": "某未知新指标", "detail": "未知读数"},
+        {"name": "绝对PE", "detail": "暂不可用"},
+        None,
+        {"name": ""},
+    ]})
+    assert [x["name"] for x in items] == ["买入上限", "某未知新指标", "绝对PE"]
+    assert all(x["role"] == "info" for x in items)
+    assert items[0]["id"] == "buy_ceil" and items[0]["detail"].startswith("29,663.46")
+    assert items[1]["id"] is None and items[1]["detail"] == "未知读数"
+    assert items[2].get("degraded") is True and items[2]["detail"] == "暂不可用"
+    captured = capsys.readouterr()
+    assert "指标清单降级为只读：绝对PE" in (captured.out + captured.err)
+    assert _panel_indicators_from_basis(None) == []
+    assert _panel_indicators_from_basis({}) == []
+    assert _panel_indicators_from_basis({"conditions": "bad"}) == []
+
+
+def test_build_inline_payload_attaches_panel_indicators(monkeypatch):
+    import export_advice_sqlite as eas
+
+    basis = {
+        "399330": {"conditions": [
+            {"name": "自身PE分位", "detail": "5.8%（需≤32%）"},
+            {"name": "回撤加码", "detail": "当前回撤 38.5%；>20%起每多跌10%加1倍（严格大于）；当前 3倍"},
+        ]},
+        "BROKEN": None,
+    }
+    monkeypatch.setattr(eas, "_build_payload", lambda sections=None: (basis, {"demo": True}))
+    payload = eas.build_inline_payload()
+    assert payload["config"] == {"demo": True}
+    assert [x["name"] for x in payload["basis"]["399330"]["panelIndicators"]] == ["自身PE分位", "回撤加码"]
+    assert [x["role"] for x in payload["basis"]["399330"]["panelIndicators"]] == ["gate", "info"]
+    assert payload["basis"]["BROKEN"] is None
+
+
+def test_advice_engine_addon_rule_text_comes_from_basis(tmp_path):
+    """回撤加码规则文案由 basis.recompute.ruleText 下发，前端只做缺失兜底。"""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    payload = _live_decision_fixture()
+    rows = payload["basis"]["399006"]["conditions"]
+    addon = next(c for c in rows if c["name"] == "回撤加码")
+    custom = ">20%起每多跌10%加1倍（严格大于）｜口径来自后端"
+    addon["recompute"]["ruleText"] = custom
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    harness = tmp_path / "harness.cjs"
+    harness.write_text(
+        "var fs=require('fs');\n"
+        "var p=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));\n"
+        "global.window={}; global.document={readyState:'complete',"
+        "getElementById:function(){return null;},addEventListener:function(){},"
+        "body:{appendChild:function(){}}};\n"
+        "eval(fs.readFileSync(process.argv[3],'utf8'));\n"
+        "window.AdviceEngine._state.basis=p.basis; window.AdviceEngine._state.config=p.config;\n"
+        "var card=window.AdviceEngine.computeCard('399006',{price:p.quotes['399006'].live,pct:0});\n"
+        "var row=card.conditions.filter(function(c){return c.name==='回撤加码';})[0];\n"
+        "console.log(JSON.stringify(row.detail));\n",
+        encoding="utf-8",
+    )
+    node_env = dict(os.environ)
+    node_env.pop("NODE_OPTIONS", None)
+    proc = subprocess.run(
+        ["node", str(harness), str(payload_path), str(root / "web" / "advice_engine.js")],
+        capture_output=True, text=True, encoding="utf-8", check=True, env=node_env,
+    )
+    detail = json.loads(proc.stdout)
+    assert detail.startswith("当前回撤 ") and detail.endswith(f"；{custom}；当前 4倍")
+
+
+def test_advice_engine_manual_overrides_update_card_text_and_signal(tmp_path):
+    """面板改阈值或停用门槛后，建议卡必须用同一份 override 重算文字与信号。"""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    payload = _live_decision_fixture()
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    harness = tmp_path / "harness.cjs"
+    harness.write_text(
+        "var fs=require('fs');\n"
+        "var p=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));\n"
+        "global.window={}; global.document={readyState:'complete',"
+        "getElementById:function(){return null;},addEventListener:function(){},"
+        "body:{appendChild:function(){}}};\n"
+        "eval(fs.readFileSync(process.argv[3],'utf8'));\n"
+        "window.AdviceEngine._state.basis=p.basis; window.AdviceEngine._state.config=p.config;\n"
+        "function pick(code,price,ov,name){\n"
+        "  var card=window.AdviceEngine.computeCard(code,{price:price,pct:0},ov);\n"
+        "  var row=card.conditions.filter(function(c){return c.name===name;})[0];\n"
+        "  return {signal:card.signal,passed:row.passed,detail:row.detail,"
+        "names:card.conditions.map(function(c){return c.name;})};\n"
+        "}\n"
+        "var out={};\n"
+        "out.static=pick('H30269',11279.21,{'PE 分位':{threshold:95}},'PE 分位');\n"
+        "out.off=pick('H30269',11279.21,{'PE 分位':{enabled:false}},'PE 分位');\n"
+        "out.low=pick('000688',1280.35,{'近120日低点':{threshold:5}},'近120日低点');\n"
+        "out.range=pick('000688',1280.35,{'近1年价格区间':{threshold:50}},'近1年价格区间');\n"
+        "out.dd=pick('H30269',11279.21,{'价格回撤':{threshold:2}},'价格回撤');\n"
+        "out.trend=pick('NDX',30000,{'趋势熔断':{threshold:12}},'趋势熔断');\n"
+        "out.ceil=pick('NDX',30000,{'趋势熔断':{threshold:12}},'买入上限');\n"
+        "out.trendOff=pick('NDX',30000,{'趋势熔断':{enabled:false}},'趋势熔断');\n"
+        "out.fail=pick('399006',2284.842,{'PEG(近5年增速)':{threshold:1}},'PEG(近5年增速)');\n"
+        "out.pass=pick('399006',2284.842,{'PEG(近5年增速)':{threshold:1.6}},'PEG(近5年增速)');\n"
+        "out.offPass=pick('399006',2284.842,{'PEG(近5年增速)':{enabled:false}},'PEG(近5年增速)');\n"
+        "out.def=pick('000688',1280.35,{},'近120日低点');\n"
+        "out.reset=pick('000688',1280.35,{'近120日低点':{threshold:null}},'近120日低点');\n"
+        "window.getIndicatorOverrides=function(code){return code==='000688'?{'近120日低点':{threshold:20}}:null;};\n"
+        "out.auto=pick('000688',1280.35,undefined,'近120日低点');\n"
+        "console.log(JSON.stringify(out));\n",
+        encoding="utf-8",
+    )
+    node_env = dict(os.environ)
+    node_env.pop("NODE_OPTIONS", None)
+    proc = subprocess.run(
+        ["node", str(harness), str(payload_path), str(root / "web" / "advice_engine.js")],
+        capture_output=True, text=True, encoding="utf-8", check=True, env=node_env,
+    )
+    got = json.loads(proc.stdout)
+    assert got["static"]["detail"] == "93.7%（需≤95%）" and got["static"]["passed"] is True
+    assert got["off"]["detail"] == "93.7%（需≤60%）（已停用）" and got["off"]["passed"] is True
+    assert got["low"]["detail"] == "近120日低 1,151.28（买入需≤1,208.84，=低点×1.05，较该低点涨幅≤5%）"
+    assert got["low"]["passed"] is False
+    assert got["range"]["detail"] == "区间 1,151.28–2,207.86（买入需≤1,679.57，=区间低+50%×区间跨度）"
+    assert got["range"]["passed"] is True
+    assert got["dd"]["detail"] == "2.9%（需≥2%）" and got["dd"]["passed"] is True
+    assert got["trend"]["detail"] == "3.9%（需≥12%）" and got["trend"]["passed"] is False
+    assert got["trend"]["signal"] == "观望"
+    assert got["ceil"]["detail"] == "27,477.54（收盘≤此价方可定投）"
+    assert got["ceil"]["passed"] is False
+    assert got["trendOff"]["passed"] is True and got["trendOff"]["signal"] == "买入"
+    assert got["trendOff"]["detail"].endswith("（需≥5%）（已停用）")
+    assert got["fail"]["detail"] == "1.55（需≤1，增速 16.6%）" and got["fail"]["passed"] is False
+    assert got["fail"]["signal"] == "观望"
+    assert got["pass"]["detail"] == "1.55（需≤1.6，增速 16.6%）" and got["pass"]["passed"] is True
+    assert got["pass"]["signal"] == "买入"
+    assert got["offPass"]["passed"] is True and got["offPass"]["signal"] == "买入"
+    assert got["offPass"]["detail"].endswith("（已停用）")
+    assert got["reset"] == got["def"]
+    assert got["auto"]["detail"].startswith("近120日低 1,151.28（买入需≤1,381.54，=低点×1.2，")
+    assert got["auto"]["passed"] is True
+    assert got["auto"]["names"] == got["def"]["names"]
