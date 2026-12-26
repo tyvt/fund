@@ -23,6 +23,13 @@ DAILY_ADVICE_START = "<!--DAILY_ADVICE_START-->"
 DAILY_ADVICE_END = "<!--DAILY_ADVICE_END-->"
 ADVICE_ENGINE_START = "<!--ADVICE_ENGINE_START-->"
 ADVICE_ENGINE_END = "<!--ADVICE_ENGINE_END-->"
+INDICATOR_ENGINE_START = "<!-- INDICATOR_ENGINE_START -->"
+INDICATOR_ENGINE_END = "<!-- INDICATOR_ENGINE_END -->"
+
+
+def _render_indicator_engine_block() -> str:
+    js = (Path(__file__).parent / "web" / "indicator_engine.js").read_text(encoding="utf-8")
+    return f"{INDICATOR_ENGINE_START}\n<script>{js}</script>\n{INDICATOR_ENGINE_END}"
 
 
 def _render_advice_engine_block() -> str:
@@ -480,6 +487,86 @@ def append_sell_dates_column(table: pd.DataFrame, sell_dates: list) -> pd.DataFr
     return out
 
 
+_NUM = r"([0-9][0-9,]*(?:\.[0-9]+)?)"
+_NUM_NC = r"(?:[0-9][0-9,]*(?:\.[0-9]+)?)"
+
+
+def _to_float(text):
+    if text is None:
+        return None
+    try:
+        return float(str(text).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_indicator_metric(name: str, detail: str) -> dict | None:
+    """把逐日 cond_json 的 detail 解析为前端可调阈值结构（紧凑键名以控制 HTML 体积）。
+
+    返回 None 表示该行不是可调买门（信息行、卖出判据行或无法解析）。
+    """
+    import re
+
+    name = str(name or "")
+    detail = str(detail or "")
+    if name == "买入上限":
+        return None  # 由「趋势熔断」联动的派生价格别名
+    if "触发：" in detail or "本卖点走" in detail or "已满足路径" in detail:
+        return None
+    if not re.search(r"需≤|需≥|买入需≤|收盘≤此价|需<|需>", detail):
+        return None
+
+    close = None
+    mc = re.search(r"收盘\s*" + _NUM, detail)
+    if mc:
+        close = _to_float(mc.group(1))
+
+    # 价格型派生门：低点涨幅 / 区间位置 / 高点回撤
+    m_low = re.search(r"较该低点涨幅≤\s*([0-9.]+)\s*%", detail)
+    if m_low and "买入需≤" in detail:
+        low_m = re.search(r"低\s*" + _NUM, detail)
+        low = _to_float(low_m.group(1)) if low_m else None
+        th = _to_float(m_low.group(1))
+        if low is not None and th is not None:
+            return {"k": "low_pct", "v": None, "t": th, "o": "≤", "u": "%", "l": low, "h": None, "c": close}
+
+    m_range = re.search(r"=区间低\+([0-9.]+)%×区间跨度", detail)
+    if m_range and "买入需≤" in detail:
+        mr = re.search(r"区间\s*" + _NUM + r"\s*[–-]\s*" + _NUM, detail)
+        low = _to_float(mr.group(1)) if mr else None
+        high = _to_float(mr.group(2)) if mr else None
+        th = _to_float(m_range.group(1))
+        if low is not None and high is not None and th is not None:
+            return {"k": "range_pct", "v": None, "t": th, "o": "≤", "u": "%", "l": low, "h": high, "c": close}
+
+    m_dd = re.search(r"距该高点回撤≥\s*([0-9.]+)\s*%", detail)
+    if m_dd and "买入需≤" in detail:
+        mh = re.search(r"高\s*" + _NUM, detail)
+        high = _to_float(mh.group(1)) if mh else None
+        th = _to_float(m_dd.group(1))
+        if high is not None and th is not None:
+            return {"k": "high_dd", "v": None, "t": th, "o": "≥", "u": "%", "l": None, "h": high, "c": close}
+
+    m_buy_ceil = re.search(r"买入需≤\s*" + _NUM, detail)
+    if m_buy_ceil:
+        th = _to_float(m_buy_ceil.group(1))
+        if th is not None:
+            return {"k": "compare", "v": close, "t": th, "o": "≤", "u": "点", "l": None, "h": None, "c": close}
+
+    # 读数（需≤/≥阈值），如 17.3%（需≥30%）、90.7倍（需≤44倍）、3.78（需≤1.7，增速 16.6%）
+    m_gate = re.search(r"需\s*(≤|≥|<|>)\s*" + _NUM + r"\s*(%|倍)?", detail)
+    if not m_gate:
+        return None
+    reading = re.match(r"\s*(" + _NUM_NC + r")\s*(%|倍)?", detail)
+    value = _to_float(reading.group(1)) if reading else None
+    unit = m_gate.group(3) or (reading.group(2) if reading else "") or ""
+    th = _to_float(m_gate.group(2))
+    if th is None:
+        return None
+    op = "≥" if m_gate.group(1) in ("≥", ">") else "≤"
+    return {"k": "compare", "v": value, "t": th, "o": op, "u": unit, "l": None, "h": None, "c": close}
+
+
 def _table_to_series(table: pd.DataFrame) -> dict:
     """将逐日表转为图表序列。"""
     if table is None or table.empty:
@@ -513,7 +600,19 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             raw = row.get("cond_json")
             if raw:
                 try:
-                    cond_by_date[d] = json.loads(raw)
+                    cond_rows = json.loads(raw)
+                    if isinstance(cond_rows, list):
+                        enriched = []
+                        for cr in cond_rows:
+                            if isinstance(cr, dict):
+                                cr = dict(cr)
+                                metric = _parse_indicator_metric(cr.get("name"), cr.get("detail"))
+                                if metric:
+                                    cr["metric"] = metric
+                            enriched.append(cr)
+                        cond_by_date[d] = enriched
+                    else:
+                        cond_by_date[d] = cond_rows
                 except (TypeError, ValueError):
                     pass
         close_val = row.get("close")
@@ -918,11 +1017,19 @@ def render_backtest_html(
     stats_tips_json = json.dumps(STATS_TIPS, ensure_ascii=False).replace("</", "<\\/")
     advice_block = render_daily_advice_block(daily_sections)
     advice_engine_block = _render_advice_engine_block()
+    indicator_engine_block = _render_indicator_engine_block()
     chart_canvas_js = (Path(__file__).parent / "web" / "chart_canvas.js").read_text(encoding="utf-8")
     page_title = title
     page_subtitle = subtitle or "买入标准：当前 config 阈值"
     options_html = "\n".join(
         f'<option value="{escape(c)}">{escape(payload[c]["name"])} ({escape(c)})</option>'
+        for c in codes
+    )
+    cards_html = "\n".join(
+        f'<div class="index-card" data-code="{escape(c)}" title="点击设为当前指数；勾选加入多指数对比">'
+        f'<div class="idx-top"><input type="checkbox" class="idx-compare" data-code="{escape(c)}">'
+        f'<span class="idx-name">{escape(payload[c]["name"])}</span></div>'
+        f'<div class="idx-meta">{escape(c)} · 买点 0</div></div>'
         for c in codes
     )
 
@@ -960,13 +1067,45 @@ def render_backtest_html(
     .stats-text {{ text-align: center; font-size: 0.8rem; color: #888; margin: 4px 0 0; }}
     .stats-sample {{ text-align: center; font-size: 0.72rem; color: #aaa; margin: 0 0 8px; }}
     .legend-hint {{ font-size: 0.8rem; color: #888; margin-top: 8px; }}
+    .index-cards {{ display: flex; flex-wrap: nowrap; overflow: visible; gap: 8px; margin-bottom: 12px; }}
+    .index-card {{ flex: 1 1 0; min-width: 0; background: #fff; border: 1px solid #e6e8eb;
+      border-radius: 8px; padding: 8px 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06);
+      font-size: 0.82rem; cursor: pointer; }}
+    .index-card.active {{ border-color: #1677ff; box-shadow: 0 0 0 1px #1677ff inset; }}
+    .index-card .idx-top {{ display: flex; align-items: center; gap: 6px; }}
+    .index-card .idx-compare {{ width: 15px; height: 15px; margin: 0; cursor: pointer;
+      accent-color: #1677ff; flex: 0 0 auto; }}
+    .index-card .idx-name {{ font-weight: 600; white-space: nowrap; overflow: hidden;
+      text-overflow: ellipsis; }}
+    .index-card .idx-meta {{ color: #888; font-size: 0.74rem; margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .cards-hint {{ font-size: 0.78rem; color: #888; margin: 0 0 6px; }}
+    .indicator-panel {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      background: #fff; padding: 10px 14px; border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 8px; }}
+    .indicator-panel .ind-head {{ font-size: 0.85rem; font-weight: 600; color: #333;
+      margin-right: 4px; }}
+    .ind-item {{ display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem;
+      color: #444; border: 1px solid #e6e8eb; border-radius: 6px; padding: 4px 8px;
+      background: #fafbfc; white-space: nowrap; }}
+    .ind-item.is-off {{ opacity: 0.55; }}
+    .ind-item .ind-name {{ max-width: 180px; overflow: hidden; text-overflow: ellipsis; }}
+    .ind-item input[type=number] {{ width: 68px; padding: 3px 5px; border: 1px solid #ccc;
+      border-radius: 4px; font-size: 0.8rem; }}
+    .ind-item input[type=number]:invalid {{ border-color: #ff4d4f; }}
+    #indicatorNotice {{ font-size: 0.78rem; color: #d46b08; margin: 0 0 8px; }}
     {_DAILY_ADVICE_CSS}
   </style>
 </head>
 <body>
   {advice_block}
   {advice_engine_block}
+  {indicator_engine_block}
   <script>{chart_canvas_js}</script>
+  <p class="cards-hint">勾选卡片复选框可同时对比多个指数（≥2 个自动合并归一化曲线）；点击卡片切换当前指数。</p>
+  <div id="indexCards" class="index-cards">{cards_html}</div>
+  <div id="indicatorPanel" class="indicator-panel"><span class="ind-head">买入门槛控制</span></div>
+  <p id="indicatorNotice"></p>
   <div class="toolbar">
     <label>指数
       <select id="indexSelect">{options_html}</select>
@@ -990,7 +1129,7 @@ def render_backtest_html(
   <div id="statsText" class="stats-text"></div>
   <div id="statsSample" class="stats-sample"></div>
   <div id="chart"></div>
-  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；红点：卖出信号（如有）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
+  <p class="legend-hint">蓝线：收盘价；绿点：买入信号；空心绿圈：相对默认减少的买点；蓝点：新增的买点；红点：卖出信号（如有）。勾选多个指数卡片可合并归一化对比（含各指数买卖点，随指标调整实时更新）。横轴为日；滚轮缩放、按住拖拽平移，或使用日期筛选。</p>
   <script>
     const ALL_DATA = {data_json};
     const ADVICE_BY_DATE = {advice_by_date_json};
@@ -1009,9 +1148,147 @@ def render_backtest_html(
     const periodSelect = document.getElementById('periodSelect');
     const startInput = document.getElementById('startDate');
     const endInput = document.getElementById('endDate');
+    const indicatorPanel = document.getElementById('indicatorPanel');
+    const indicatorNotice = document.getElementById('indicatorNotice');
+    const indexCardsEl = document.getElementById('indexCards');
+    const INDICATOR_STATE = {{}};
+    const COMPARE_SELECTED = new Set([DEFAULT_CODE]);
+    const COMPARE_COLORS = ['#1677ff', '#fa8c16', '#52c41a', '#9254de', '#eb2f96', '#13c2c2', '#fadb14'];
+    let LAST_DIFF = {{ removed: [], added: [], mismatch: false }};
 
     indexSelect.value = DEFAULT_CODE;
     periodSelect.value = DEFAULT_PERIOD;
+
+    function getOverrideMap(code) {{
+      if (!INDICATOR_STATE[code]) INDICATOR_STATE[code] = {{}};
+      return INDICATOR_STATE[code];
+    }}
+
+    function baseBuyAmount(series) {{
+      if (!series || !Array.isArray(series.buy_amounts)) return 0;
+      for (let i = 0; i < series.buy_amounts.length; i++) {{
+        if (series.buy_amounts[i] > 0) return series.buy_amounts[i];
+      }}
+      return 0;
+    }}
+
+    function buildIndicatorControls() {{
+      const code = indexSelect.value;
+      const series = ALL_DATA[code];
+      if (!series || !indicatorPanel) return;
+      const defs = window.IndicatorEngine ? IndicatorEngine.collectIndicatorDefs(series) : {{}};
+      const ov = getOverrideMap(code);
+      indicatorPanel.innerHTML = '<span class="ind-head">买入门槛控制 · '
+        + escapeHtml(series.name || code) + '</span>';
+      const names = Object.keys(defs).sort();
+      if (!names.length) {{
+        indicatorPanel.innerHTML += '<span class="ind-item">该指数暂无可调买门</span>';
+        return;
+      }}
+      for (const name of names) {{
+        const d = defs[name];
+        const cur = ov[name] || {{}};
+        const enabled = cur.enabled !== false;
+        const th = cur.threshold != null ? cur.threshold : d.threshold;
+        const label = document.createElement('label');
+        label.className = 'ind-item' + (enabled ? '' : ' is-off');
+        label.title = name + '（默认 ' + (d.op === '≥' ? '需≥' : '需≤')
+          + ' ' + d.threshold + (d.unit || '') + '）';
+        label.innerHTML = '<input type="checkbox" class="ind-toggle">'
+          + '<span class="ind-name">' + escapeHtml(name) + '</span>'
+          + '<span class="ind-op">' + escapeHtml(d.op || '≤') + '</span>'
+          + '<input type="number" class="ind-th" step="any" required>'
+          + '<span class="ind-unit">' + escapeHtml(d.unit || '') + '</span>';
+        const toggle = label.querySelector('.ind-toggle');
+        const input = label.querySelector('.ind-th');
+        toggle.checked = enabled;
+        input.value = th;
+        toggle.addEventListener('change', () => {{
+          if (!ov[name]) ov[name] = {{}};
+          ov[name].enabled = toggle.checked;
+          label.classList.toggle('is-off', !toggle.checked);
+          render();
+        }});
+        input.addEventListener('input', () => {{
+          if (input.value === '' || !input.checkValidity()) return; // 非法阈值不触发重算
+          const v = Number(input.value);
+          if (!isFinite(v)) return;
+          if (!ov[name]) ov[name] = {{}};
+          ov[name].threshold = Math.abs(v - d.threshold) < 1e-9 ? null : v;
+          render();
+        }});
+        indicatorPanel.appendChild(label);
+      }}
+    }}
+
+    function syncIndexCards() {{
+      if (!indexCardsEl) return;
+      const main = indexSelect.value;
+      indexCardsEl.querySelectorAll('.index-card').forEach((card) => {{
+        const c = card.dataset.code;
+        card.classList.toggle('active', c === main);
+        const cb = card.querySelector('.idx-compare');
+        if (cb) cb.checked = COMPARE_SELECTED.has(c);
+        const s = ALL_DATA[c];
+        const buys = s && Array.isArray(s.buys) ? s.buys.filter(Boolean).length : 0;
+        const meta = card.querySelector('.idx-meta');
+        if (meta) meta.textContent = c + ' · 买点 ' + buys;
+      }});
+    }}
+
+    function buildCompareChart(start, end) {{
+      const codes = Array.from(COMPARE_SELECTED).filter((c) => ALL_DATA[c]);
+      if (codes.length < 2) return null;
+      const entries = codes.map((c, ci) => {{
+        const s = ALL_DATA[c];
+        const rec = window.IndicatorEngine
+          ? IndicatorEngine.recomputeBuys(s, getOverrideMap(c))
+          : {{ buys: s.buys, sells: s.sells }};
+        const buys = rec.buys || [];
+        return {{
+          code: c,
+          name: ALL_DATA[c].name || c,
+          color: COMPARE_COLORS[ci % COMPARE_COLORS.length],
+          dates: s.dates,
+          closes: s.closes,
+          buys: buys,
+          sells: s.sells || [],
+          removed: s.dates.map((d, i) => !!(s.buys && s.buys[i] && !buys[i])),
+          added: s.dates.map((d, i) => !!(!(s.buys && s.buys[i]) && buys[i])),
+        }};
+      }});
+      const aligned = window.IndicatorEngine && IndicatorEngine.normalizeCompareSeries
+        ? IndicatorEngine.normalizeCompareSeries(entries, start, end) : null;
+      if (!aligned || aligned.series.length < 2 || aligned.labels.length < 2) return null;
+      const labels = aligned.labels;
+      const series = aligned.series;
+      return {{
+        title: '多指数归一化对比（各指数起点=100）· 最长历史 ' + labels.length + ' 天',
+        labels: labels,
+        closes: series[0].values,
+        ma200: labels.map(() => null),
+        buys: [], sells: [],
+        buyPoints: [], sellPoints: [], removedPoints: [], addedPoints: [],
+        compareSeries: series,
+        tipLines: function (date) {{
+          const lines = ['日期  ' + date];
+          const idx = labels.indexOf(date);
+          for (const s of series) {{
+            const v = s.values[idx], r = s.raw[idx];
+            const mark = [];
+            if (s.buys[idx]) mark.push('买入');
+            if (s.sells[idx]) mark.push('卖出');
+            if (s.removed[idx]) mark.push('减少的买点');
+            if (s.added[idx]) mark.push('新增买点');
+            lines.push(s.name + ' (' + s.code + ')  归一化 '
+              + (v != null ? v.toFixed(1) : '—')
+              + ' · 收盘 ' + (r != null ? Number(r).toLocaleString('zh-CN') : '—')
+              + (mark.length ? ' · ' + mark.join('/') : ''));
+          }}
+          return lines;
+        }},
+      }};
+    }}
 
     const GRANULARITY_LABELS = {{ year: '年', month: '月', day: '日' }};
     const PERIOD_LABELS = {{
@@ -1597,7 +1874,35 @@ def render_backtest_html(
       const end = endInput.value || null;
       const period = periodSelect.value || DEFAULT_PERIOD;
       const granularity = DEFAULT_GRANULARITY;
+      const compOpt = buildCompareChart(start, end);
+      if (compOpt) {{
+        if (statsEl) statsEl.innerHTML = '多指数归一化对比模式（各指数起点=100，按最长历史对齐）；仅勾选单个指数时恢复买点统计';
+        if (statsSampleEl) statsSampleEl.innerHTML = '';
+        if (indicatorNotice) indicatorNotice.textContent = '';
+        chart.setOption(compOpt);
+        return;
+      }}
       const filtered = filterSeries(series, start, end);
+      if (window.IndicatorEngine) {{
+        const rec = IndicatorEngine.recomputeBuys(series, getOverrideMap(code), start, end);
+        const defaultAmt = baseBuyAmount(series);
+        const removedSet = new Set(rec.removed.map((p) => p[0]));
+        const addedSet = new Set(rec.added.map((p) => p[0]));
+        for (let i = 0; i < filtered.dates.length; i++) {{
+          const d = filtered.dates[i];
+          if (addedSet.has(d) && !(filtered.buy_amounts[i] > 0)) filtered.buy_amounts[i] = defaultAmt;
+          if (removedSet.has(d)) filtered.buy_amounts[i] = 0;
+        }}
+        filtered.buys = rec.buys;
+        LAST_DIFF = rec;
+        if (indicatorNotice) {{
+          const msg = [];
+          if (rec.mismatch) msg.push('默认参数与基线存在偏差，已回退基线买点');
+          if (rec.removed.length) msg.push('相对默认减少 ' + rec.removed.length + ' 个买点（空心绿圈）');
+          if (rec.added.length) msg.push('新增 ' + rec.added.length + ' 个买点（蓝点）');
+          indicatorNotice.textContent = msg.join('；');
+        }}
+      }}
       const stats = simulateTradeStats(filtered);
       const chartData = aggregateSeries(filtered, granularity);
       const unit = chartData.unit;
@@ -1605,6 +1910,11 @@ def render_backtest_html(
       if (statsEl) statsEl.innerHTML = statsHtml;
       const sampleHtml = buildSampleHtml(stats);
       if (statsSampleEl) statsSampleEl.innerHTML = sampleHtml;
+      const removedSet = new Set(LAST_DIFF.removed.map((p) => p[0]));
+      const addedSet = new Set(LAST_DIFF.added.map((p) => p[0]));
+      chartData.buyPoints = chartData.buyPoints.filter((p) => !addedSet.has(p[0]));
+      const removedPoints = LAST_DIFF.removed.map((p) => [p[0], p[1]]);
+      const addedPoints = LAST_DIFF.added.map((p) => [p[0], p[1]]);
 
       chart.setOption({{
         title: series.name + ' (' + code + ')',
@@ -1613,11 +1923,18 @@ def render_backtest_html(
         ma200: chartData.ma200,
         buyPoints: chartData.buyPoints,
         sellPoints: chartData.sellPoints,
+        removedPoints: removedPoints,
+        addedPoints: addedPoints,
         buys: filtered.buys,
         sells: filtered.sells,
         dates: filtered.dates,
         tipLines: function (date, close, isBuy, isSell) {{
-          return buildAdviceTipLines(code, date, close, isBuy, isSell);
+          const lines = ['指数  ' + series.name + ' (' + code + ')'];
+          const baseLines = buildAdviceTipLines(code, date, close, isBuy, isSell);
+          for (const l of baseLines) lines.push(l);
+          if (removedSet.has(date)) lines.push('买点变化：相对默认减少（空心绿圈）');
+          if (addedSet.has(date)) lines.push('买点变化：新增买点（蓝点）');
+          return lines;
         }},
         onSelectDay: function (date) {{
           if (!date) return;
@@ -1837,9 +2154,15 @@ def render_backtest_html(
     indexSelect.addEventListener('change', () => {{
       clearChartDaySelection();
       const series = ALL_DATA[indexSelect.value];
+      if (COMPARE_SELECTED.size === 1) {{
+        COMPARE_SELECTED.clear();
+        COMPARE_SELECTED.add(indexSelect.value);
+      }}
       if (periodSelect.value !== 'custom') {{
         applyPeriod(periodSelect.value, series);
       }}
+      buildIndicatorControls();
+      syncIndexCards();
       render();
       syncAdviceCard();
     }});
@@ -1859,13 +2182,37 @@ def render_backtest_html(
     }});
     document.getElementById('resetBtn').addEventListener('click', () => {{
       clearChartDaySelection();
+      INDICATOR_STATE[indexSelect.value] = {{}};
       periodSelect.value = DEFAULT_PERIOD;
       applyPeriod(DEFAULT_PERIOD, ALL_DATA[indexSelect.value]);
+      buildIndicatorControls();
       render();
       syncAdviceCard();
     }});
+    if (indexCardsEl) {{
+      indexCardsEl.addEventListener('change', (ev) => {{
+        const cb = ev.target.closest('.idx-compare');
+        if (!cb) return;
+        const c = cb.dataset.code;
+        if (cb.checked) COMPARE_SELECTED.add(c);
+        else COMPARE_SELECTED.delete(c);
+        syncIndexCards();
+        render();
+      }});
+      indexCardsEl.addEventListener('click', (ev) => {{
+        if (ev.target.closest('.idx-compare')) return;
+        const card = ev.target.closest('.index-card');
+        if (!card) return;
+        const c = card.dataset.code;
+        if (c === indexSelect.value) return;
+        indexSelect.value = c;
+        indexSelect.dispatchEvent(new Event('change'));
+      }});
+    }}
     window.addEventListener('resize', () => {{ chart.resize(); }});
     applyPeriod(DEFAULT_PERIOD, ALL_DATA[DEFAULT_CODE]);
+    buildIndicatorControls();
+    syncIndexCards();
     render();
   </script>
 </body>

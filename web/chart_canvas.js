@@ -60,6 +60,9 @@
       dates: dates.slice(0, n),
       buyPoints: Array.isArray(o.buyPoints) ? o.buyPoints : [],
       sellPoints: Array.isArray(o.sellPoints) ? o.sellPoints : [],
+      removedPoints: Array.isArray(o.removedPoints) ? o.removedPoints : [],
+      addedPoints: Array.isArray(o.addedPoints) ? o.addedPoints : [],
+      compareSeries: Array.isArray(o.compareSeries) ? o.compareSeries : [],
     };
     this.view = { start: 0, end: Math.max(1, n) };
     this.hover = null;
@@ -178,6 +181,18 @@
     var s = Math.max(0, Math.floor(this.view.start));
     var e = Math.min(this.opt.labels.length, Math.ceil(this.view.end));
     var lo = Infinity, hi = -Infinity;
+    var comp = this.opt.compareSeries;
+    if (Array.isArray(comp) && comp.length) {
+      for (var c = 0; c < comp.length; c++) {
+        var arr = comp[c].values || [];
+        for (var j = s; j < e; j++) {
+          var cv = arr[j];
+          if (!finite(cv)) continue;
+          if (cv < lo) lo = cv;
+          if (cv > hi) hi = cv;
+        }
+      }
+    } else {
     for (var i = s; i < e; i++) {
       var v = this.opt.closes[i];
       if (!finite(v)) continue;
@@ -188,6 +203,7 @@
         if (m < lo) lo = m;
         if (m > hi) hi = m;
       }
+    }
     }
     if (!finite(lo) || !finite(hi)) { lo = 0; hi = 1; }
     if (lo === hi) { lo -= 1; hi += 1; }
@@ -226,10 +242,14 @@
     }
 
     var range = this._range();
+    var comp = this.opt.compareSeries;
+    var compareMode = Array.isArray(comp) && comp.length > 0;
     var v0 = this.view.start;
     var v1 = this.view.end;
     var span = Math.max(0.0001, v1 - v0);
     var self = this;
+    var dateIndex = {};
+    for (var di = 0; di < n; di++) { dateIndex[labels[di]] = di; }
     function X(i) { return PAD.left + (i - v0) / span * plotW; }
     function Y(v) { return PAD.top + (range.hi - v) / (range.hi - range.lo) * plotH; }
 
@@ -263,88 +283,176 @@
     }
 
     var started = false;
-    ctx.beginPath();
-    for (var i = 0; i < n; i++) {
-      var c = closes[i];
-      if (!finite(c)) { started = false; continue; }
-      var x = X(i), y = Y(c);
-      if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
-    }
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = '#1677ff';
-    ctx.stroke();
-
-    // MA200 均线：跳过 null，前 199 日不连线
-    started = false;
-    ctx.beginPath();
-    for (var mi = 0; mi < n; mi++) {
-      var mv = ma200[mi];
-      if (!finite(mv)) { started = false; continue; }
-      if (!started) { ctx.moveTo(X(mi), Y(mv)); started = true; } else { ctx.lineTo(X(mi), Y(mv)); }
-    }
-    ctx.lineWidth = 1.3;
-    ctx.strokeStyle = '#fa8c16';
-    ctx.stroke();
-
-    // 图例：收盘价 / MA200
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     var lx = PAD.left + 8;
     var ly = PAD.top + 10;
-    ctx.strokeStyle = '#1677ff';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 16, ly); ctx.stroke();
-    ctx.fillStyle = '#555';
-    ctx.fillText('收盘价', lx + 20, ly);
-    ctx.strokeStyle = '#fa8c16';
-    ctx.beginPath(); ctx.moveTo(lx + 66, ly); ctx.lineTo(lx + 82, ly); ctx.stroke();
-    ctx.fillText('MA200', lx + 86, ly);
-
-    ctx.beginPath();
-    started = false;
-    for (var i2 = 0; i2 < n; i2++) {
-      var c2 = closes[i2];
-      if (!finite(c2)) { started = false; continue; }
-      if (!started) { ctx.moveTo(X(i2), Y(c2)); started = true; } else { ctx.lineTo(X(i2), Y(c2)); }
-    }
-    if (n > 0) {
-      var lastValid = -1;
-      for (var j = n - 1; j >= 0; j--) { if (finite(closes[j])) { lastValid = j; break; } }
-      var firstValid = -1;
-      for (var j2 = 0; j2 < n; j2++) { if (finite(closes[j2])) { firstValid = j2; break; } }
-      if (firstValid >= 0 && lastValid >= 0) {
-        ctx.lineTo(X(lastValid), PAD.top + plotH);
-        ctx.lineTo(X(firstValid), PAD.top + plotH);
+    function drawMarker(px, py, mode, r) {
+      ctx.save();
+      var rad = r || 5;
+      ctx.beginPath();
+      if (mode === 'sell') {
+        ctx.fillStyle = '#ff4d4f';
+        ctx.moveTo(px, py - rad - 1);
+        ctx.lineTo(px + rad + 1, py + rad);
+        ctx.lineTo(px - rad - 1, py + rad);
         ctx.closePath();
-        ctx.fillStyle = 'rgba(22,119,255,0.06)';
         ctx.fill();
+      } else if (mode === 'removed') {
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#52c41a';
+        ctx.lineWidth = 2;
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = mode === 'added' ? '#1677ff' : '#52c41a';
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    if (compareMode) {
+      for (var ci = 0; ci < comp.length; ci++) {
+        var item = comp[ci];
+        var vals = item.values || [];
+        started = false;
+        ctx.beginPath();
+        for (var k2 = 0; k2 < n; k2++) {
+          var cv2 = vals[k2];
+          if (!finite(cv2)) { started = false; continue; }
+          if (!started) { ctx.moveTo(X(k2), Y(cv2)); started = true; } else { ctx.lineTo(X(k2), Y(cv2)); }
+        }
+        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = item.color || '#1677ff';
+        ctx.stroke();
+        var lxx = lx + (ci % 4) * 140;
+        var lyy = ly + Math.floor(ci / 4) * 16;
+        ctx.strokeStyle = item.color || '#1677ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(lxx, lyy); ctx.lineTo(lxx + 16, lyy); ctx.stroke();
+        ctx.fillStyle = '#555';
+        ctx.fillText(item.name || '', lxx + 20, lyy);
+        var dx = (ci - (comp.length - 1) / 2) * 3;
+        var markGroups = [
+          ['removed', item.removed], ['added', item.added],
+          ['buy', item.buys], ['sell', item.sells],
+        ];
+        for (var mg = 0; mg < markGroups.length; mg++) {
+          var flags = markGroups[mg][1];
+          if (!Array.isArray(flags)) continue;
+          for (var k3 = 0; k3 < n; k3++) {
+            if (!flags[k3] || !finite(vals[k3])) continue;
+            drawMarker(X(k3) + dx, Y(vals[k3]), markGroups[mg][0], 3.5);
+          }
+        }
+      }
+      var legY = ly + Math.ceil(comp.length / 4) * 16;
+      drawMarker(lx + 5, legY, 'buy', 3.5);
+      ctx.fillStyle = '#555'; ctx.fillText('买入信号', lx + 12, legY);
+      drawMarker(lx + 78, legY, 'sell', 3.5);
+      ctx.fillStyle = '#555'; ctx.fillText('卖出信号', lx + 86, legY);
+      drawMarker(lx + 160, legY, 'removed', 3.5);
+      ctx.fillStyle = '#555'; ctx.fillText('减少的买点', lx + 168, legY);
+      drawMarker(lx + 260, legY, 'added', 3.5);
+      ctx.fillStyle = '#555'; ctx.fillText('新增买点', lx + 268, legY);
+    } else {
+      ctx.beginPath();
+      for (var i = 0; i < n; i++) {
+        var c = closes[i];
+        if (!finite(c)) { started = false; continue; }
+        var x = X(i), y = Y(c);
+        if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+      }
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#1677ff';
+      ctx.stroke();
+
+      // MA200 均线：跳过 null，前 199 日不连线
+      started = false;
+      ctx.beginPath();
+      for (var mi = 0; mi < n; mi++) {
+        var mv = ma200[mi];
+        if (!finite(mv)) { started = false; continue; }
+        if (!started) { ctx.moveTo(X(mi), Y(mv)); started = true; } else { ctx.lineTo(X(mi), Y(mv)); }
+      }
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = '#fa8c16';
+      ctx.stroke();
+
+      // 图例：收盘价 / MA200
+      ctx.strokeStyle = '#1677ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 16, ly); ctx.stroke();
+      ctx.fillStyle = '#555';
+      ctx.fillText('收盘价', lx + 20, ly);
+      ctx.strokeStyle = '#fa8c16';
+      ctx.beginPath(); ctx.moveTo(lx + 66, ly); ctx.lineTo(lx + 82, ly); ctx.stroke();
+      ctx.fillText('MA200', lx + 86, ly);
+      if (this.opt.removedPoints && this.opt.removedPoints.length) {
+        var rx = lx + 146;
+        ctx.beginPath();
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#52c41a';
+        ctx.lineWidth = 2;
+        ctx.arc(rx + 5, ly, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#555';
+        ctx.fillText('减少的买点', rx + 14, ly);
+      }
+      if (this.opt.addedPoints && this.opt.addedPoints.length) {
+        var ax = lx + 246;
+        ctx.beginPath();
+        ctx.fillStyle = '#1677ff';
+        ctx.arc(ax + 5, ly, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#555';
+        ctx.fillText('新增买点', ax + 14, ly);
+      }
+
+      ctx.beginPath();
+      started = false;
+      for (var i2 = 0; i2 < n; i2++) {
+        var c2 = closes[i2];
+        if (!finite(c2)) { started = false; continue; }
+        if (!started) { ctx.moveTo(X(i2), Y(c2)); started = true; } else { ctx.lineTo(X(i2), Y(c2)); }
+      }
+      if (n > 0) {
+        var lastValid = -1;
+        for (var j = n - 1; j >= 0; j--) { if (finite(closes[j])) { lastValid = j; break; } }
+        var firstValid = -1;
+        for (var j2 = 0; j2 < n; j2++) { if (finite(closes[j2])) { firstValid = j2; break; } }
+        if (firstValid >= 0 && lastValid >= 0) {
+          ctx.lineTo(X(lastValid), PAD.top + plotH);
+          ctx.lineTo(X(firstValid), PAD.top + plotH);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(22,119,255,0.06)';
+          ctx.fill();
+        }
       }
     }
 
-    function drawPoints(points, sell) {
+    function drawPoints(points, mode) {
       if (!Array.isArray(points)) return;
       for (var p = 0; p < points.length; p++) {
         var item = points[p];
-        if (!Array.isArray(item) || item.length < 2 || !finite(item[1])) continue;
-        var idx = labels.indexOf(item[0]);
+        if (!Array.isArray(item)) continue;
+        var idx = Object.prototype.hasOwnProperty.call(dateIndex, item[0])
+          ? dateIndex[item[0]] : -1;
         if (idx < 0) continue;
-        var px = X(idx), py = Y(item[1]);
-        ctx.fillStyle = sell ? '#ff4d4f' : '#52c41a';
-        ctx.beginPath();
-        if (sell) {
-          ctx.moveTo(px, py - 6);
-          ctx.lineTo(px + 6, py + 5);
-          ctx.lineTo(px - 6, py + 5);
-          ctx.closePath();
-        } else {
-          ctx.arc(px, py, 5, 0, Math.PI * 2);
-        }
-        ctx.fill();
+        var py = finite(item[1]) ? Y(item[1]) : (finite(closes[idx]) ? Y(closes[idx]) : NaN);
+        if (!finite(py)) continue;
+        drawMarker(X(idx), py, mode, 5);
       }
     }
-    drawPoints(this.opt.buyPoints, false);
-    drawPoints(this.opt.sellPoints, true);
+    if (!compareMode) {
+      drawPoints(this.opt.buyPoints, 'buy');
+      drawPoints(this.opt.sellPoints, 'sell');
+      drawPoints(this.opt.removedPoints, 'removed');
+      drawPoints(this.opt.addedPoints, 'added');
+    }
 
     if (this.selectedIdx != null && this.selectedIdx >= 0 && this.selectedIdx < n) {
       var si = this.selectedIdx;

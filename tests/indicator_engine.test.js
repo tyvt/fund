@@ -1,0 +1,220 @@
+/* web/indicator_engine.js 纯函数单测：node --test tests/indicator_engine.test.js */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const E = require('../web/indicator_engine.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function rounded(values) {
+  return values.map((v) => (v == null ? v : Number(v.toFixed(9))));
+}
+
+function metricRow(name, passed, detail, metric) {
+  return { name, passed, detail, metric };
+}
+
+function sampleSeries() {
+  const rows = [
+    [
+      metricRow('PE分位', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }),
+      metricRow('回撤加码', false, '当前 0 倍'),
+    ],
+    [
+      metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
+    ],
+    [
+      metricRow('PE分位', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }),
+      metricRow('卖出判据', false, '触发：PE>90%，本卖点走路径A'),
+    ],
+  ];
+  return {
+    dates: ['2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 98, 95],
+    buys: [true, false, true],
+    sells: [false, false, false],
+    cond_by_date: {
+      '2024-01-02': rows[0],
+      '2024-01-03': rows[1],
+      '2024-01-04': rows[2],
+    },
+  };
+}
+
+test('默认参数零失配', () => {
+  assert.equal(E.baselineMismatch(sampleSeries()), 0);
+});
+
+test('关闭开关视为该门通过，产生新增买点', () => {
+  const s = sampleSeries();
+  const r = E.recomputeBuys(s, { 'PE分位': { enabled: false } });
+  assert.deepEqual(r.buys, [true, true, true]);
+  assert.deepEqual(r.added.map((p) => p[0]), ['2024-01-03']);
+  assert.deepEqual(r.removed, []);
+  assert.equal(r.mismatch, false);
+});
+
+test('收紧阈值产生减少买点，且基线不被修改', () => {
+  const s = sampleSeries();
+  const r = E.recomputeBuys(s, { 'PE分位': { enabled: true, threshold: 10 } });
+  assert.deepEqual(r.buys, [false, false, false]);
+  assert.deepEqual(r.removed.map((p) => p[0]), ['2024-01-02', '2024-01-04']);
+  assert.deepEqual(s.buys, [true, false, true]);
+});
+
+test('区间筛选与缺失 cond_by_date 安全', () => {
+  const s = sampleSeries();
+  const r = E.recomputeBuys(s, {}, '2024-01-04', '2024-01-04');
+  assert.deepEqual(r.dates, ['2024-01-04']);
+  assert.deepEqual(r.buys, [true]);
+  const empty = E.recomputeBuys({ dates: ['2024-01-02'], closes: [1], buys: [false], sells: [false] }, {});
+  assert.deepEqual(empty.buys, [false]);
+  assert.equal(E.baselineMismatch(null), 0);
+});
+
+test('三类派生指标与缺失读数', () => {
+  const low = { k: 'low_pct', v: null, t: 18, o: '≤', u: '%', l: 100, h: null, c: 117 };
+  const range = { k: 'range_pct', v: null, t: 55, o: '≤', u: '%', l: 100, h: 200, c: 155 };
+  const dd = { k: 'high_dd', v: null, t: 14, o: '≥', u: '%', l: null, h: 200, c: 172 };
+  assert.equal(E.evalMetric({ metric: low }, { enabled: true, threshold: 18 }), true);
+  assert.equal(E.evalMetric({ metric: low }, { enabled: true, threshold: 10 }), false);
+  assert.equal(E.evalMetric({ metric: range }, { enabled: true, threshold: 55 }), true);
+  assert.equal(E.evalMetric({ metric: range }, { enabled: true, threshold: 50 }), false);
+  assert.equal(E.evalMetric({ metric: dd }, { enabled: true, threshold: 14 }), true);
+  assert.equal(E.evalMetric({ metric: dd }, { enabled: true, threshold: 20 }), false);
+  assert.equal(E.evalMetric({ metric: { k: 'compare', v: '—', t: 80, o: '≤' } }, {}), false);
+});
+
+test('collectIndicatorDefs 跳过信息行与卖出判据行', () => {
+  const s = sampleSeries();
+  const defs = E.collectIndicatorDefs(s);
+  assert.deepEqual(Object.keys(defs), ['PE分位']);
+  assert.equal(defs['PE分位'].threshold, 80);
+  assert.equal(defs['PE分位'].unit, '%');
+});
+
+test('多指数对比取最早起点，较短指数按自身起点归一化并仅在实际交易段连续', () => {
+  const aligned = E.normalizeCompareSeries([
+    {
+      code: 'LONG', name: '长历史', color: '#1677ff',
+      dates: ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08'],
+      closes: [100, 110, 120, 130, 140],
+    },
+    {
+      code: 'SHORT', name: '短历史', color: '#fa8c16',
+      dates: ['2024-01-03', '2024-01-05'], closes: [50, 60],
+      buys: [true, false], sells: [false, true],
+      removed: [false, false], added: [false, true],
+    },
+  ]);
+  assert.deepEqual(aligned.labels, ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08']);
+  const [long, short] = aligned.series;
+  assert.deepEqual(rounded(long.values), [100, 110, 120, 130, 140]);
+  assert.deepEqual(rounded(short.values), [null, 100, 100, 120, null]);
+  assert.deepEqual(short.raw, [null, 50, 50, 60, null]);
+  assert.deepEqual(short.buys, [false, true, false, false, false]);
+  assert.deepEqual(short.sells, [false, false, false, true, false]);
+  assert.deepEqual(short.added, [false, false, false, true, false]);
+  assert.deepEqual(short.removed, [false, false, false, false, false]);
+});
+
+test('多指数首日并列取交易日更多者，区间口径同时决定起点与终点', () => {
+  const tie = E.normalizeCompareSeries([
+    { code: 'FEW', dates: ['2024-01-02', '2024-01-05'], closes: [10, 12] },
+    { code: 'MORE', dates: ['2024-01-02', '2024-01-03', '2024-01-05'], closes: [20, 22, 24] },
+  ]);
+  assert.deepEqual(tie.labels, ['2024-01-02', '2024-01-03', '2024-01-05']);
+  assert.deepEqual(tie.series.map((s) => s.code), ['MORE', 'FEW']);
+  assert.deepEqual(rounded(tie.series[0].values), [100, 110, 120]);
+  assert.deepEqual(rounded(tie.series[1].values), [100, 100, 120]);
+  const ranged = E.normalizeCompareSeries([
+    { code: 'A', dates: ['2024-01-02', '2024-01-03', '2024-01-04'], closes: [100, 110, 121] },
+    { code: 'B', dates: ['2024-01-02', '2024-01-03', '2024-01-04'], closes: [50, 60, 75] },
+  ], '2024-01-03', '2024-01-04');
+  assert.deepEqual(ranged.labels, ['2024-01-03', '2024-01-04']);
+  assert.deepEqual(rounded(ranged.series[0].values), [100, 110]);
+  assert.deepEqual(rounded(ranged.series[1].values), [100, 125]);
+});
+
+test('多指数对比忽略无效收盘、不修改入参，并允许首尾不重叠', () => {
+  const input = [
+    { code: 'A', dates: ['2024-01-02', '2024-01-03'], closes: [10, 11], buys: [true, false] },
+    { code: 'B', dates: ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05'], closes: [null, 0, 40, 50] },
+  ];
+  const before = JSON.stringify(input);
+  const aligned = E.normalizeCompareSeries(input);
+  assert.equal(JSON.stringify(input), before);
+  assert.deepEqual(aligned.labels, ['2024-01-02', '2024-01-03']);
+  assert.deepEqual(aligned.series[1].values, [null, null]);
+  assert.deepEqual(aligned.series[1].raw, [null, null]);
+  const invalidOnly = E.normalizeCompareSeries([
+    input[0], { code: 'C', dates: ['2024-01-02'], closes: [null] },
+  ]);
+  assert.deepEqual(invalidOnly.series.map((s) => s.code), ['A']);
+  assert.equal(E.normalizeCompareSeries([]), null);
+});
+
+test('SelfChart.setOption 保留增减买点标记与多指数曲线', () => {
+  const arcs = [];
+  const texts = [];
+  let closePaths = 0;
+  const ctx = {
+    _stack: [],
+    setTransform() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    closePath() { closePaths++; }, fill() {}, stroke() {},
+    fillText(text, x, y) { texts.push({ text: String(text), fillStyle: this.fillStyle, x, y }); },
+    save() {
+      this._stack.push({
+        fillStyle: this.fillStyle, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth,
+        font: this.font, textAlign: this.textAlign, textBaseline: this.textBaseline,
+      });
+    },
+    restore() {
+      const saved = this._stack.pop();
+      if (saved) Object.assign(this, saved);
+    },
+    translate() {}, rotate() {}, setLineDash() {},
+    arc(x, y, r) { arcs.push({ x, y, r }); },
+  };
+  const el = { appendChild() {}, style: {}, getBoundingClientRect() { return { width: 800, height: 400 }; } };
+  const sandbox = {
+    document: { createElement() { return { style: {}, appendChild() {}, addEventListener() {}, getContext() { return ctx; } }; } },
+    window: { devicePixelRatio: 1, addEventListener() {} },
+  };
+  const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'chart_canvas.js'), 'utf8');
+  vm.runInNewContext(src, sandbox);
+  const chart = sandbox.window.SelfChart.init(el);
+  const removed = [['2024-01-02', 100]];
+  const added = [['2024-01-03', 98]];
+  const compareSeries = [
+    {
+      name: 'A', color: '#1677ff', values: [100, 98, 95],
+      buys: [true, false, false], sells: [false, false, true],
+      removed: [false, true, false], added: [false, false, true],
+    },
+    { name: 'B', color: '#fa8c16', values: [100, 101, 103] },
+  ];
+  chart.setOption({
+    title: 't', labels: ['2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 98, 95], ma200: [null, null, null], buys: [], sells: [],
+    removedPoints: removed, addedPoints: added,
+  });
+  assert.deepEqual(chart.opt.removedPoints, removed);
+  assert.deepEqual(chart.opt.addedPoints, added);
+  assert.equal(arcs.length, 4); // 空心绿圈 + 蓝点 + 对应图例圆点
+  const closeBefore = closePaths;
+  const textBefore = texts.length;
+  chart.setOption({
+    title: 'compare', labels: ['2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 98, 95], ma200: [null, null, null], buys: [], sells: [],
+    compareSeries,
+  });
+  assert.deepEqual(chart.opt.compareSeries, compareSeries);
+  assert.ok(arcs.length >= 6); // 对比模式 3 个圆点标记 + 3 个图例圆点
+  assert.ok(closePaths > closeBefore); // 卖出红三角
+  const legend = texts.slice(textBefore).filter((t) =>
+    ['A', 'B', '买入信号', '卖出信号', '减少的买点', '新增买点'].includes(t.text));
+  assert.deepEqual(legend.map((t) => t.text), ['A', 'B', '买入信号', '卖出信号', '减少的买点', '新增买点']);
+  assert.ok(legend.every((t) => t.fillStyle === '#555'));
+  assert.equal(ctx._stack.length, 0); // 标记和旋转标签的 Canvas 状态均已恢复
+});
