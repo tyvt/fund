@@ -24,7 +24,8 @@ CYB_ROE_AVG = _env_float("CYB_ROE_AVG", 0.1229)
 # 收益 +90.3%→+93.4%、夏普 0.68→0.75、最大回撤 −26.2%→−21.3%；
 # 第三轮：PEG 1.8→1.7，买次 490→395（−19.4%≈20%），
 # 收益 +93.4%→+97.5%、XIRR +17.19%→+18.32%、夏普 0.75→0.82、最大回撤 −21.3%→−20.7%
-CYB_BUY_PEG_HIST_MAX = _env_float("CYB_BUY_PEG_HIST_MAX", 1.7)
+# 第四轮（2026-12-26）：PEG 1.7→1.6，按用户要求进一步收紧。
+CYB_BUY_PEG_HIST_MAX = _env_float("CYB_BUY_PEG_HIST_MAX", 1.6)
 # 大盘绝对估值闸门已由周频自身 PE/PB 双闸门替代；保留 env 兼容旧脚本，默认关闭
 CYB_BUY_MARKET_PE_PCT_MAX = _env_float("CYB_BUY_MARKET_PE_PCT_MAX", 0.0)
 # 蛋卷周频自身 PE/PB 历史分位双闸门（<=0 表示关闭对应单闸）；
