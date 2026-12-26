@@ -223,9 +223,9 @@ def test_000688_above_low_boundary_and_relax():
 
 
 def test_000688_absolute_pe_gate_boundary():
-    """000688 绝对 PE 硬门（指标库消融）：≤44 放行，>44 拦截；缺失也拦截。"""
+    """000688 绝对 PE 硬门：≤40 放行，>40 拦截；缺失也拦截。"""
     cfg = get_cn_broad_signal_config("000688")
-    assert cfg["buy_pe_abs_max"] == 44.0
+    assert cfg["buy_pe_abs_max"] == 40.0
 
     def _snap(pe):
         return {
@@ -242,13 +242,13 @@ def test_000688_absolute_pe_gate_boundary():
             "pct_below_high": 0.30,
         }
 
-    ok = evaluate_cn_broad_buy(_snap(44.0))
+    ok = evaluate_cn_broad_buy(_snap(40.0))
     assert ok["is_buy"] is True
     gate = next(c for c in ok["criteria"] if c["name"] == "绝对PE")
     assert gate["passed"] is True
-    assert "需≤44倍" in gate["detail"]
+    assert "需≤40倍" in gate["detail"]
 
-    blocked = evaluate_cn_broad_buy(_snap(44.1))
+    blocked = evaluate_cn_broad_buy(_snap(40.1))
     assert blocked["is_buy"] is False
     gate_b = next(c for c in blocked["criteria"] if c["name"] == "绝对PE")
     assert gate_b["passed"] is False

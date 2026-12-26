@@ -182,7 +182,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_weekly_pb_pct_max=15.0,
         # 2026-12-25 指标库消融（output/ablation/indicator_library_ablation_non_us.md）：绝对 PE≤44 硬门，
         # 买次 420→370（-11.9%）、XIRR 26.58%→29.63%、MDD -60.1%→-45.2%。仅本指数覆盖。
-        buy_pe_abs_max=44.0,
+        # 2026-12-26 按用户要求收紧：绝对 PE 硬门 44→40。
+        buy_pe_abs_max=40.0,
         buy_spread_percentile_min=0,
         buy_require_spread=False,
         buy_max_above_low_pct=0.12,
