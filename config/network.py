@@ -11,7 +11,6 @@ from data_sources import (
     FRED_NASDAQ100_SERIES as _DEFAULT_FRED_NASDAQ100_SERIES,
     INDEX_PERF_URL as _DEFAULT_INDEX_PERF_URL,
     SERVERCHAN_API_URL as _DEFAULT_SERVERCHAN_API_URL,
-    SHILLER_IE_DATA_URL as _DEFAULT_SHILLER_IE_DATA_URL,
     TENCENT_QUOTE_URL as _DEFAULT_TENCENT_QUOTE_URL,
 )
 
@@ -47,8 +46,6 @@ FRED_CSV_BASE_URL = _env_str("FRED_CSV_BASE_URL", _DEFAULT_FRED_CSV_BASE_URL)
 FRED_NASDAQ100_SERIES = _env_str(
     "FRED_NASDAQ100_SERIES", _DEFAULT_FRED_NASDAQ100_SERIES
 )
-SHILLER_IE_DATA_URL = _env_str("SHILLER_IE_DATA_URL", _DEFAULT_SHILLER_IE_DATA_URL)
-
 _bond_token = os.environ.get("BOND_YIELD_TOKEN")
 if _bond_token:
     BOND_YIELD_PARAMS = {**BOND_YIELD_PARAMS, "token": _bond_token}
@@ -88,4 +85,3 @@ def load_config():
         if config["serverchan_sendkey"]:
             break
     return config
-

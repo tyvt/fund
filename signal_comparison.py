@@ -6,11 +6,7 @@ from signal_format import pct_text
 
 
 def _primary_pe_label(snapshot: dict) -> str:
-    for key, label in (
-        ("forward_pe_percentile", "FPE"),
-        ("trailing_pe_percentile", "TTM"),
-        ("pe_percentile", "PE"),
-    ):
+    for key, label in (("pe_percentile", "PE"),):
         val = snapshot.get(key)
         if val is not None:
             return f"{label} {pct_text(val)}"

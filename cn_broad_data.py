@@ -262,16 +262,6 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
         out["volume_ratio"] = _tv / _tv_mean
     else:
         out["volume_ratio"] = float("nan")
-    from csindex_legu import (
-        align_legu_dividend_percentile,
-        align_legu_pe_percentile,
-        align_legu_pb_percentile,
-    )
-
-    dates = out["date"]
-    out["legu_pe_pct"] = align_legu_pe_percentile(index_code, dates)
-    out["legu_pb_pct"] = align_legu_pb_percentile(index_code, dates)
-    out["legu_div_pct"] = align_legu_dividend_percentile(index_code, dates)
     from cyb_data import _market_pe_percentile_by_date
 
     # 面板 date 为 datetime64，而映射 key 是 "%Y-%m-%d" 字符串；需先转换再 map，

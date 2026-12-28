@@ -43,11 +43,7 @@ from cyb_data import build_cyb_valuation_panel, fetch_cyb_price_history
 from cyb_signal import cyb_valuation_sell_decision, evaluate_cyb_signal
 from signal_format import make_criterion
 from market_data import configure_stdout_utf8, get_gov_bond_yield_history
-from us_index_data import (
-    build_daily_valuation_panel,
-    build_valuation_panel,
-    compute_historical_earnings_growth,
-)
+from us_index_data import build_daily_valuation_panel
 from us_index_signal import is_buy as is_us_index_buy
 from us_index_signal import resolve_expected_growth
 from price_position import attach_ma_trend, attach_pct_above_low, attach_pct_below_high, attach_year_range_position
@@ -182,10 +178,7 @@ class BacktestPanels:
 
     def us_index_panel(self, key):
         if key not in self._us:
-            daily, _ = build_daily_valuation_panel(key)
-            month_panel, _ = build_valuation_panel(key)
-            growth = compute_historical_earnings_growth(month_panel, key)
-            self._us[key] = (daily, growth)
+            self._us[key] = build_daily_valuation_panel(key)
         return self._us[key]
 
     def cyb_panel(self):
@@ -512,18 +505,12 @@ def _cn_broad_buy_snapshot(row, index_code):
     )["is_buy"]
 
 
-def _us_buy_snapshot(key, row, historical_growth=None):
+def _us_buy_snapshot(key, row):
     from sell_trailing import row_field
 
     snapshot = {
-        "forward_pe": row_field(row, "forward_pe"),
-        "trailing_pe": row_field(row, "trailing_pe"),
-        "forward_pe_percentile": row_field(row, "forward_pe_percentile"),
-        "trailing_pe_percentile": row_field(row, "trailing_pe_percentile"),
         "us10y_percentile": row_field(row, "us10y_percentile"),
         "us10y_slope": row_field(row, "us10y_slope"),
-        "implied_growth": row_field(row, "implied_growth"),
-        "historical_growth": historical_growth,
         "pct_above_low": row_field(row, "pct_above_low"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),
@@ -572,13 +559,8 @@ def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
         "ret20": _f("ret20"),
         "ma20": _f("ma20"),
         "dd60": _f("dd60"),
-        "forward_pe": _f("forward_pe"),
-        "trailing_pe": _f("trailing_pe"),
-        "forward_pe_percentile": _f("forward_pe_percentile"),
-        "trailing_pe_percentile": _f("trailing_pe_percentile"),
         "us10y_percentile": _f("us10y_percentile"),
         "us10y_slope": _f("us10y_slope"),
-        "implied_growth": _f("implied_growth"),
         "div_yield_spike": _f("div_yield_spike"),
     }
     if kind == "us":
@@ -1346,8 +1328,8 @@ def backtest_cn_broad(
 
 US_INDEX_META = {"ndx": NDX_INDEX, "spx": SPX_INDEX}
 US_INDEX_NOTES = {
-    "ndx": "日频（10Y日更，Forward PE按月对齐）；QDII 限购下建议小额跟投",
-    "spx": "日频（10Y日更，Forward PE按季对齐）；QDII 限购下建议小额跟投",
+    "ndx": "日频（仅价格参与判定；10Y 利率仅作展示）；QDII 限购下建议小额跟投",
+    "spx": "日频（仅价格参与判定；10Y 利率仅作展示）；QDII 限购下建议小额跟投",
 }
 
 
@@ -1355,10 +1337,10 @@ def backtest_us_index(
     date_range, key, amount=None, amounts=None, panels=None
 ):
     panels = panels or get_panels()
-    daily, historical_growth = panels.us_index_panel(key)
+    daily = panels.us_index_panel(key)
     meta = US_INDEX_META[key]
     code = meta["code"]
-    buy_fn = lambda r, k=key, g=historical_growth: _us_buy_snapshot(k, r, g)  # noqa: E731
+    buy_fn = lambda r, k=key: _us_buy_snapshot(k, r)  # noqa: E731
     sim_amt = (
         _index_simulate_amount(code, amounts, daily, date_range, buy_fn)
         if amounts
@@ -1516,13 +1498,13 @@ def _iter_backtest_configs(panels):
     }
 
     for key in US_INDEX_KEYS:
-        daily, growth = panels.us_index_panel(key)
+        daily = panels.us_index_panel(key)
         meta = US_INDEX_META[key]
         yield {
             "code": meta["code"],
             "name": meta["name"],
             "panel": daily,
-            "buy_fn": lambda r, k=key, g=growth: _us_buy_snapshot(k, r, g),
+            "buy_fn": lambda r, k=key: _us_buy_snapshot(k, r),
             "date_col": "date",
             "price_col": "close",
             "note": US_INDEX_NOTES[key],
@@ -1971,7 +1953,7 @@ def _format_backtest_summary_markdown(rows, date_range, amounts=None):
 
     footnotes = [
         "",
-        "买入次/样本/占比：按交易日计次；纳指/标普 10Y 与价格日更，Forward PE 按月/按季对齐。",
+        "买入次/样本/占比：按交易日计次；纳指/标普仅按日频价格判定，10Y 利率仅作展示。",
         "年内高/低为价格指数收盘极值；买入均价为信号日收盘价算术平均（无买入为 —）；纳指美元计价。",
     ]
     if amounts is not None:

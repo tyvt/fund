@@ -270,7 +270,7 @@
       if (high != null && high > 0) snap.pct_below_high = 1 - live / high;
     }
     var valuationScores = [];
-    ['pe_percentile', 'pb_percentile', 'forward_pe_percentile', 'trailing_pe_percentile']
+    ['pe_percentile', 'pb_percentile']
       .forEach(function (k) {
         var v = num(snap[k]);
         if (v != null) valuationScores.push(clamp(100 - v));

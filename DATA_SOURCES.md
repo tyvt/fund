@@ -19,7 +19,6 @@ flowchart LR
     FRED[FRED]
     Sina[新浪财经]
     Legulegu[乐咕乐股]
-    HoM[History of Market]
     Tencent[腾讯财经]
     Akshare[akshare 封装层]
   end
@@ -100,14 +99,13 @@ flowchart LR
 
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
-| `hom_ndx_forward_pe` | 纳指 100 TTM / Forward PE | `https://historyofmarket.com/api/ndx/forward-pe.json` | TTM 日频 / Forward 月频 | `us_index_data.fetch_pe_payload` |
 | `fred_nasdaq100` | 纳指 100 价格指数 | `…/fredgraph.csv?id=NASDAQ100` | 日频 | `us_index_data.fetch_price_history` |
 | `sina_us_ndx` | 纳指 100 日 K | `…/staticdata/us/.NDX` | 日频 | 交叉校验 / 近期补齐 |
 | `nasdaq_qqq_summary` | QQQ 股息率代理 NDX | `https://api.nasdaq.com/api/quote/QQQ/summary?assetclass=etf` | 日频 | 辅助展示 |
 
-**环境变量**：`NDX_FORWARD_PE_URL`、`SPX_FORWARD_PE_URL`、`FRED_CSV_BASE_URL`
+**环境变量**：`FRED_CSV_BASE_URL`
 
-**本地缓存**：`cache/us/*_forward_pe.json`、`*_price_*.csv`
+**本地缓存**：`cache/us/*_price_*.csv`（仅日频价格；估值 PE 数据已移除）
 
 ### 指数定投缓存文件与字段
 
@@ -118,10 +116,9 @@ flowchart LR
 | `cache/cn/index_perf_<code>.csv` | `date`、`close`、`rolling_pe`、`trading_value` |
 | `cache/cn/indicator_<code>.csv` | `date`、`pe`、`dividend_yield`（全收益指数无此文件） |
 | `cache/cyb/cyb_pe_szse.csv` | `date`、`index_close`、`pe` |
-| `cache/cyb/cyb_pb.csv` | `date`、`pb`、`pb_equal`、`pb_median` |
+| `cache/cyb/cyb_pb.csv` | `date`、`pb`（加权 PB；等权/中位数已移除） |
 | `cache/cyb/cyb_dividend.csv` | `date`、`dividend_yield` |
 | `cache/cyb/cyb_price.csv` | `date`、`close` |
-| `cache/us/ndx_forward_pe.json`、`cache/us/spx_forward_pe.json` | `current`、`trailing`、`forward`；历史记录含 `date`、`value` |
 | `cache/us/ndx_price_akshare.csv`、`cache/us/spx_price_akshare.csv` | `date`、`close` |
 | `cache/us/fred_NASDAQ100.csv`、`cache/us/fred_DGS10.csv` | FRED CSV 原始字段 `observation_date` 与对应序列值 |
 | `cache/us/us10y_akshare.csv` | `date`、`us10y` |
@@ -136,7 +133,7 @@ flowchart LR
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
 | `legulegu_pe` / `legulegu_cyb_pe_page` | 创业板滚动 PE（深交所口径） | API: `https://legulegu.com/api/stock-data/market-pe`；页面: `https://legulegu.com/stockdata/cybPE` | 月度 | `cyb_data.fetch_cyb_pe_szse_official` |
-| `legulegu_pb` | 创业板 PB | `https://legulegu.com/api/stockdata/index-basic-pb` | 日频 | `cyb_data.fetch_cyb_pb_history` |
+| `legulegu_pb` | 创业板加权 PB | `https://legulegu.com/api/stockdata/index-basic-pb` | 日频 | `cyb_data.fetch_cyb_pb_history` |
 | `legulegu_dividend` | 创业板股息率 | `https://legulegu.com/api/stockdata/guxilv` | 日频 | `cyb_data.fetch_cyb_dividend_history` |
 | `sina_a_index` | 创业板指日 K | `https://finance.sina.com.cn/realstock/company/sz399006/hisdata/klc_kl.js` | 日频 | `ak.stock_zh_index_daily('sz399006')` |
 
@@ -171,9 +168,6 @@ StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 
 
 | ID | 数据 | 地址 | 脚本 |
 |----|------|------|------|
-| `multpl_sp500_pe` | 标普 500 Trailing PE | `https://www.multpl.com/s-p-500-pe-ratio/table/by-month` | `scripts/data_crosscheck.py` |
-| `yardeni_forward_pe` | Forward P/E 图表 | `https://yardeni.com/charts/forward-p-es/` | 人工对照 |
-| `barrons_forward_pe` | Birinyi Forward PE | `https://www.barrons.com/market-data/stocks/us/pe-yields` | curl 抓取（SSL 兼容） |
 | `baostock_kline` | A 股日 K | `bs.query_history_k_data_plus` | `scripts/validate_data_baostock.py` |
 | `akshare_etf_sina` | ETF 日 K | `ak.fund_etf_hist_sina` | ETF 跟踪 H30269 等抽检 |
 
@@ -208,7 +202,6 @@ StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 
 | `CSINDEX_INDICATOR_BASE_URL` | 中证指标 Excel |
 | `TENCENT_QUOTE_URL` | 腾讯行情 |
 | `FRED_CSV_BASE_URL` | FRED CSV |
-| `NDX_FORWARD_PE_URL` | History of Market |
 | `SERVERCHAN_API_URL` | Server 酱 |
 | `STOCKDB_HOST` / `STOCKDB_PORT` | 本地 StockDB |
 | `BOND_YIELD_TOKEN` | 东财国债 API 可选 token |

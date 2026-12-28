@@ -9,17 +9,10 @@ from config.price_position import (
 )
 
 # --- 纳斯达克 100（NDX）---
-# 买入：Forward PE 分位 + 10Y 利率斜率 + 年区间位置 + MA 趋势
-NDX_FORWARD_PE_URL = _env_str(
-    "NDX_FORWARD_PE_URL",
-    "https://historyofmarket.com/api/ndx/forward-pe.json",
-)
+# C3 趋势熔断：距近 252 日高点回撤
 NDX_DIVIDEND_PROXY_SYMBOL = _env_str("NDX_DIVIDEND_PROXY_SYMBOL", "QQQ")
 NDX_EXPECTED_GROWTH = _env_float("NDX_EXPECTED_GROWTH", 0.0) or None
 NDX_FALLBACK_EXPECTED_GROWTH = _env_float("NDX_FALLBACK_EXPECTED_GROWTH", 0.19)
-NDX_BUY_FORWARD_PE_PERCENTILE_MAX = _env_float(
-    "NDX_BUY_FORWARD_PE_PERCENTILE_MAX", 87
-)
 NDX_BUY_RATE_SLOPE_LOOKBACK_DAYS = _env_int("NDX_BUY_RATE_SLOPE_LOOKBACK_DAYS", 21)
 NDX_BUY_RATE_MAX_SLOPE = _env_float("NDX_BUY_RATE_MAX_SLOPE", 0.004)
 NDX_HISTORY_YEARS = _env_int("NDX_HISTORY_YEARS", 10)
@@ -59,16 +52,9 @@ NDX_BUY_NEAR_YEAR_LOW_PE_RELAX = _env_float(
 )
 
 # --- 标普 500（SPX，逻辑参考纳斯达克 100）---
-SPX_FORWARD_PE_URL = _env_str(
-    "SPX_FORWARD_PE_URL",
-    "https://historyofmarket.com/api/sp500/forward-pe.json",
-)
 SPX_DIVIDEND_PROXY_SYMBOL = _env_str("SPX_DIVIDEND_PROXY_SYMBOL", "SPY")
 SPX_EXPECTED_GROWTH = _env_float("SPX_EXPECTED_GROWTH", 0.0) or None
 SPX_FALLBACK_EXPECTED_GROWTH = _env_float("SPX_FALLBACK_EXPECTED_GROWTH", 0.10)
-SPX_BUY_FORWARD_PE_PERCENTILE_MAX = _env_float(
-    "SPX_BUY_FORWARD_PE_PERCENTILE_MAX", 87
-)
 SPX_BUY_RATE_SLOPE_LOOKBACK_DAYS = _env_int("SPX_BUY_RATE_SLOPE_LOOKBACK_DAYS", 21)
 SPX_BUY_RATE_MAX_SLOPE = _env_float("SPX_BUY_RATE_MAX_SLOPE", 0.004)
 SPX_HISTORY_YEARS = _env_int("SPX_HISTORY_YEARS", 10)
@@ -110,4 +96,3 @@ SPX_BUY_NEAR_YEAR_LOW_PE_RELAX = _env_float(
 # --- C3 趋势熔断定投（NDX/SPX 共用）---
 US_TREND_STOP_NEAR_HIGH_PCT = _env_float("US_TREND_STOP_NEAR_HIGH_PCT", 0.05)
 US_DAILY_DCA_AMOUNT = _env_float("US_DAILY_DCA_AMOUNT", 50)
-

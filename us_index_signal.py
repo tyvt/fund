@@ -33,12 +33,6 @@ def resolve_expected_growth(key: str, snapshot):
     configured = _cfg(key, "EXPECTED_GROWTH")
     if configured is not None:
         return configured
-    implied = snapshot.get("implied_growth")
-    if implied is not None and implied > 0:
-        return implied
-    historical = snapshot.get("historical_growth")
-    if historical is not None and historical > 0:
-        return historical
     return _cfg(key, "FALLBACK_EXPECTED_GROWTH")
 
 
@@ -178,9 +172,8 @@ def format_section(key: str, snapshot, signal_eval):
 
     from live_snapshot import format_live_meta_extra
 
-    trailing_days = snapshot.get("trailing_history_days", 0)
     live_extra = format_live_meta_extra(snapshot)
-    meta_extras = [x for x in (f"TTM PE 样本 {trailing_days} 日", live_extra) if x]
+    meta_extras = [live_extra] if live_extra else []
     meta_line = format_data_meta_line(
         snapshot.get("data_date") or snapshot.get("date"),
         snapshot.get("history_start"),

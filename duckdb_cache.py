@@ -101,7 +101,7 @@ _CYB_MAPPINGS: dict[str, tuple[str, str, dict[str, str]]] = {
     "cyb_pb": (
         "cyb_board",
         "399006",
-        {"pb": "pb", "pb_equal": "pb_equal", "pb_median": "pb_median"},
+        {"pb": "pb"},
     ),
     "cyb_dividend": (
         "cyb_board",
@@ -314,28 +314,6 @@ def sync_json_to_duckdb(key: str, payload, *, subdir: str = "", us: bool = False
             snapshot_key = f"{'us' if us else subdir or 'root'}:{key}"
             upsert_kv_snapshot(conn, snapshot_key, payload)
 
-            if us and key.endswith("_forward_pe.json"):
-                index_key = "ndx" if key.startswith("ndx") else "spx"
-                for pe_kind, field_name in (
-                    ("trailing", "trailing"),
-                    ("forward", "forward"),
-                    ("forwardOwn", "forward_own"),
-                ):
-                    series = payload.get(pe_kind) or []
-                    if not series:
-                        continue
-                    df = pd.DataFrame(series)
-                    if df.empty or "value" not in df.columns:
-                        continue
-                    df = df.rename(columns={"value": field_name})
-                    upsert_wide_frame(
-                        conn,
-                        df,
-                        domain="us_index_pe",
-                        entity_key=index_key,
-                        fields={field_name: field_name},
-                        source="historyofmarket",
-                    )
     except Exception as exc:
         print(f"  DuckDB JSON 写入跳过 ({key}): {exc}")
 

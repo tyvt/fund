@@ -331,21 +331,6 @@ def us_index_drop_to_buy(key, snapshot):
 
     idx = len(panel) - 1
     row = panel.iloc[-1]
-    if row.get("forward_pe") is None:
-        return None
-
-    base = {
-        "trailing_pe": row.get("trailing_pe"),
-        "forward_pe": row.get("forward_pe"),
-        "trailing_pe_percentile": row.get("trailing_pe_percentile"),
-        "forward_pe_percentile": row.get("forward_pe_percentile"),
-        "us10y_percentile": row.get("us10y_percentile"),
-        "implied_growth": row.get("implied_growth"),
-        "historical_growth": snapshot.get("historical_growth"),
-    }
-
-    daily_window = _cfg_us(key, "DAILY_PERCENTILE_WINDOW")
-    daily_min_days = _cfg_us(key, "DAILY_PERCENTILE_MIN_DAYS")
     low_lookback = _cfg_us(key, "BUY_LOW_LOOKBACK_DAYS")
     high_lookback = _cfg_us(key, "BUY_HIGH_LOOKBACK_DAYS")
     trend_ma_days = _cfg_us(key, "BUY_TREND_MA_DAYS")
@@ -354,43 +339,7 @@ def us_index_drop_to_buy(key, snapshot):
     def check_factor(factor):
         if factor <= 0:
             return False
-        forward_pe = row["forward_pe"] * factor
-        trailing_pe = (
-            row["trailing_pe"] * factor if row.get("trailing_pe") is not None else None
-        )
-        forward_pct = rolling_percentile(
-            panel["forward_pe"],
-            idx,
-            forward_pe,
-            daily_window,
-            daily_min_days,
-        )
-        trailing_pct = None
-        if trailing_pe is not None and "trailing_pe" in panel.columns:
-            trailing_pct = rolling_percentile(
-                panel["trailing_pe"],
-                idx,
-                trailing_pe,
-                daily_window,
-                daily_min_days,
-            )
-        implied = base["implied_growth"]
-        if (
-            trailing_pe is not None
-            and forward_pe is not None
-            and forward_pe > 0
-            and trailing_pe > 0
-        ):
-            implied = (trailing_pe / forward_pe) - 1.0
-
-        snap = {
-            **base,
-            "forward_pe": forward_pe,
-            "trailing_pe": trailing_pe,
-            "forward_pe_percentile": forward_pct,
-            "trailing_pe_percentile": trailing_pct,
-            "implied_growth": implied,
-        }
+        snap = {}
         if "close" in panel.columns:
             new_close = row["close"] * factor
             snap["pct_above_low"] = pct_above_low_for_simulated_close(
@@ -425,19 +374,15 @@ def cyb_drop_to_buy(snapshot):
 
     idx = len(panel) - 1
     row = panel.iloc[-1]
-    if row["pe"] is None or row["pb"] is None:
+    if row["pe"] is None:
         return None
 
     def check_factor(factor):
         if factor <= 0:
             return False
         pe = row["pe"] * factor
-        pb = row["pb"] * factor
         pe_pct = rolling_percentile(
             panel["pe"], idx, pe, CYB_PERCENTILE_WINDOW, CYB_PERCENTILE_MIN_DAYS
-        )
-        pb_pct = rolling_percentile(
-            panel["pb"], idx, pb, CYB_PERCENTILE_WINDOW, CYB_PERCENTILE_MIN_DAYS
         )
         new_close = row["close"] * factor
         pct_above_low = pct_above_low_for_simulated_close(
@@ -455,9 +400,7 @@ def cyb_drop_to_buy(snapshot):
         return evaluate_cyb_signal(
             {
                 "pe": pe,
-                "pb": pb,
                 "pe_percentile": pe_pct,
-                "pb_percentile": pb_pct,
                 "pct_above_low": pct_above_low,
                 "pct_below_high": pct_below_high,
                 "year_range_position": year_range,

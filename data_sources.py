@@ -53,39 +53,10 @@ FRED_US10Y_SERIES = "DGS10"
 """美国 10 年期国债收益率日频序列（1962 年起，百分比数值）"""
 
 
-# ---------------------------------------------------------------------------
-# History of Market（美股指数估值）
-# ---------------------------------------------------------------------------
-HISTORY_OF_MARKET_NDX_FORWARD_PE_URL = (
-    "https://historyofmarket.com/api/ndx/forward-pe.json"
-)
-"""纳斯达克 100 市值加权 TTM PE（日频）+ Bloomberg 一致预期 Forward PE（月频，2001 年起）"""
-
-HISTORY_OF_MARKET_SPX_FORWARD_PE_URL = (
-    "https://historyofmarket.com/api/sp500/forward-pe.json"
-)
-"""标普 500 市值加权 TTM PE（日频）+ Bloomberg 一致预期 Forward PE（月频）"""
-
 NASDAQ_ETF_SUMMARY_URL = (
     "https://api.nasdaq.com/api/quote/{symbol}/summary?assetclass=etf"
 )
 """纳斯达克 ETF 摘要（用于 QQQ 股息率代理 NDX）"""
-
-
-# ---------------------------------------------------------------------------
-# Yale Shiller 长期市场数据
-# ---------------------------------------------------------------------------
-SHILLER_IE_DATA_URL = "http://www.econ.yale.edu/~shiller/data/ie_data.xls"
-"""Robert Shiller《Irrational Exuberance》配套 Excel；含 S&P Composite 月频价格（1871 年起）"""
-
-MULTPL_SP500_PE_TABLE_URL = "https://www.multpl.com/s-p-500-pe-ratio/table/by-month"
-"""Multpl.com 标普 500 滚动市盈率月频表（用于交叉校验，非 Forward PE）"""
-
-YARDENI_FORWARD_PE_CHART_URL = "https://yardeni.com/charts/forward-p-es/"
-"""Yardeni Forward P/E 图表页（无公开 CSV；仅人工对照）"""
-
-BARRONS_PE_YIELDS_URL = "https://www.barrons.com/market-data/stocks/us/pe-yields"
-"""Barron's / WSJ Birinyi P/E & Yields 页；含 S&P 500 / NASDAQ 100 Forward PE（周频，需 VPN）"""
 
 
 # ---------------------------------------------------------------------------
@@ -213,17 +184,6 @@ DATA_SOURCES = [
         "notes": "中证 official indicator.xls 无 PB 列；perf API 亦无 PB。",
     },
     {
-        "id": "legu_index_pe",
-        "name": "乐咕乐股指数市盈率",
-        "url": "akshare.stock_index_pe_lg",
-        "provider": "乐咕乐股（经 akshare）",
-        "frequency": "日/月末混合",
-        "fields": "滚动市盈率分位数（col[7]）等",
-        "used_by": ["csindex_legu.align_legu_pe_percentile"],
-        "indices": "000852",
-        "notes": "分位列为乐咕自算历史分位；股息分位接口未暴露，仍用自算 dividend_percentile。",
-    },
-    {
         "id": "csindex_closeweight",
         "name": "中证指数成分股权重",
         "url": f"{CSINDEX_CLOSEWEIGHT_BASE_URL}/{{code}}closeweight.xls",
@@ -259,29 +219,7 @@ DATA_SOURCES = [
         "fields": "DGS10 收益率（%）",
         "used_by": ["us_index_data.fetch_us10y_history"],
         "env_override": "FRED_CSV_BASE_URL",
-        "notes": "纳斯达克 100 估值信号中的利率环境因子；百分比需除以 100。",
-    },
-    {
-        "id": "hom_ndx_forward_pe",
-        "name": "纳斯达克 100 TTM / Forward PE",
-        "url": HISTORY_OF_MARKET_NDX_FORWARD_PE_URL,
-        "provider": "History of Market（TTM 成分加权 + Bloomberg BEst Forward PE）",
-        "frequency": "TTM 日频 / Forward 月频",
-        "fields": "trailing_pe、forward_pe、历史序列",
-        "used_by": ["us_index_data.fetch_pe_payload", "us_index_signal"],
-        "env_override": "NDX_FORWARD_PE_URL",
-        "notes": "Forward PE 为 12 个月一致预期；TTM PE 自 2025 年中起日频积累。",
-    },
-    {
-        "id": "hom_spx_forward_pe",
-        "name": "标普 500 TTM / Forward PE",
-        "url": HISTORY_OF_MARKET_SPX_FORWARD_PE_URL,
-        "provider": "History of Market（TTM 成分加权 + Bloomberg BEst Forward PE）",
-        "frequency": "TTM 日频 / Forward 月频",
-        "fields": "trailing_pe、forward_pe、历史序列",
-        "used_by": ["us_index_data.fetch_pe_payload（spx）", "us_index_signal"],
-        "env_override": "SPX_FORWARD_PE_URL",
-        "notes": "与 NDX 同源；Forward PE 为 12 个月一致预期。",
+        "notes": "仅作报告展示；百分比需除以 100。",
     },
     {
         "id": "fred_sp500",
@@ -326,17 +264,6 @@ DATA_SOURCES = [
         "used_by": ["美股宽基回测（纳斯达克 100，基日 1985-01-31）", "us_index_data.fetch_price_history"],
         "env_override": "FRED_CSV_BASE_URL / FRED_NASDAQ100_SERIES",
         "notes": "价格指数，不含分红再投资；FRED 首条数据为 1986-01-02。",
-    },
-    {
-        "id": "shiller_sp",
-        "name": "S&P Composite 月频价格",
-        "url": SHILLER_IE_DATA_URL,
-        "provider": "Yale / Robert Shiller",
-        "frequency": "月频",
-        "fields": "S&P Composite 收盘价（与标普 500 自 1957 年起高度一致）",
-        "used_by": ["美股宽基回测（标普 500，1957–2003 段）"],
-        "env_override": "SHILLER_IE_DATA_URL",
-        "notes": "月频数据；与新浪日频拼接用于标普 500 长期回测。",
     },
     {
         "id": "sina_us_inx",
@@ -405,10 +332,10 @@ DATA_SOURCES = [
         "url": LEGULEGU_INDEX_PB_API,
         "provider": "乐咕乐股",
         "frequency": "日频",
-        "fields": "加权/等权/中位数 PB",
+        "fields": "加权市净率 PB",
         "used_by": ["cyb_data.fetch_cyb_pb_history"],
         "akshare": "ak.stock_market_pb_lg(symbol='创业板')",
-        "notes": "经 akshare 封装，需乐咕 CSRF Cookie。",
+        "notes": "经 akshare 封装，需乐咕 CSRF Cookie；仅保留加权 PB，等权/中位数已移除。",
     },
     {
         "id": "legulegu_dividend",
@@ -488,36 +415,6 @@ DATA_SOURCES = [
         "used_by": ["us_index_data.fetch_us10y_history（FRED 失败时回退）"],
         "akshare": "ak.bond_zh_us_rate()",
         "notes": "字段单位为 %；FRED DGS10 不可用时启用。",
-    },
-    {
-        "id": "multpl_sp500_pe",
-        "name": "Multpl 标普 500 滚动 PE",
-        "url": MULTPL_SP500_PE_TABLE_URL,
-        "provider": "Multpl.com",
-        "frequency": "月频",
-        "fields": "S&P 500 Trailing PE",
-        "used_by": ["scripts.data_crosscheck.compare_us_forward_pe_sources"],
-        "notes": "与 History of Market Trailing PE 交叉校验；非 Forward PE。",
-    },
-    {
-        "id": "yardeni_forward_pe",
-        "name": "Yardeni Forward P/E 图表",
-        "url": YARDENI_FORWARD_PE_CHART_URL,
-        "provider": "Yardeni Research",
-        "frequency": "日/周/月",
-        "fields": "Forward P/E（图表）",
-        "used_by": ["scripts.data_crosscheck.compare_us_forward_pe_sources（人工对照）"],
-        "notes": "无公开 CSV 下载，仅作人工核对参考。",
-    },
-    {
-        "id": "barrons_forward_pe",
-        "name": "Barron's Birinyi Forward P/E",
-        "url": BARRONS_PE_YIELDS_URL,
-        "provider": "Barron's / WSJ Market Data（Birinyi Associates）",
-        "frequency": "周频",
-        "fields": "S&P 500 / NASDAQ 100 Trailing & Forward PE",
-        "used_by": ["scripts.data_crosscheck.fetch_barrons_forward_pe_snapshot", "compare_us_forward_pe_sources"],
-        "notes": "Operating earnings 口径；国内 Python requests 常 SSL 失败，抓取走 curl。",
     },
     {
         "id": "serverchan",

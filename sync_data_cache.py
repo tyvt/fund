@@ -27,7 +27,6 @@ from market_data import (
 from us_index_data import (
     build_daily_valuation_panel,
     fetch_dividend_yield_proxy,
-    fetch_pe_payload,
     fetch_price_history,
     fetch_us10y_history,
     trim_us_index_cache,
@@ -145,8 +144,6 @@ def sync_us(force: bool = False, failures: list[str] | None = None) -> list[str]
     lines = []
     for key in US_INDEX_KEYS:
         upper = key.upper()
-        pe = _sync_step(f"{upper} PE", lambda key=key: fetch_pe_payload(key), failures)
-        _record_empty(f"{upper} PE", pe, failures)
         prices = _sync_step(f"{upper} 价格", lambda key=key: fetch_price_history(key), failures)
         _record_empty(f"{upper} 价格", prices, failures)
         bond = _sync_step(
@@ -158,9 +155,9 @@ def sync_us(force: bool = False, failures: list[str] | None = None) -> list[str]
         )
         _record_empty(f"{upper} 股息率", dividends, failures)
         panel = _sync_step(
-            f"{upper} 估值面板", lambda key=key: build_daily_valuation_panel(key), failures
+            f"{upper} 日频面板", lambda key=key: build_daily_valuation_panel(key), failures
         )
-        daily = panel[0] if panel is not _FAILED and panel else None
+        daily = panel if panel is not _FAILED and panel is not None else None
         _record_empty(f"{upper} 日频面板", daily, failures)
         pn = len(prices) if prices is not _FAILED and prices is not None else 0
         dn = len(daily) if daily is not None else 0

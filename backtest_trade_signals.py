@@ -763,10 +763,10 @@ def backtest_all(
             )
 
     for key in US_INDEX_KEYS:
-        daily, growth = panels.us_index_panel(key)
+        daily = panels.us_index_panel(key)
         meta = US_INDEX_META[key]
         us_amt = get_backtest_buy_amount(meta["code"], amounts)
-        us_buy = lambda r, k=key, g=growth: _us_buy_snapshot(k, r, g)
+        us_buy = lambda r, k=key: _us_buy_snapshot(k, r)
         excluded = _skip_or_excluded_trade(
             us_amt,
             amounts,
@@ -1096,9 +1096,9 @@ def collect_trade_chart_tables(
     )
 
     for key in US_INDEX_KEYS:
-        daily, growth = panels.us_index_panel(key)
+        daily = panels.us_index_panel(key)
         meta = US_INDEX_META[key]
-        us_buy = lambda r, k=key, g=growth: _us_buy_snapshot(k, r, g)
+        us_buy = lambda r, k=key: _us_buy_snapshot(k, r)
 
         def _us_sell_dates(c=meta["code"], p=daily, bf=us_buy, enabled=us_index_sell_enabled(key)):
             if not enabled:
@@ -1112,7 +1112,6 @@ def collect_trade_chart_tables(
             us_buy,
             sell_dates_fn=_us_sell_dates if us_index_sell_enabled(key) else None,
             cond_kind="us",
-            cond_growth=growth,
         )
 
     return tables
@@ -1209,7 +1208,7 @@ def _format_config_snapshot(daily_tables=None):
         sell_text = (
             "估值+均线" if code in {c["code"] for c in CN_BROAD_BACKTEST_INDICES}
             else "估值分位(PE/PB≥85%)+PEG≥3.0" if code == CYB_INDEX["code"]
-            else "移动止盈+估值" if code in {US_INDEX_META[k]["code"] for k in US_INDEX_KEYS}
+            else "移动止盈" if code in {US_INDEX_META[k]["code"] for k in US_INDEX_KEYS}
             else "无（仅买）"
         )
         lines.append(f"| {name} | {code} | {buy_text} | {sell_text} |")
@@ -1274,7 +1273,7 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None, dail
         "> 买入/卖出标准：当前 config 阈值  ",
         f"> 每次买入金额：{format_backtest_amount_note(amounts)}  ",
         "> 策略：**分指数独立买卖**（三指数统一买卖口径，不共享资金池）  ",
-        "> 卖出规则：宽基/创业板为估值极值止盈（创业板另含 PEG）；美股为移动止盈+估值  ",
+        "> 卖出规则：宽基/创业板为估值极值止盈（创业板另含 PEG）；美股为移动止盈  ",
         "> 买入触发：信号日买入，默认无冷却期；非每日定投  ",
         "> 区间默认自 2015-01-01",
         "",

@@ -1,7 +1,7 @@
 """蛋卷周频估值与非中证指数日频价格数据。
 
 数据源（公开、无需 Key）：
-- 蛋卷指数估值历史：``GET https://danjuanfunds.com/djapi/index_eva/{pe|pb|roe}_history/{code}?day=all``
+- 蛋卷指数估值历史：``GET https://danjuanfunds.com/djapi/index_eva/{pe|pb}_history/{code}?day=all``
   返回 ``data.index_eva_{kind}_growths``（周频 ``[{kind, ts}]``，ts 为毫秒时间戳）。
 - 蛋卷估值详情：``GET https://danjuanfunds.com/djapi/index_eva/detail/{code}``
   提供当日 ``pe/pb/yeild/roe/pe_percentile/pb_percentile``；``yeild`` 为小数（0.013 = 1.3%）。
@@ -102,7 +102,7 @@ def _load_cached(path, parse_dates=None):
 
 def _fetch_eva_history(dj_code, kind, path, *, force=False) -> pd.DataFrame:
     """拉取并缓存蛋卷周频估值历史；返回 ``[date, kind]``。"""
-    if kind not in ("pe", "pb", "roe"):
+    if kind not in ("pe", "pb"):
         raise ValueError(f"不支持的估值类型: {kind}")
     cached = None if force else _load_cached(path)
     if cached is not None and not cached.empty:
@@ -138,7 +138,7 @@ def _fetch_eva_history(dj_code, kind, path, *, force=False) -> pd.DataFrame:
 
 
 def fetch_danjuan_history(index_code, kind, *, force=False) -> pd.DataFrame:
-    """拉取并缓存周频 PE/PB/ROE 历史；返回 ``[date, kind]``。"""
+    """拉取并缓存周频 PE/PB 历史；返回 ``[date, kind]``。"""
     dj_code = _danjuan_code(index_code)
     return _fetch_eva_history(dj_code, kind, cache_path(f"danjuan_{dj_code}_{kind}.csv"), force=force)
 
@@ -365,7 +365,7 @@ def build_danjuan_valuation_history(
 ):
     """构建与 ``build_cn_broad_valuation_history`` 同 schema 的日频估值面板。
 
-    返回列含 ``date / close / pe / pb / dividend_yield / bond_yield / spread``（及 roe）。
+    返回列含 ``date / close / pe / pb / dividend_yield / bond_yield / spread``。
     周频估值向后对齐最近交易日，超过 ``MAX_VALUATION_STALE_DAYS`` 的交易日丢弃。
     """
     dj_code = _danjuan_code(index_code)
@@ -390,7 +390,7 @@ def build_danjuan_valuation_history(
     panel = attach_bond_yield(panel, bond_history)
 
     valuation = None
-    for kind in ("pe", "pb", "roe"):
+    for kind in ("pe", "pb"):
         try:
             series = fetch_danjuan_history(dj_code, kind)
         except Exception:  # noqa: BLE001
@@ -410,7 +410,7 @@ def build_danjuan_valuation_history(
     valuation["_val_asof_dt"] = asof_datetime(valuation["val_date"])
     panel = pd.merge_asof(
         panel.sort_values("_date_dt"),
-        valuation[["_date_dt", "_val_asof_dt", "val_pe", "val_pb", "val_roe"]].sort_values("_date_dt"),
+        valuation[["_date_dt", "_val_asof_dt", "val_pe", "val_pb"]].sort_values("_date_dt"),
         on="_date_dt",
         direction="backward",
         tolerance=pd.Timedelta(days=MAX_VALUATION_STALE_DAYS),
@@ -421,7 +421,6 @@ def build_danjuan_valuation_history(
 
     panel["pe"] = pd.to_numeric(panel["val_pe"], errors="coerce")
     panel["pb"] = pd.to_numeric(panel.get("val_pb"), errors="coerce")
-    panel["roe"] = pd.to_numeric(panel.get("val_roe"), errors="coerce")
     panel.loc[panel["pe"] <= 0, "pe"] = float("nan")
     panel.loc[panel["pb"] <= 0, "pb"] = float("nan")
 
@@ -438,7 +437,7 @@ def build_danjuan_valuation_history(
     panel = panel.dropna(subset=["pe", "dividend_yield", "bond_yield", "spread"])
 
     drop_cols = [c for c in (
-        "_date_dt", "_val_asof_dt", "val_date", "val_pe", "val_pb", "val_roe"
+        "_date_dt", "_val_asof_dt", "val_date", "val_pe", "val_pb"
     ) if c in panel.columns]
     if drop_cols:
         panel = panel.drop(columns=drop_cols)
@@ -452,7 +451,7 @@ def sync_danjuan(force: bool = False, failures: list[str] | None = None) -> list
     failures = failures if failures is not None else []
     lines = []
     for code, (dj_code, name, _source) in DANJUAN_INDEX_SPECS.items():
-        for kind in ("pe", "pb", "roe"):
+        for kind in ("pe", "pb"):
             label = f"{name} {kind.upper()}历史"
             value = _sync_step(
                 label, lambda code=code, kind=kind: fetch_danjuan_history(code, kind, force=force), failures

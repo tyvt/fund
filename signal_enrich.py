@@ -152,8 +152,6 @@ def build_section_dict(snapshot: dict, signal_eval: dict, lines: list[str]) -> d
 _LIVE_DECISION_SNAPSHOT_KEYS = (
     "pe_percentile",
     "pb_percentile",
-    "forward_pe_percentile",
-    "trailing_pe_percentile",
     "spread_percentile",
     "dividend_yield_percentile",
     "us10y_percentile",

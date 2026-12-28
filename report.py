@@ -261,7 +261,7 @@ def main(argv=None):
         "--us-growth",
         type=float,
         default=None,
-        help="美股模块：预期盈利增速（小数，纳指/标普共用，默认由 TTM/Forward PE 隐含）",
+        help="美股模块：预期盈利增速（小数，纳指/标普共用，仅展示；默认读配置，否则用内置兜底）",
     )
     args = parser.parse_args(argv)
 

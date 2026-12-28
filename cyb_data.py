@@ -56,23 +56,21 @@ def fetch_cyb_pe_history():
 
 
 def fetch_cyb_pb_history():
-    """乐咕乐股创业板板块市净率（加权/等权/中位数，日度）。"""
+    """乐咕乐股创业板板块市净率（加权，日度）。"""
     def _fetch():
         df = ak.stock_market_pb_lg(symbol="创业板")
         out = df.rename(
             columns={
                 "日期": "date",
                 "市净率": "pb",
-                "等权市净率": "pb_equal",
-                "市净率中位数": "pb_median",
             }
         )
         out["date"] = pd.to_datetime(out["date"])
-        for col in ("pb", "pb_equal", "pb_median"):
-            out[col] = pd.to_numeric(out[col], errors="coerce")
+        out["pb"] = pd.to_numeric(out["pb"], errors="coerce")
         return out.dropna(subset=["date", "pb"]).sort_values("date").reset_index(drop=True)
 
-    return get_or_fetch_dataframe("cyb_pb", _fetch, subdir="cyb")
+    frame = get_or_fetch_dataframe("cyb_pb", _fetch, subdir="cyb")
+    return frame[["date", "pb"]].copy()
 
 
 def fetch_cyb_dividend_history():
@@ -113,9 +111,9 @@ def build_cyb_valuation_panel():
     prices = fetch_cyb_price_history()
 
     panel = prices[["date", "close"]].dropna(subset=["date", "close"]).sort_values("date")
-    pb_src = pb[["date", "pb", "pb_equal", "pb_median"]].dropna(
-        subset=["date", "pb"]
-    ).sort_values("date").rename(columns={"date": "pb_source_date"})
+    pb_src = pb[["date", "pb"]].dropna(subset=["date", "pb"]).sort_values("date").rename(
+        columns={"date": "pb_source_date"}
+    )
     panel = pd.merge_asof(
         panel,
         pb_src,
@@ -156,7 +154,7 @@ def build_cyb_valuation_panel():
     panel["pe"] = panel["pe_official"] * (
         panel["close"] / panel["close_at_pe_source"]
     )
-    panel = panel.dropna(subset=["pe", "pb", "pb_equal", "dividend_yield"])
+    panel = panel.dropna(subset=["pe", "pb", "dividend_yield"])
     panel["date_only"] = panel["date"].dt.date
     drop_cols = [
         "pb_source_date",
@@ -333,12 +331,6 @@ def attach_percentiles(
     out = panel.copy()
     out["pe_percentile"] = rolling_percentile_series(out["pe"], window, min_days)
     out["pb_percentile"] = rolling_percentile_series(out["pb"], window, min_days)
-    out["pb_equal_percentile"] = rolling_percentile_series(
-        out["pb_equal"], window, min_days
-    )
-    out["pb_median_percentile"] = rolling_percentile_series(
-        out["pb_median"], window, min_days
-    )
     out["dividend_percentile"] = rolling_percentile_series(
         out["dividend_yield"], div_window, min_days
     )
@@ -395,8 +387,6 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
 
     pe = float(latest["pe"])
     pb = float(latest["pb"])
-    pb_equal = float(latest["pb_equal"])
-    pb_median = float(latest["pb_median"])
     dividend_yield = float(latest["dividend_yield"])
 
     snapshot = {
@@ -406,8 +396,6 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         "close": float(latest["close"]),
         "pe": pe,
         "pb": pb,
-        "pb_equal": pb_equal,
-        "pb_median": pb_median,
         "dividend_yield": dividend_yield,
         "historical_growth": hist_growth,
         "pe_percentile": latest["pe_percentile"],
@@ -415,8 +403,6 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         "market_pe_percentile": latest.get("market_pe_percentile"),
         "weekly_pe_pct": latest.get("weekly_pe_pct"),
         "weekly_pb_pct": latest.get("weekly_pb_pct"),
-        "pb_equal_percentile": latest["pb_equal_percentile"],
-        "pb_median_percentile": latest["pb_median_percentile"],
         "dividend_percentile": latest["dividend_percentile"],
         "pct_above_low": pct_above_low,
         "pct_below_high": (

@@ -36,8 +36,6 @@ def _valuation_component(snapshot: dict, signal_eval: dict) -> float:
     for key in (
         "pe_percentile",
         "pb_percentile",
-        "forward_pe_percentile",
-        "trailing_pe_percentile",
     ):
         inverted = _invert_percentile(snapshot.get(key))
         if inverted is not None:
