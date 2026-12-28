@@ -56,7 +56,7 @@ def test_removed_sources_not_registered_and_gate_sources_kept():
         "barrons_forward_pe",
     }
     assert ids.isdisjoint(removed)
-    assert {"legu_index_pb", "legulegu_pb", "legulegu_pe", "danjuan_dividend_pb", "fred_us10y"} <= ids
+    assert {"danjuan_cn_broad_pb", "legulegu_pb", "legulegu_pe", "danjuan_dividend_pb", "fred_us10y"} <= ids
     assert not hasattr(__import__("config"), "NDX_FORWARD_PE_URL")
     assert not hasattr(__import__("config"), "SHILLER_IE_DATA_URL")
 

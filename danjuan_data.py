@@ -48,6 +48,11 @@ DIVIDEND_PB_CODES = {
     "H30269": "CSIH30269",
 }
 
+# 宽基指数 PB 历史（蛋卷公开接口，周频；仅 000852 由此替代乐咕月频 PB）
+CN_BROAD_WEEKLY_PB_CODES = {
+    "000852": "SH000852",
+}
+
 MAX_VALUATION_STALE_DAYS = 14
 _REQUEST_TIMEOUT = 20
 
@@ -221,9 +226,22 @@ def _dividend_pb_code(index_code) -> str:
     return DIVIDEND_PB_CODES[code]
 
 
+def _cn_broad_pb_code(index_code) -> str:
+    code = str(index_code).strip().upper()
+    if code not in CN_BROAD_WEEKLY_PB_CODES:
+        raise ValueError(f"未知宽基周频 PB 指数代码: {index_code}")
+    return CN_BROAD_WEEKLY_PB_CODES[code]
+
+
 def fetch_dividend_pb_history(index_code, *, force=False) -> pd.DataFrame:
     """拉取并缓存红利指数周频 PB 历史（蛋卷）；返回 ``[date, pb]``。"""
     dj_code = _dividend_pb_code(index_code)
+    return _fetch_eva_history(dj_code, "pb", cache_path(f"danjuan_{dj_code}_pb.csv"), force=force)
+
+
+def fetch_cn_broad_pb_history(index_code, *, force=False) -> pd.DataFrame:
+    """拉取并缓存宽基指数周频 PB 历史（蛋卷）；返回 ``[date, pb]``。"""
+    dj_code = _cn_broad_pb_code(index_code)
     return _fetch_eva_history(dj_code, "pb", cache_path(f"danjuan_{dj_code}_pb.csv"), force=force)
 
 
@@ -274,26 +292,29 @@ def fetch_dividend_pb_detail(index_code, *, force=False) -> dict:
     return _fetch_eva_detail(dj_code, cache_path(f"danjuan_{dj_code}_detail.csv"), force=force)
 
 
-def align_dividend_pb(index_code, dates, *, force=False) -> pd.Series:
-    """按交易日前向对齐蛋卷周频 PB（14 天容忍，不使用未来数据）。
+def fetch_cn_broad_pb_detail(index_code, *, force=False) -> dict:
+    """拉取并缓存宽基指数当日估值详情（蛋卷）。"""
+    dj_code = _cn_broad_pb_code(index_code)
+    return _fetch_eva_detail(dj_code, cache_path(f"danjuan_{dj_code}_detail.csv"), force=force)
 
-    返回与 ``dates`` 等长的 ``pb`` Series；非红利两指数直接返回全 NaN，
-    不触发网络请求。
-    """
+
+def _align_weekly_pb(history, dates) -> pd.Series:
+    """按交易日前向对齐周频 PB（14 天容忍，不使用未来数据）。"""
     result = pd.Series(float("nan"), index=range(len(dates)), name="pb", dtype="float64")
-    if index_code not in DIVIDEND_PB_CODES or len(dates) == 0:
+    if history is None or history.empty or len(dates) == 0:
         return result
-    history = fetch_dividend_pb_history(index_code, force=force)
-    if history is None or history.empty:
-        return result
-    target = pd.DataFrame({"date": pd.to_datetime(pd.Series(dates).reset_index(drop=True))})
-    target["date_dt"] = asof_datetime(target["date"])
+    target = pd.DataFrame(
+        {
+            "date_dt": asof_datetime(pd.Series(dates).reset_index(drop=True)),
+            "_pos": np.arange(len(dates)),
+        }
+    )
     val = history[["date", "pb"]].copy()
     val["date_dt"] = asof_datetime(val["date"])
     val["_asof_dt"] = val["date_dt"]
     val = val.sort_values("date_dt")
     merged = pd.merge_asof(
-        target[["date_dt"]].sort_values("date_dt"),
+        target.sort_values("date_dt"),
         val[["date_dt", "_asof_dt", "pb"]],
         on="date_dt",
         direction="backward",
@@ -303,8 +324,34 @@ def align_dividend_pb(index_code, dates, *, force=False) -> pd.Series:
     pb = pd.to_numeric(merged["pb"], errors="coerce").where(
         stale_days <= MAX_VALUATION_STALE_DAYS
     )
-    result.iloc[:] = pb.to_numpy(dtype=float)
+    ordered = pd.Series(
+        pb.to_numpy(dtype=float), index=merged["_pos"].to_numpy()
+    ).sort_index()
+    result.iloc[:] = ordered.to_numpy(dtype=float)
     return result
+
+
+def align_dividend_pb(index_code, dates, *, force=False) -> pd.Series:
+    """按交易日前向对齐蛋卷周频 PB（14 天容忍，不使用未来数据）。
+
+    返回与 ``dates`` 等长的 ``pb`` Series；非红利两指数直接返回全 NaN，
+    不触发网络请求。
+    """
+    result = pd.Series(float("nan"), index=range(len(dates)), name="pb", dtype="float64")
+    if index_code not in DIVIDEND_PB_CODES or len(dates) == 0:
+        return result
+    return _align_weekly_pb(fetch_dividend_pb_history(index_code, force=force), dates)
+
+
+def align_cn_broad_pb(index_code, dates, *, force=False) -> pd.Series:
+    """按交易日前向对齐宽基周频 PB（14 天容忍，不使用未来数据）。
+
+    仅 ``CN_BROAD_WEEKLY_PB_CODES`` 中的指数取数；其余返回全 NaN，不触发网络请求。
+    """
+    result = pd.Series(float("nan"), index=range(len(dates)), name="pb", dtype="float64")
+    if index_code not in CN_BROAD_WEEKLY_PB_CODES or len(dates) == 0:
+        return result
+    return _align_weekly_pb(fetch_cn_broad_pb_history(index_code, force=force), dates)
 
 
 def _fetch_price_online(index_code) -> pd.DataFrame:
@@ -490,6 +537,28 @@ def sync_dividend_pb(force: bool = False, failures: list[str] | None = None) -> 
         label = f"{code} 估值详情"
         value = _sync_step(
             label, lambda code=code: fetch_dividend_pb_detail(code, force=force), failures
+        )
+        _record_empty(label, value, failures)
+        n = len(value) if value is not _FAILED and hasattr(value, "__len__") else 0
+        lines.append(f"  {code} ({dj_code}): PB {n} 行")
+    return lines
+
+
+def sync_cn_broad_pb(force: bool = False, failures: list[str] | None = None) -> list[str]:
+    """同步宽基蛋卷周频 PB 历史与详情缓存，供 sync_data_cache 调用。"""
+    from sync_data_cache import _FAILED, _record_empty, _sync_step
+
+    failures = failures if failures is not None else []
+    lines = []
+    for code, dj_code in CN_BROAD_WEEKLY_PB_CODES.items():
+        label = f"{code} PB历史"
+        value = _sync_step(
+            label, lambda code=code: fetch_cn_broad_pb_history(code, force=force), failures
+        )
+        _record_empty(label, value, failures)
+        label = f"{code} 估值详情"
+        value = _sync_step(
+            label, lambda code=code: fetch_cn_broad_pb_detail(code, force=force), failures
         )
         _record_empty(label, value, failures)
         n = len(value) if value is not _FAILED and hasattr(value, "__len__") else 0

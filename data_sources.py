@@ -173,17 +173,6 @@ DATA_SOURCES = [
         "notes": "A 股宽基与中证策略指数的主力日频来源；不含市净率。",
     },
     {
-        "id": "legu_index_pb",
-        "name": "乐咕乐股指数市净率",
-        "url": "akshare.stock_index_pb_lg",
-        "provider": "乐咕乐股（经 akshare）",
-        "frequency": "日频",
-        "fields": "市净率、等权市净率、中位数",
-        "used_by": ["csindex_broad_pb.align_csindex_broad_pb"],
-        "indices": "000852（symbol 为中文简称）",
-        "notes": "中证 official indicator.xls 无 PB 列；perf API 亦无 PB。",
-    },
-    {
         "id": "csindex_closeweight",
         "name": "中证指数成分股权重",
         "url": f"{CSINDEX_CLOSEWEIGHT_BASE_URL}/{{code}}closeweight.xls",
@@ -325,6 +314,19 @@ DATA_SOURCES = [
             "dividend_data.build_signal_history（pb、pb_percentile）",
         ],
         "notes": "公开无需 Key；周频按交易日前向对齐（merge_asof backward，14天容忍，无前视），756/60 滚动分位与 PE/spread 同口径。",
+    },
+    {
+        "id": "danjuan_cn_broad_pb",
+        "name": "中证1000 市净率 PB（蛋卷）",
+        "url": "https://danjuanfunds.com/djapi/index_eva/pb_history/SH000852?day=all",
+        "provider": "蛋卷基金",
+        "frequency": "周频",
+        "fields": "000852 市净率 PB",
+        "used_by": [
+            "danjuan_data.fetch_cn_broad_pb_history",
+            "cn_broad_data.build_cn_broad_valuation_history（pb、buy_pb_abs_max=2.0）",
+        ],
+        "notes": "公开无需 Key；替代原乐咕月频 PB，按交易日前向对齐（merge_asof backward，14天容忍，无前视）。",
     },
     {
         "id": "legulegu_pb",

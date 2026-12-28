@@ -187,11 +187,14 @@ def build_cn_broad_valuation_history(
 
     panel = panel.dropna(subset=["pe", "dividend_yield", "bond_yield"])
     panel["spread"] = panel["dividend_yield"] - panel["bond_yield"]
-    from csindex_broad_pb import align_csindex_broad_pb
+    import danjuan_data
 
-    panel["pb"] = align_csindex_broad_pb(index_code, panel["date"]).to_numpy(
-        dtype=float
-    )
+    if index_code in danjuan_data.CN_BROAD_WEEKLY_PB_CODES:
+        panel["pb"] = danjuan_data.align_cn_broad_pb(index_code, panel["date"]).to_numpy(
+            dtype=float
+        )
+    else:
+        panel["pb"] = float("nan")
     drop_cols = [
         c
         for c in ("date_dt", "official_pe", "official_div")
