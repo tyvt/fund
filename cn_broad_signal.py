@@ -676,7 +676,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     failed = [c["name"] for c in applicable if not c["passed"]]
     if low_drop_exempt:
         summary = (
-            f"较前低涨幅<{buy_low_drop_exempt_limit() * 100:g}%，"
+            f"较前低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
             "豁免全部买入条件直接买入"
         )
     elif is_buy:

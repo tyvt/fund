@@ -1,8 +1,18 @@
 """深证100（399330）PE/PB 分位（32/15）与近1年区间 0.55、科创50（000688）日频 PE 分位 40 / 周频 PB 15 买入阈值边界、env 覆盖单测。"""
 
+import pytest
+
 from config.cn_broad import get_cn_broad_signal_config
 from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
 from price_position import effective_max_above_low_pct
+
+
+@pytest.fixture(autouse=True)
+def _disable_low_rise_exemption(monkeypatch):
+    """阈值边界单测隔离较前低涨幅≤10%全条件豁免，避免 fixtures（+1%）被豁免。"""
+    import config
+
+    monkeypatch.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", -1.0)
 
 
 def _snapshot(

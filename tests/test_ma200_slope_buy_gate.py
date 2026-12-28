@@ -13,6 +13,14 @@ from price_position import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _disable_low_rise_exemption(monkeypatch):
+    """MA200 硬门单测隔离较前低涨幅≤10%全条件豁免，避免 fixtures（+1%）被豁免。"""
+    import config
+
+    monkeypatch.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", -1.0)
+
+
 def _cn_broad_snapshot(slope=-0.01, code="399330"):
     base = {
         "code": code,

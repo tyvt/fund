@@ -1,12 +1,21 @@
 """创业板买入阈值（蛋卷周频 PB≤28、PE 周频闸关闭、距30日低点≤14%）边界单测。"""
 
 import config.cyb as cyb_config
+import pytest
 from config.cyb import (
     CYB_BUY_WEEKLY_PE_PCT_MAX,
     CYB_BUY_WEEKLY_PB_PCT_MAX,
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
 )
 from cyb_signal import evaluate_cyb_signal
+
+
+@pytest.fixture(autouse=True)
+def _disable_low_rise_exemption(monkeypatch):
+    """阈值边界单测隔离较前低涨幅≤10%全条件豁免，避免 fixtures（+1%）被豁免。"""
+    import config
+
+    monkeypatch.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", -1.0)
 
 
 def _snapshot(
