@@ -20,7 +20,10 @@ from drop_to_buy import (
 )
 from price_position import (
     build_buy_price_ceilings,
+    buy_low_drop_exempt,
+    buy_low_drop_exempt_limit,
     effective_max_above_low_pct,
+    make_low_drop_exempt_criterion,
     make_ma200_slope_criterion,
     make_price_position_criterion,
     ma200_slope_ok,
@@ -152,10 +155,13 @@ def evaluate_cyb_signal(snapshot):
         )
     is_buy = price_position_ok(snapshot.get("pct_above_low"), max_above_low) and weekly_ok
     ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    is_buy = bool(is_buy) and ma200_ok
+    low_drop_exempt = buy_low_drop_exempt(snapshot.get("pct_above_low"))
+    is_buy = bool(low_drop_exempt or (bool(is_buy) and ma200_ok))
     criteria.append(make_ma200_slope_criterion(snapshot.get("ma_slope_pct")))
+    if low_drop_exempt:
+        criteria.append(make_low_drop_exempt_criterion(snapshot.get("pct_above_low")))
 
-    if is_buy and not rebuy_allowed_after_take_profit(
+    if is_buy and not low_drop_exempt and not rebuy_allowed_after_take_profit(
         close=snapshot.get("close"),
         cost_basis=snapshot.get("recent_signal_buy_avg"),
         peak_price=snapshot.get("peak_since_last_buy"),
@@ -196,7 +202,11 @@ def evaluate_cyb_signal(snapshot):
         display_criteria = sell_criteria
     elif is_buy:
         signal_short = SIGNAL_BUY
-        summary = "价格/趋势与周频估值达标"
+        summary = (
+            f"较前低涨幅<{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
+            if low_drop_exempt
+            else "价格/趋势与周频估值达标"
+        )
         display_criteria = criteria
     elif not ma200_ok and all(c["passed"] for c in criteria if not c.get("display_only")):
         signal_short = SIGNAL_HOLD

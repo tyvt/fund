@@ -154,9 +154,15 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         DIVIDEND_YIELD_SPIKE_WAIVE_RANGE_PCT,
     )
     from dividend_data import dividend_sustainability_ok
+    from price_position import (
+        buy_low_drop_exempt,
+        buy_low_drop_exempt_limit,
+        make_low_drop_exempt_criterion,
+    )
 
     cfg = get_dividend_signal_config(index_code)
     pct_above_low = buy_eval.get("pct_above_low")
+    low_drop_exempt = buy_low_drop_exempt(pct_above_low)
     max_above_low = cfg.get("buy_max_above_low_pct")
     year_range = buy_eval.get("year_range_position")
     spread_10y_pct = buy_eval.get("spread_10y_percentile")
@@ -199,10 +205,16 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         failed_b = [
             c["name"] for c in b_criteria if c["applicable"] and not c["passed"]
         ]
+        if low_drop_exempt:
+            b_criteria = [*b_criteria, make_low_drop_exempt_criterion(pct_above_low)]
         summary_b = (
-            "B 闸门达标"
-            if is_buy_b
-            else (f"未达标项: {'、'.join(failed_b)}" if failed_b else "未满足买入条件")
+            f"较前低涨幅<{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
+            if low_drop_exempt
+            else (
+                "B 闸门达标"
+                if is_buy_b
+                else (f"未达标项: {'、'.join(failed_b)}" if failed_b else "未满足买入条件")
+            )
         )
         return {
             "signal_short": SIGNAL_BUY if is_buy_b else SIGNAL_HOLD,
@@ -309,7 +321,14 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
     is_buy = buy_eval.get("is_buy", False)
     signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
 
-    if is_buy:
+    if low_drop_exempt:
+        buy_criteria.append(make_low_drop_exempt_criterion(pct_above_low))
+    if low_drop_exempt:
+        summary = (
+            f"较前低涨幅<{buy_low_drop_exempt_limit() * 100:g}%，"
+            "豁免全部买入条件直接买入"
+        )
+    elif is_buy:
         summary = "股息率相对国债有足够优势，且估值处于历史偏低区间"
     else:
         failed = [c["name"] for c in buy_criteria if c["applicable"] and not c["passed"]]

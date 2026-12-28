@@ -32,6 +32,14 @@ def _env_float(name, default):
     return float(value)
 
 
+def _env_float_or_default(name, default):
+    """读取浮点 env；非法值/空串回退默认，避免单个错误配置导致导入失败。"""
+    try:
+        return _env_float(name, default)
+    except (TypeError, ValueError):
+        return default
+
+
 def _env_int(name, default):
     value = os.environ.get(name)
     if value is None or value == "":
@@ -75,4 +83,3 @@ def _build_annual_investment_budget_by_year():
         if value is not None and value != "":
             out[year] = float(value)
     return out
-

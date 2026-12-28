@@ -261,6 +261,55 @@ def make_ma200_slope_criterion(slope_pct, max_slope_pct=None, *, display_only=Tr
     )
 
 
+def buy_low_drop_exempt_limit(threshold_pct=None):
+    """较前低跌幅豁免阈值（默认取全局配置 -0.10）。"""
+    from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
+
+    return BUY_LOW_DROP_EXEMPT_MAX_PCT if threshold_pct is None else float(threshold_pct)
+
+
+def buy_low_drop_exempt(pct_above_low, threshold_pct=None):
+    """较前低涨幅 < 阈值（默认 -10%）时豁免全部买入条件；缺失/NaN/非数值不豁免。"""
+    limit = buy_low_drop_exempt_limit(threshold_pct)
+    try:
+        if pct_above_low is None or pd.isna(pct_above_low):
+            return False
+        return float(pct_above_low) < limit
+    except (TypeError, ValueError):
+        return False
+
+
+def buy_low_drop_exempt_mask(series, threshold_pct=None):
+    """向量化较前低跌幅豁免；缺失/NaN 一律不豁免。"""
+    limit = buy_low_drop_exempt_limit(threshold_pct)
+    s = pd.to_numeric(series, errors="coerce")
+    return s.notna() & (s < limit)
+
+
+def make_low_drop_exempt_criterion(pct_above_low, threshold_pct=None, *, display_only=True):
+    """生成较前低跌幅豁免展示行（display_only，不参与评分）。"""
+    limit = buy_low_drop_exempt_limit(threshold_pct)
+    exempt = buy_low_drop_exempt(pct_above_low, limit)
+    try:
+        detail = (
+            f"较前低 {float(pct_above_low) * 100:+.2f}%"
+            if pct_above_low is not None and not pd.isna(pct_above_low)
+            else "较前低 —"
+        )
+    except (TypeError, ValueError):
+        detail = "较前低 —"
+    detail += f"（需<{_format_pct_threshold(limit)}，豁免全部买入条件）"
+    return make_criterion(
+        None,
+        exempt,
+        detail,
+        "较前低跌幅未达豁免阈值",
+        applicable=True,
+        indicator_id="low_drop_exempt",
+        display_only=display_only,
+    )
+
+
 def price_position_ok(pct_above_low, max_above_low_pct):
     """距低点涨幅是否在允许范围内。"""
     if max_above_low_pct is None:

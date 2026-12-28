@@ -198,6 +198,16 @@ _reg(
 )
 _reg(
     _Spec(
+        "low_drop_exempt",
+        "较前低跌幅豁免",
+        "core",
+        ("buy_low_drop_exempt_max_pct",),
+        ("pct_above_low",),
+        tip="较滚动前低涨幅 < -10%（默认）时豁免全部买入条件直接买入；缺失/NaN 不豁免。",
+    )
+)
+_reg(
+    _Spec(
         "trend_fuse",
         "趋势熔断",
         "core",

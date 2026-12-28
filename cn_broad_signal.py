@@ -22,11 +22,15 @@ from drop_to_buy import (
 )
 from price_position import (
     build_buy_price_ceilings,
+    buy_low_drop_exempt,
+    buy_low_drop_exempt_limit,
+    buy_low_drop_exempt_mask,
     drawdown_from_high_ok,
     effective_drawdown_threshold,
     effective_max_above_low_pct,
     is_near_year_low,
     make_drawdown_from_high_criterion,
+    make_low_drop_exempt_criterion,
     make_ma200_slope_criterion,
     make_price_position_criterion,
     make_year_range_criterion,
@@ -643,9 +647,10 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and vr_ok
     ) or _cn_broad_rescue_buy(snapshot, cfg)
     ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    is_buy = bool(is_buy) and ma200_ok
+    low_drop_exempt = buy_low_drop_exempt(snapshot.get("pct_above_low"))
+    is_buy = bool(low_drop_exempt or (bool(is_buy) and ma200_ok))
 
-    if is_buy and not buy_only:
+    if is_buy and not buy_only and not low_drop_exempt:
         from config import SELL_REBUY_GATE_ENABLED, SELL_REBUY_MAX_GAIN_PCT
         from sell_trailing import rebuy_allowed_after_take_profit
 
@@ -669,7 +674,12 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         is_buy = False
 
     failed = [c["name"] for c in applicable if not c["passed"]]
-    if is_buy:
+    if low_drop_exempt:
+        summary = (
+            f"较前低涨幅<{buy_low_drop_exempt_limit() * 100:g}%，"
+            "豁免全部买入条件直接买入"
+        )
+    elif is_buy:
         summary = (
             "自身PE/PB分位与价格位置处历史有利区间"
             if pb_mode
@@ -778,6 +788,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         *display_criteria,
         make_ma200_slope_criterion(snapshot.get("ma_slope_pct")),
     ]
+    if low_drop_exempt:
+        display_criteria.append(make_low_drop_exempt_criterion(snapshot.get("pct_above_low")))
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
     display_score = sum(1 for c in scored_criteria if c["passed"])
 
@@ -982,6 +994,7 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         mask = mask | pd.Series(rescue, index=panel.index)
     slope = panel["ma_slope_pct"] if "ma_slope_pct" in panel.columns else pd.Series(pd.NA, index=panel.index)
     mask = mask & ma200_slope_mask(slope)
+    mask = mask | buy_low_drop_exempt_mask(pct_above_low)
     return mask
 
 

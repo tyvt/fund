@@ -1,6 +1,6 @@
 """价格位置与趋势过滤（全局默认）。"""
 
-from config.env import _env_float, _env_int
+from config.env import _env_float, _env_float_or_default, _env_int
 
 # 滚动区间位置（默认近 252 交易日 ≈ 1 年）：0=窗口内最低、1=窗口内最高
 BUY_RANGE_LOOKBACK_DAYS = _env_int("BUY_RANGE_LOOKBACK_DAYS", 252)
@@ -23,3 +23,5 @@ BUY_TREND_DOWNTREND_MAX_RANGE_PCT = _env_float(
 )
 # 非红利 A 股买入硬门：MA200 60 日斜率 > 该阈值时禁止买入（0.0 即斜率向上禁买）
 BUY_MA200_SLOPE_MAX_PCT = _env_float("BUY_MA200_SLOPE_MAX_PCT", 0.0)
+# 全指数买入豁免：较滚动前低涨幅 < 该阈值（默认 -10%）时跳过全部买入条件直接买入
+BUY_LOW_DROP_EXEMPT_MAX_PCT = _env_float_or_default("BUY_LOW_DROP_EXEMPT_MAX_PCT", -0.10)

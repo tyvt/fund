@@ -501,6 +501,7 @@ python backtest_trade_signals.py
 - **近1年中高位**（区间位置 > `BUY_MID_RANGE_POSITION_PCT`，默认 45%）：收紧距低点涨幅（上限降至 `BUY_MID_RANGE_MAX_ABOVE_LOW_PCT`，默认 6%），避免反弹途中追高。
 - **硬性上限**：无论估值多便宜，区间位置超过 `buy_max_year_range_pct` 一律不买。
 - **均线趋势**（`MA200` 斜率，默认 60 日变化率）：MA 斜率 ≥ `BUY_TREND_MIN_MA_SLOPE_PCT`（默认 -2%）视为企稳可买；若 MA 仍明显下行，仅当近1年区间 ≤ `BUY_TREND_DOWNTREND_MAX_RANGE_PCT`（默认 10%）才允许买入，避免熊市反弹途中追高。
+- **急跌豁免**（全指数通用）：`pct_above_low < BUY_LOW_DROP_EXEMPT_MAX_PCT`（默认 `-0.10`，即收盘价低于滚动前低 10% 以上）时跳过全部买入条件直接买入；严格小于，缺失/NaN 不豁免，卖出信号优先与冷却期/金额风控仍生效。
 
 各指数 `buy_max_year_range_pct` 示例：科创50 **38%**、创业板 **42%**、纳指100 **68%**。
 
@@ -508,7 +509,7 @@ python backtest_trade_signals.py
 
 上述指标已接入：`report.py` 报告输出、`backtest_buy_signals.py` / `backtest_trade_signals.py` 回测、`drop_to_buy.py` 盘中推演。
 
-趋势相关环境变量（见 `push.example.env`）：`BUY_TREND_MA_DAYS`、`BUY_TREND_SLOPE_LOOKBACK_DAYS`、`BUY_TREND_MIN_MA_SLOPE_PCT`、`BUY_TREND_DOWNTREND_MAX_RANGE_PCT`。
+趋势相关环境变量（见 `push.example.env`）：`BUY_TREND_MA_DAYS`、`BUY_TREND_SLOPE_LOOKBACK_DAYS`、`BUY_TREND_MIN_MA_SLOPE_PCT`、`BUY_TREND_DOWNTREND_MAX_RANGE_PCT`、`BUY_LOW_DROP_EXEMPT_MAX_PCT`。
 
 ---
 

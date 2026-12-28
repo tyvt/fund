@@ -249,6 +249,10 @@ def is_buy_signal(
     pct_below_high<回撤下限（B 闸默认 10%；可用 env 覆盖）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
     其余指数/模式走 veto 旧逻辑。
     """
+    from price_position import buy_low_drop_exempt
+
+    if buy_low_drop_exempt(pct_above_low):
+        return True
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] == "B":
         sp_stop = (
