@@ -14,10 +14,10 @@ CYB_BUY_MARKET_PE_PCT_MAX = _env_float("CYB_BUY_MARKET_PE_PCT_MAX", 0.0)
 # （原大盘PE分位≤52 基准：买次 395、+97.50%、XIRR 18.32%、夏普 0.82、-20.67%）。
 # 2026-12-24 细网格消融后 PB 上限由 20 收回 10：PE≤20 且 PB≤20 为买次 320、+107.03%、
 # XIRR 17.82%、夏普 0.81、-20.48%；收紧后收益/夏普回升，代价是当前 PB 19.05 不触发买入。
-# 2026-12-25 增买次：总收益金额(profit)不低于基线前提下 PE 关闸 + 周频 PB≤28（profit 消融网格）。
-# 相对原 PE≤20/PB≤10（301 买 / profit +41,549 / XIRR 19.40%）：477 买、profit +53,426、return% 99.26%、XIRR 19.09%。
+# 2026-12-28：周频 PB 上限 28→20（在 PE 关闸前提下收紧估值闸门）。
+# 历史参考：2026-12-25 PB≤28 消融（477 买、profit +53,426、XIRR 19.09%）；更早日 PB≤10。
 CYB_BUY_WEEKLY_PE_PCT_MAX = _env_float("CYB_BUY_WEEKLY_PE_PCT_MAX", 0.0)
-CYB_BUY_WEEKLY_PB_PCT_MAX = _env_float("CYB_BUY_WEEKLY_PB_PCT_MAX", 28.0)
+CYB_BUY_WEEKLY_PB_PCT_MAX = _env_float("CYB_BUY_WEEKLY_PB_PCT_MAX", 20.0)
 CYB_PERCENTILE_WINDOW = _env_int("CYB_PERCENTILE_WINDOW", 2520)
 CYB_DIV_PERCENTILE_WINDOW = _env_int("CYB_DIV_PERCENTILE_WINDOW", 1260)
 CYB_PERCENTILE_MIN_DAYS = _env_int("CYB_PERCENTILE_MIN_DAYS", 120)
