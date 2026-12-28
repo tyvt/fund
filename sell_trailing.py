@@ -281,6 +281,10 @@ def simulate_trades_trailing(
                     days_since_buy=days_since,
                 )
 
+        # 与宽基展示一致：同日移动止盈优先于信号买入（面板买入评估无模拟成本/峰值）。
+        if is_sell:
+            is_buy = False
+
         if is_buy and units > 0 and avg_cost is not None:
             if not rebuy_allowed_after_take_profit(
                 close=price,
@@ -296,7 +300,8 @@ def simulate_trades_trailing(
         buy_amount = _resolve_buy_amount(amount, row) if is_buy else 0.0
         if is_buy and buy_amount > 0:
             new_units = buy_amount / price
-            if units <= 0 or sold_since_buy:
+            fresh_position = units <= 0 or sold_since_buy
+            if fresh_position:
                 initial_units_at_position = 0.0
                 stages_triggered.clear()
             units += new_units
@@ -306,7 +311,11 @@ def simulate_trades_trailing(
             buy_count += 1
             buy_dates.append(day)
             last_buy_dt = dt
-            peak_since_buy = price
+            # 定投加仓不重置持仓段峰值，否则回撤止盈在频繁买入下永不触发。
+            if fresh_position:
+                peak_since_buy = price
+            else:
+                peak_since_buy = max(peak_since_buy, price)
             trade_capital.record_buy(dt, buy_amount)
             sold_since_buy = False
         elif is_sell and units > 0:

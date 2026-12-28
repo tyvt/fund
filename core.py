@@ -157,12 +157,14 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
     from price_position import (
         buy_low_drop_exempt,
         buy_low_drop_exempt_limit,
+        exempt_pct_above_low,
         make_low_drop_exempt_criterion,
     )
 
     cfg = get_dividend_signal_config(index_code)
     pct_above_low = buy_eval.get("pct_above_low")
-    low_drop_exempt = buy_low_drop_exempt(pct_above_low)
+    exempt_pct = exempt_pct_above_low(buy_eval)
+    low_drop_exempt = buy_low_drop_exempt(exempt_pct)
     max_above_low = cfg.get("buy_max_above_low_pct")
     year_range = buy_eval.get("year_range_position")
     spread_10y_pct = buy_eval.get("spread_10y_percentile")
@@ -206,9 +208,9 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
             c["name"] for c in b_criteria if c["applicable"] and not c["passed"]
         ]
         if low_drop_exempt:
-            b_criteria = [*b_criteria, make_low_drop_exempt_criterion(pct_above_low)]
+            b_criteria = [*b_criteria, make_low_drop_exempt_criterion(exempt_pct)]
         summary_b = (
-            f"较前低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
+            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
             if low_drop_exempt
             else (
                 "B 闸门达标"
@@ -322,10 +324,10 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
     signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
 
     if low_drop_exempt:
-        buy_criteria.append(make_low_drop_exempt_criterion(pct_above_low))
+        buy_criteria.append(make_low_drop_exempt_criterion(exempt_pct))
     if low_drop_exempt:
         summary = (
-            f"较前低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
+            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
             "豁免全部买入条件直接买入"
         )
     elif is_buy:

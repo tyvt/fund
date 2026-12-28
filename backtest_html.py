@@ -522,9 +522,12 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
     if not re.search(r"需≤|需≥|买入需≤|收盘≤此价|需<|需>", detail):
         return None
 
-    # 较前低涨幅豁免行：v=较前低涨幅读数(%)，t=豁免上限(%)，JS 随阈值联动重算
+    # 较前低涨幅豁免行：v=较上次买入后最低点涨幅读数(%)，t=豁免上限(%)，JS 随阈值联动重算
     if name == "较前低涨幅≤10%豁免":
-        m_ex = re.match(r"较前低\s*([+-]?[0-9]+(?:\.[0-9]+)?)%\s*（需≤\s*([0-9.]+)\s*%", detail)
+        m_ex = re.match(
+            r"(?:较前低|较上次买入后最低点)\s*([+-]?[0-9]+(?:\.[0-9]+)?)%\s*（需≤\s*([0-9.]+)\s*%",
+            detail,
+        )
         if m_ex:
             value = _to_float(m_ex.group(1))
             th = _to_float(m_ex.group(2))

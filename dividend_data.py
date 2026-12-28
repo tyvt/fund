@@ -241,6 +241,7 @@ def is_buy_signal(
     pe=None,
     div_yield_spike=None,
     pb_percentile=None,
+    pct_above_low_since_buy=None,
 ):
     """买入条件须全部满足（阈值按指数读取）。
 
@@ -249,9 +250,13 @@ def is_buy_signal(
     pct_below_high<回撤下限（B 闸默认 10%；可用 env 覆盖）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
     其余指数/模式走 veto 旧逻辑。
     """
-    from price_position import buy_low_drop_exempt
+    from price_position import buy_low_drop_exempt, exempt_pct_above_low
 
-    if buy_low_drop_exempt(pct_above_low):
+    if buy_low_drop_exempt(
+        exempt_pct_above_low(
+            {"pct_above_low_since_buy": pct_above_low_since_buy, "pct_above_low": pct_above_low}
+        )
+    ):
         return True
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] == "B":
@@ -385,6 +390,7 @@ def is_buy_signal_row(row, index_code):
         pe=row_field(row, "pe"),
         div_yield_spike=row_field(row, "div_yield_spike"),
         pb_percentile=row_field(row, "pb_percentile"),
+        pct_above_low_since_buy=row_field(row, "pct_above_low_since_buy"),
     )
 
 
@@ -488,6 +494,13 @@ def _evaluate_buy_signal_uncached(
             "panel": None,
         }
 
+    from price_position import attach_since_buy_low_column
+
+    panel = attach_since_buy_low_column(
+        panel,
+        lambda r: is_buy_signal_row(r, index_code),
+        index_code=index_code,
+    )
     latest = panel.iloc[-1]
     history_meta = panel_history_meta(panel)
     spread = latest["spread"]
@@ -539,6 +552,11 @@ def _evaluate_buy_signal_uncached(
         ),
         "pct_above_low": (
             float(pct_above_low) if pct_above_low is not None and not pd.isna(pct_above_low) else None
+        ),
+        "pct_above_low_since_buy": (
+            float(latest["pct_above_low_since_buy"])
+            if pd.notna(latest.get("pct_above_low_since_buy"))
+            else None
         ),
         "pct_below_high": (
             float(latest["pct_below_high"])

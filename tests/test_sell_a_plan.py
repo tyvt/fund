@@ -80,6 +80,7 @@ def test_cyb_sell_decision_fields(monkeypatch):
 
     snap = {
         "close": 170.0,
+        "cost_basis": 100.0,
         "recent_signal_buy_avg": 100.0,
         "peak_since_last_buy": 200.0,
         "days_since_last_buy": 200,
@@ -87,6 +88,11 @@ def test_cyb_sell_decision_fields(monkeypatch):
     is_sell, reasons = cyb_valuation_sell_decision(snap)
     assert is_sell is True
     assert reasons and "移动止盈" in reasons[0]
+
+    # 无最短持有：仅距上次买入 1 日也可触发
+    snap_short = dict(snap, days_since_last_buy=1)
+    is_sell_short, _ = cyb_valuation_sell_decision(snap_short)
+    assert is_sell_short is True
 
     is_sell2, reasons2 = cyb_valuation_sell_decision(dict(snap, close=120.0))
     assert is_sell2 is False

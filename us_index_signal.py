@@ -61,7 +61,9 @@ def evaluate_signal(key: str, snapshot):
     below_high = snapshot.get("pct_below_high")
     valid = _pct_below_high_valid(below_high)
     pct = float(below_high) if valid else None
-    low_drop_exempt = buy_low_drop_exempt(snapshot.get("pct_above_low"))
+    from price_position import exempt_pct_above_low
+
+    low_drop_exempt = buy_low_drop_exempt(exempt_pct_above_low(snapshot))
 
     is_buy = low_drop_exempt or (valid and pct >= threshold)
     close = snapshot.get("close")
@@ -124,7 +126,7 @@ def evaluate_signal(key: str, snapshot):
     criteria = [criterion]
     if low_drop_exempt:
         criteria.append(
-            make_low_drop_exempt_criterion(snapshot.get("pct_above_low"))
+            make_low_drop_exempt_criterion(exempt_pct_above_low(snapshot))
         )
     return {
         "is_buy": is_buy,

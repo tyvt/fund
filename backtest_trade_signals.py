@@ -153,11 +153,16 @@ def _filter_panel(panel, start_date, end_date, date_col="date"):
 
 
 # A 方案单一粗移动止盈：三指数统一口径（浮盈≥50% 且自峰值回撤≥15% 且持有≥90日）。
-# 旧估值分档 / 利差 / MA200 / PEG / TTM-PE 卖出逻辑已删除，创业板统一三条件移动止盈。
+# 旧估值分档 / 利差 / MA200 / PEG / TTM-PE 卖出逻辑已删除；创业板为两条件移动止盈（无持有天数）。
 _UNIFIED_SELL_TRAILING = {
     "trailing_drawdown_pct": 0.15,
     "min_unrealized_gain_pct": 0.50,
     "min_hold_days": 90,
+}
+_CYB_SELL_TRAILING = {
+    "trailing_drawdown_pct": 0.15,
+    "min_unrealized_gain_pct": 0.50,
+    "min_hold_days": None,
 }
 
 
@@ -177,7 +182,7 @@ def _cn_broad_trailing_cfg(code):
 def _cyb_trailing_cfg():
     if not CYB_SELL_ENABLED:
         return None
-    return dict(_UNIFIED_SELL_TRAILING)
+    return dict(_CYB_SELL_TRAILING)
 
 
 def _us_trailing_cfg(key):
@@ -322,6 +327,7 @@ def _cn_broad_row_snapshot(row, index_code):
         "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
         "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
         "pct_above_low": row_field(row, "pct_above_low"),
+        "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),
         "ma_slope_pct": row_field(row, "ma_slope_pct"),
@@ -350,6 +356,7 @@ def _cyb_signals(row):
             "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
             "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
             "pct_above_low": row_field(row, "pct_above_low"),
+            "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
             "ma_slope_pct": row_field(row, "ma_slope_pct"),
@@ -1269,7 +1276,7 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None, dail
         "> 买入/卖出标准：当前 config 阈值  ",
         f"> 每次买入金额：{format_backtest_amount_note(amounts)}  ",
         "> 策略：**分指数独立买卖**（三指数统一买卖口径，不共享资金池）  ",
-        "> 卖出规则：创业板为三条件移动止盈（浮盈≥50%、峰值回撤≥15%、持有≥90日）；宽基为估值极值止盈；美股为移动止盈  ",
+        "> 卖出规则：创业板为移动止盈（浮盈≥50%按平均成本、峰值回撤≥15%）；宽基为估值极值止盈；美股为移动止盈  ",
         "> 买入触发：信号日买入，默认无冷却期；非每日定投  ",
         "> 区间默认自 2015-01-01",
         "",

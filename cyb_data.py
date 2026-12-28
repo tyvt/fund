@@ -259,6 +259,11 @@ def _fetch_cyb_snapshot_uncached():
         "weekly_pb_pct": latest.get("weekly_pb_pct"),
         "dividend_percentile": latest["dividend_percentile"],
         "pct_above_low": pct_above_low,
+        "pct_above_low_since_buy": (
+            float(latest["pct_above_low_since_buy"])
+            if pd.notna(latest.get("pct_above_low_since_buy"))
+            else None
+        ),
         "pct_below_high": (
             float(latest["pct_below_high"])
             if pd.notna(latest.get("pct_below_high"))
@@ -302,12 +307,26 @@ def _fetch_cyb_snapshot_uncached():
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
             "pct_above_low": row_field(row, "pct_above_low"),
+            "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
             "ma_slope_pct": row_field(row, "ma_slope_pct"),
         }
 
+    from price_position import attach_since_buy_low_column
+
+    panel = attach_since_buy_low_column(
+        panel,
+        lambda r: evaluate_cyb_signal(_row_snap(r))["is_buy"],
+        index_code=CYB_CODE,
+    )
     panel = attach_buy_signal_column(panel, evaluate_cyb_signal, _row_snap)
+    latest = panel.iloc[-1]
+    snapshot["pct_above_low_since_buy"] = (
+        float(latest["pct_above_low_since_buy"])
+        if pd.notna(latest.get("pct_above_low_since_buy"))
+        else None
+    )
     snapshot["recent_signal_buy_avg"] = compute_recent_signal_buy_avg_from_column(
         panel,
         lookback_days=CYB_BUY_HIGH_LOOKBACK_DAYS,

@@ -330,6 +330,33 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
     cfg = get_cn_broad_signal_config(index_code)
     # 调样日口径切换保护仅作用于最新信号；历史回测重放不调用本函数。
     pe_freeze_note = _freeze_latest_pe_jump(panel, cfg)
+    from price_position import attach_since_buy_low_column
+    from cn_broad_signal import evaluate_cn_broad_buy
+
+    def _live_buy(row):
+        from sell_trailing import row_field
+
+        return evaluate_cn_broad_buy(
+            {
+                "code": index_code,
+                "pe": row_field(row, "pe"),
+                "pb": row_field(row, "pb"),
+                "volume_ratio": row_field(row, "volume_ratio"),
+                "pe_percentile": row_field(row, "pe_percentile"),
+                "pb_percentile": row_field(row, "pb_percentile"),
+                "dividend_percentile": row_field(row, "dividend_percentile"),
+                "spread_percentile": row_field(row, "spread_percentile"),
+                "dividend_yield": row_field(row, "dividend_yield"),
+                "pct_above_low": row_field(row, "pct_above_low"),
+                "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
+                "pct_below_high": row_field(row, "pct_below_high"),
+                "year_range_position": row_field(row, "year_range_position"),
+                "ma_slope_pct": row_field(row, "ma_slope_pct"),
+            },
+            buy_only=True,
+        )["is_buy"]
+
+    panel = attach_since_buy_low_column(panel, _live_buy, index_code=index_code)
     latest_row = panel.iloc[-1]
     pe = float(latest_row["pe"])
     dividend_yield = float(latest_row["dividend_yield"])
@@ -382,6 +409,11 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         "pct_above_low": (
             float(latest_row["pct_above_low"])
             if pd.notna(latest_row.get("pct_above_low"))
+            else None
+        ),
+        "pct_above_low_since_buy": (
+            float(latest_row["pct_above_low_since_buy"])
+            if pd.notna(latest_row.get("pct_above_low_since_buy"))
             else None
         ),
         "pct_below_high": (

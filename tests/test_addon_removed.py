@@ -51,7 +51,7 @@ def test_sz100_trailing_sell_kept_with_addon_and_other_indices_unchanged():
         "trailing_drawdown_pct": 0.15, "min_unrealized_gain_pct": 0.50, "min_hold_days": 90
     }
     assert _cyb_trailing_cfg() == {
-        "trailing_drawdown_pct": 0.15, "min_unrealized_gain_pct": 0.50, "min_hold_days": 90
+        "trailing_drawdown_pct": 0.15, "min_unrealized_gain_pct": 0.50, "min_hold_days": None
     }
     assert _us_trailing_cfg("ndx") == {
         "trailing_drawdown_pct": 0.15, "min_unrealized_gain_pct": 0.50, "min_hold_days": 90

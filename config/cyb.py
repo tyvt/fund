@@ -45,7 +45,7 @@ CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT = _env_float(
     "CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT", 0.30
 )
 
-# --- 卖出：单一粗移动止盈（浮盈≥50%、峰值回撤≥15%、持有≥90日，见 cyb_signal）---
+# --- 卖出：移动止盈（浮盈≥50% 按平均成本、峰值回撤≥15%，无最短持有，见 cyb_signal）---
 CYB_SELL_ENABLED = _env_bool("CYB_SELL_ENABLED", True)
 CYB_SELL_COST_LOOKBACK_DAYS = _env_int("CYB_SELL_COST_LOOKBACK_DAYS", 252)
 # 卖出即全部清仓，无分批止盈档位；保留空列表以兼容旧导入

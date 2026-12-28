@@ -647,7 +647,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and vr_ok
     ) or _cn_broad_rescue_buy(snapshot, cfg)
     ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    low_drop_exempt = buy_low_drop_exempt(snapshot.get("pct_above_low"))
+    from price_position import exempt_pct_above_low
+
+    low_drop_exempt = buy_low_drop_exempt(exempt_pct_above_low(snapshot))
     is_buy = bool(low_drop_exempt or (bool(is_buy) and ma200_ok))
 
     if is_buy and not buy_only and not low_drop_exempt:
@@ -676,7 +678,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     failed = [c["name"] for c in applicable if not c["passed"]]
     if low_drop_exempt:
         summary = (
-            f"较前低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
+            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
             "豁免全部买入条件直接买入"
         )
     elif is_buy:
@@ -789,7 +791,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         make_ma200_slope_criterion(snapshot.get("ma_slope_pct")),
     ]
     if low_drop_exempt:
-        display_criteria.append(make_low_drop_exempt_criterion(snapshot.get("pct_above_low")))
+        display_criteria.append(make_low_drop_exempt_criterion(exempt_pct_above_low(snapshot)))
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
     display_score = sum(1 for c in scored_criteria if c["passed"])
 
@@ -994,7 +996,12 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         mask = mask | pd.Series(rescue, index=panel.index)
     slope = panel["ma_slope_pct"] if "ma_slope_pct" in panel.columns else pd.Series(pd.NA, index=panel.index)
     mask = mask & ma200_slope_mask(slope)
-    mask = mask | buy_low_drop_exempt_mask(pct_above_low)
+    since_buy_low = (
+        _col("pct_above_low_since_buy")
+        if "pct_above_low_since_buy" in panel.columns
+        else pct_above_low
+    )
+    mask = mask | buy_low_drop_exempt_mask(since_buy_low)
     return mask
 
 

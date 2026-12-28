@@ -156,16 +156,26 @@ class BacktestPanels:
         if index_code not in self._dividend:
             from config.dividend import DIVIDEND_SIGNAL_HISTORY_START
             from dividend_data import build_signal_history
+            from price_position import attach_since_buy_low_column
 
             start = max(
                 pd.Timestamp(get_index_base_date(index_code) or DIVIDEND_SIGNAL_HISTORY_START),
                 pd.Timestamp(DATA_START_DATE),
             )
-            self._dividend[index_code] = build_signal_history(
+            panel = build_signal_history(
                 index_code,
                 start_date=start,
                 bond_history=self.bond_history,
             )
+            if panel is not None and not panel.empty:
+                from dividend_data import is_buy_signal_row
+
+                panel = attach_since_buy_low_column(
+                    panel,
+                    lambda r, c=index_code: is_buy_signal_row(r, c),
+                    index_code=index_code,
+                )
+            self._dividend[index_code] = panel
         return self._dividend[index_code]
 
     def cn_broad_panel(self, index_code):
@@ -190,20 +200,29 @@ class BacktestPanels:
             from cn_broad_data import attach_cn_broad_total_return_close
 
             panel = attach_cn_broad_total_return_close(panel, index_code)
+            from price_position import attach_since_buy_low_column
+
+            panel = attach_since_buy_low_column(
+                panel,
+                lambda r, c=index_code: _cn_broad_buy_snapshot(r, c),
+                index_code=index_code,
+            )
             self._cn_broad[index_code] = panel
         return self._cn_broad[index_code]
 
     def us_index_panel(self, key):
         if key not in self._us:
             from us_index_data import _load_us_valuation_sources
+            from price_position import attach_since_buy_low_column
 
             prices, us10y = _load_us_valuation_sources(key)
             cutoff = pd.Timestamp(DATA_START_DATE)
             prices = prices.loc[pd.to_datetime(prices["date"]) >= cutoff].copy()
             us10y = us10y.loc[pd.to_datetime(us10y["date"]) >= cutoff].copy()
-            self._us[key] = self._from_data_start(
+            panel = self._from_data_start(
                 build_daily_valuation_panel(key, sources=(prices, us10y))
             )
+            self._us[key] = panel
         return self._us[key]
 
     def cyb_panel(self):
@@ -236,6 +255,13 @@ class BacktestPanels:
                 full_prices,
                 ma_days=BUY_TREND_MA_DAYS,
                 slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
+            )
+            from price_position import attach_since_buy_low_column
+
+            self._cyb = attach_since_buy_low_column(
+                self._cyb,
+                lambda r: evaluate_cyb_signal(_cyb_row_snapshot(r))["is_buy"],
+                index_code=CYB_INDEX["code"],
             )
         return self._cyb
 
@@ -525,6 +551,7 @@ def _cn_broad_buy_snapshot(row, index_code):
             "spread_percentile": row_field(row, "spread_percentile"),
             "dividend_yield": row_field(row, "dividend_yield"),
             "pct_above_low": row_field(row, "pct_above_low"),
+            "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
             "ma_slope_pct": row_field(row, "ma_slope_pct"),
@@ -540,6 +567,7 @@ def _us_buy_snapshot(key, row):
         "us10y_percentile": row_field(row, "us10y_percentile"),
         "us10y_slope": row_field(row, "us10y_slope"),
         "pct_above_low": row_field(row, "pct_above_low"),
+        "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),
         "ma_slope_pct": row_field(row, "ma_slope_pct"),
@@ -569,6 +597,7 @@ def _daily_criteria_snapshot(row, code, kind):
         "weekly_pe_pct": _f("weekly_pe_pct"),
         "weekly_pb_pct": _f("weekly_pb_pct"),
         "pct_above_low": _f("pct_above_low"),
+        "pct_above_low_since_buy": _f("pct_above_low_since_buy"),
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
         "ma_slope_pct": _f("ma_slope_pct"),
@@ -622,7 +651,11 @@ def _dividend_daily_criteria(row, code, snap):
         describe_dividend_b_gate,
         get_dividend_signal_config,
     )
-    from price_position import buy_low_drop_exempt, make_low_drop_exempt_criterion
+    from price_position import (
+        buy_low_drop_exempt,
+        exempt_pct_above_low,
+        make_low_drop_exempt_criterion,
+    )
 
     sp = snap.get("spread_percentile")
     pe_pct = snap.get("pe_percentile")
@@ -640,8 +673,9 @@ def _dividend_daily_criteria(row, code, snap):
             snap.get("pct_below_high"),
             include_fail_reason=False,
         )
-        if buy_low_drop_exempt(snap.get("pct_above_low")):
-            criteria = [*criteria, make_low_drop_exempt_criterion(snap.get("pct_above_low"))]
+        exempt_pct = exempt_pct_above_low(snap)
+        if buy_low_drop_exempt(exempt_pct):
+            criteria = [*criteria, make_low_drop_exempt_criterion(exempt_pct)]
         return criteria
     cfg = get_dividend_signal_config(code)
     sp_min = cfg["buy_spread_percentile_min"]
@@ -1380,25 +1414,29 @@ def backtest_us_index(
     ]
 
 
+def _cyb_row_snapshot(row):
+    """创业板逐日回测/展示共用的买入快照（仅豁免读上次买入后最低点）。"""
+    return {
+        "pe": row.get("pe"),
+        "pb": row.get("pb"),
+        "pe_percentile": row.get("pe_percentile"),
+        "pb_percentile": row.get("pb_percentile"),
+        "pct_above_low": row.get("pct_above_low"),
+        "pct_above_low_since_buy": row.get("pct_above_low_since_buy"),
+        "pct_below_high": row.get("pct_below_high"),
+        "year_range_position": row.get("year_range_position"),
+        "ma_slope_pct": row.get("ma_slope_pct"),
+        "close": row.get("close"),
+        "recent_signal_buy_avg": row.get("recent_signal_buy_avg"),
+        "peak_since_last_buy": row.get("peak_since_last_buy"),
+    }
+
+
 def backtest_cyb(date_range, amount=None, amounts=None, panels=None):
     panels = panels or get_panels()
     panel = panels.cyb_panel()
     code = CYB_INDEX["code"]
-    buy_fn = lambda r: evaluate_cyb_signal(  # noqa: E731
-        {
-            "pe": r["pe"],
-            "pb": r["pb"],
-            "pe_percentile": r.get("pe_percentile"),
-            "pb_percentile": r.get("pb_percentile"),
-            "pct_above_low": r.get("pct_above_low"),
-            "pct_below_high": r.get("pct_below_high"),
-            "year_range_position": r.get("year_range_position"),
-            "ma_slope_pct": r.get("ma_slope_pct"),
-            "close": r.get("close"),
-            "recent_signal_buy_avg": r.get("recent_signal_buy_avg"),
-            "peak_since_last_buy": r.get("peak_since_last_buy"),
-        }
-    )["is_buy"]
+    buy_fn = lambda r: evaluate_cyb_signal(_cyb_row_snapshot(r))["is_buy"]  # noqa: E731
     sim_amt = (
         _index_simulate_amount(code, amounts, panel, date_range, buy_fn)
         if amounts
@@ -1472,19 +1510,7 @@ def _iter_backtest_configs(panels):
         "code": CYB_INDEX["code"],
         "name": CYB_INDEX["name"],
         "panel": cyb,
-        "buy_fn": lambda r: evaluate_cyb_signal(
-            {
-                "pe": r["pe"],
-                "pb": r["pb"],
-                "pe_percentile": r.get("pe_percentile"),
-                "pb_percentile": r.get("pb_percentile"),
-                "pct_above_low": r.get("pct_above_low"),
-                "pct_below_high": r.get("pct_below_high"),
-                "year_range_position": r.get("year_range_position"),
-                "ma_slope_pct": r.get("ma_slope_pct"),
-                "close": r.get("close"),
-            }
-        )["is_buy"],
+        "buy_fn": lambda r: evaluate_cyb_signal(_cyb_row_snapshot(r))["is_buy"],
         "date_col": "date",
         "price_col": "close",
         "note": "日频，每交易日评估",

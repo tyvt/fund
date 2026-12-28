@@ -384,6 +384,15 @@ def build_daily_valuation_panel(key: str, sources=None):
         ma_days=BUY_TREND_MA_DAYS,
         slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
     )
+    from backtest_buy_signals import _us_buy_snapshot
+    from price_position import attach_since_buy_low_column
+    from us_index_signal import evaluate_signal
+
+    daily = attach_since_buy_low_column(
+        daily,
+        lambda r: evaluate_signal(key, _us_buy_snapshot(key, r))["is_buy"],
+        index_code=key,
+    )
     return daily
 
 
@@ -423,6 +432,11 @@ def _fetch_snapshot_uncached(key: str, expected_growth=None):
         "pct_above_low": (
             float(latest["pct_above_low"])
             if pd.notna(latest.get("pct_above_low"))
+            else None
+        ),
+        "pct_above_low_since_buy": (
+            float(latest["pct_above_low_since_buy"])
+            if pd.notna(latest.get("pct_above_low_since_buy"))
             else None
         ),
         "pct_below_high": (

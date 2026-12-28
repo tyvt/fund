@@ -1,5 +1,7 @@
 """收盘价相对近期低点的位置（各指数买入过滤共用）。"""
 
+import math
+
 import pandas as pd
 
 from signal_format import make_criterion
@@ -85,6 +87,126 @@ def attach_pct_above_low(panel, lookback_days=60, close_col="close"):
     out["lookback_low_price"] = low_n
     out["pct_above_low"] = out[close_col] / low_n - 1
     return out
+
+
+SINCE_BUY_LOW_PCT_FIELD = "pct_above_low_since_buy"
+
+
+def _positive_float(value):
+    try:
+        if value is None or pd.isna(value):
+            return None
+        v = float(value)
+        return v if v > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _finite_float(value):
+    try:
+        if value is None or pd.isna(value):
+            return None
+        v = float(value)
+        return v if math.isfinite(v) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def since_buy_low_pct(close, low_since_buy):
+    """收盘相对「上次买入后最低收盘」的涨幅；缺失/NaN/非正值返回 None。"""
+    c, low = _positive_float(close), _positive_float(low_since_buy)
+    return None if c is None or low is None else c / low - 1.0
+
+
+class SinceBuyLowTracker:
+    """按回测实际买入序列维护「上次买入后的最低收盘」。
+
+    首次买入前 low 为截至当日累计最低收盘；每次实际买入后重置为买入收盘。
+    """
+
+    def __init__(self, close_col="close"):
+        self.close_col = close_col
+        self._low = None
+
+    @property
+    def low(self):
+        return self._low
+
+    def decorate(self, row):
+        close = _positive_float(row.get(self.close_col) if hasattr(row, "get") else None)
+        if close is None:
+            return row
+        self._low = close if self._low is None else min(self._low, close)
+        if isinstance(row, dict):
+            return {
+                **row,
+                SINCE_BUY_LOW_PCT_FIELD: since_buy_low_pct(close, self._low),
+            }
+        return row
+
+    def on_buy(self, row):
+        close = _positive_float(row.get(self.close_col) if hasattr(row, "get") else None)
+        if close is not None:
+            self._low = close
+
+
+def attach_since_buy_low_column(
+    panel, buy_fn, *, index_code=None, close_col="close", price_col="close"
+):
+    """顺序模拟实际买入，给面板附加 pct_above_low_since_buy 列（仅供豁免判定）。
+
+    与 buy_cooldown.apply_cooldown_to_mask 同口径应用冷却期；买入判定行注入
+    pct_above_low_since_buy，使豁免条件与实际买入序列保持一致。
+    """
+    if panel is None or panel.empty or buy_fn is None or close_col not in panel.columns:
+        return panel
+    from buy_cooldown import (
+        BUY_COOLDOWN_DAYS,
+        BUY_COOLDOWN_DROP_OVERRIDE_ENABLED,
+        BUY_COOLDOWN_DROP_OVERRIDE_PCT,
+        buy_cooldown_enabled,
+    )
+
+    out = panel.copy()
+    cd = BUY_COOLDOWN_DAYS if buy_cooldown_enabled(index_code) else 0
+    drop_pct = BUY_COOLDOWN_DROP_OVERRIDE_PCT if BUY_COOLDOWN_DROP_OVERRIDE_ENABLED else 0.0
+    tracker = SinceBuyLowTracker(close_col=close_col)
+    last_idx = None
+    last_price = None
+    for pos, (idx, row) in enumerate(out.iterrows()):
+        r = tracker.decorate(dict(row))
+        pct = r.get(SINCE_BUY_LOW_PCT_FIELD) if isinstance(r, dict) else None
+        out.at[idx, SINCE_BUY_LOW_PCT_FIELD] = pct
+        try:
+            raw_buy = bool(buy_fn(r))
+        except Exception:
+            raw_buy = False
+        if not raw_buy:
+            continue
+        if cd > 0 and last_idx is not None and (pos - last_idx) < cd:
+            override = False
+            if drop_pct > 0 and last_price is not None and last_price > 0:
+                cur = _positive_float(r.get(price_col))
+                if cur is not None and (last_price - cur) / last_price >= drop_pct:
+                    override = True
+            if not override:
+                continue
+        tracker.on_buy(r)
+        last_idx = pos
+        last_price = _positive_float(r.get(price_col))
+    return out
+
+
+def exempt_pct_above_low(snapshot):
+    """豁免判定读数：优先「上次买入后最低点」，缺失回退滚动 N 日低点。"""
+    if not isinstance(snapshot, dict):
+        return None
+    since = _finite_float(snapshot.get(SINCE_BUY_LOW_PCT_FIELD))
+    return (
+        since
+        if since is not None
+        else _finite_float(snapshot.get("pct_above_low"))
+    )
 
 
 def attach_pct_below_high(panel, lookback_days=252, close_col="close"):
@@ -292,12 +414,12 @@ def make_low_drop_exempt_criterion(pct_above_low, threshold_pct=None, *, display
     exempt = buy_low_drop_exempt(pct_above_low, limit)
     try:
         detail = (
-            f"较前低 {float(pct_above_low) * 100:+.2f}%"
+            f"较上次买入后最低点 {float(pct_above_low) * 100:+.2f}%"
             if pct_above_low is not None and not pd.isna(pct_above_low)
-            else "较前低 —"
+            else "较上次买入后最低点 —"
         )
     except (TypeError, ValueError):
-        detail = "较前低 —"
+        detail = "较上次买入后最低点 —"
     detail += f"（需≤{_format_pct_threshold(limit)}，豁免全部买入条件）"
     return make_criterion(
         None,

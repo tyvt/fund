@@ -54,7 +54,7 @@ def _snapshot_first(snapshot, *names):
 
 
 def cyb_valuation_sell_decision(snapshot):
-    """创业板卖出判定：浮盈≥50%、峰值回撤≥15%、持有≥90日移动止盈。
+    """创业板卖出判定：浮盈≥50%（相对持仓平均成本）、峰值回撤≥15% 的移动止盈。
 
     返回 ``(is_sell, sell_reasons)``。
     """
@@ -67,10 +67,8 @@ def cyb_valuation_sell_decision(snapshot):
         peak_price=_snapshot_first(snapshot, "peak_price", "peak_since_last_buy"),
         min_unrealized_gain_pct=0.50,
         trailing_drawdown_pct=0.15,
-        min_hold_days=90,
-        days_since_buy=_snapshot_first(
-            snapshot, "days_since_buy", "days_since_last_buy"
-        ),
+        min_hold_days=None,
+        days_since_buy=None,
     )
     if trail_hit:
         return True, ["移动止盈触发"]
@@ -155,11 +153,13 @@ def evaluate_cyb_signal(snapshot):
         )
     is_buy = price_position_ok(snapshot.get("pct_above_low"), max_above_low) and weekly_ok
     ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    low_drop_exempt = buy_low_drop_exempt(snapshot.get("pct_above_low"))
+    from price_position import exempt_pct_above_low
+
+    low_drop_exempt = buy_low_drop_exempt(exempt_pct_above_low(snapshot))
     is_buy = bool(low_drop_exempt or (bool(is_buy) and ma200_ok))
     criteria.append(make_ma200_slope_criterion(snapshot.get("ma_slope_pct")))
     if low_drop_exempt:
-        criteria.append(make_low_drop_exempt_criterion(snapshot.get("pct_above_low")))
+        criteria.append(make_low_drop_exempt_criterion(exempt_pct_above_low(snapshot)))
 
     if is_buy and not low_drop_exempt and not rebuy_allowed_after_take_profit(
         close=snapshot.get("close"),
@@ -203,7 +203,7 @@ def evaluate_cyb_signal(snapshot):
     elif is_buy:
         signal_short = SIGNAL_BUY
         summary = (
-            f"较前低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
+            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
             if low_drop_exempt
             else "价格/趋势与周频估值达标"
         )
