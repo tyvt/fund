@@ -622,6 +622,7 @@ def _dividend_daily_criteria(row, code, snap):
         describe_dividend_b_gate,
         get_dividend_signal_config,
     )
+    from price_position import buy_low_drop_exempt, make_low_drop_exempt_criterion
 
     sp = snap.get("spread_percentile")
     pe_pct = snap.get("pe_percentile")
@@ -631,7 +632,7 @@ def _dividend_daily_criteria(row, code, snap):
 
     gate = describe_dividend_b_gate(code)
     if gate["mode"] == "B":
-        return build_dividend_b_criteria(
+        criteria = build_dividend_b_criteria(
             code,
             sp,
             pe_pct,
@@ -639,6 +640,9 @@ def _dividend_daily_criteria(row, code, snap):
             snap.get("pct_below_high"),
             include_fail_reason=False,
         )
+        if buy_low_drop_exempt(snap.get("pct_above_low")):
+            criteria = [*criteria, make_low_drop_exempt_criterion(snap.get("pct_above_low"))]
+        return criteria
     cfg = get_dividend_signal_config(code)
     sp_min = cfg["buy_spread_percentile_min"]
     pe_max = cfg["buy_pe_percentile_max"]

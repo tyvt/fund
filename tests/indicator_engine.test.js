@@ -247,3 +247,45 @@ test('SelfChart.setOption 保留增减买点标记与多指数曲线', () => {
   assert.ok(legend.every((t) => t.fillStyle === '#555'));
   assert.equal(ctx._stack.length, 0); // 标记和旋转标签的 Canvas 状态均已恢复
 });
+
+test('较前低涨幅豁免行参与默认零失配，并随阈值联动重算', () => {
+  const exemptRow = (passed, v) => ({
+    name: '较前低涨幅≤10%豁免', exempt: true, passed,
+    detail: `较前低 +${v}%（需≤10%，豁免全部买入条件）`,
+    metric: { k: 'compare', v, t: 10, o: '≤', u: '%' },
+  });
+  const s = {
+    dates: ['2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 98, 95],
+    buys: [true, false, false],
+    sells: [false, false, false],
+    cond_by_date: {
+      '2024-01-02': [
+        metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
+        exemptRow(true, 5.28),
+      ],
+      '2024-01-03': [
+        metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
+        exemptRow(false, 15.0),
+      ],
+      '2024-01-04': [
+        metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
+      ],
+    },
+  };
+  assert.equal(E.baselineMismatch(s), 0);
+  const def = E.recomputeBuys(s, {});
+  assert.deepEqual(def.buys, [true, false, false]);
+  assert.equal(def.mismatch, false);
+  assert.deepEqual(def.removed, []);
+  assert.deepEqual(def.added, []);
+  const tight = E.recomputeBuys(s, { '较前低涨幅≤10%豁免': { enabled: true, threshold: 2 } });
+  assert.deepEqual(tight.buys, [false, false, false]);
+  assert.deepEqual(tight.removed.map((p) => p[0]), ['2024-01-02']);
+  const loose = E.recomputeBuys(s, { '较前低涨幅≤10%豁免': { enabled: true, threshold: 20 } });
+  assert.deepEqual(loose.buys, [true, true, false]);
+  const disabled = E.recomputeBuys(s, { '较前低涨幅≤10%豁免': { enabled: false } });
+  assert.deepEqual(disabled.buys, [false, false, false]);
+  s.sells[0] = true;
+  assert.deepEqual(E.recomputeBuys(s, {}).buys, [false, false, false]);
+});

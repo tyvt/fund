@@ -78,6 +78,16 @@
     return null;
   }
 
+  /** 豁免行：关闭开关表示不豁免；默认沿用基线 passed，改阈值则按读数重算。 */
+  function exemptionPassed(row, override) {
+    if (!row || row.exempt !== true) return false;
+    if (override && override.enabled === false) return false;
+    var th = override && override.threshold != null ? num(override.threshold) : null;
+    var m = row.metric;
+    if (th == null || !m || Math.abs(th - num(m.t)) < 1e-9) return !!row.passed;
+    return evalMetric(row, { enabled: true, threshold: th }) === true;
+  }
+
   /** 计算某日期的隐含高点（供「买入上限」价格别名联动「趋势熔断」阈值）。 */
   function impliedHigh(rows) {
     var fuse = null, ceil = null;
@@ -147,8 +157,12 @@
       if (start && d < start) continue;
       if (end && d > end) continue;
       var rows = cbd[d] || [];
-      var gates = 0, passed = true, valid = true;
+      var exempt = false, gates = 0, passed = true, valid = true;
       for (var j = 0; j < rows.length; j++) {
+        if (rows[j] && rows[j].exempt === true) {
+          if (exemptionPassed(rows[j], ov[rows[j].name])) exempt = true;
+          continue;
+        }
         if (!isGateRow(rows[j])) continue;
         gates++;
         var p = gatePassed(rows[j], ov[rows[j].name]);
@@ -157,7 +171,7 @@
       }
       var isSell = !!(sells && sells[i]);
       var base = !!(baseBuys && baseBuys[i]);
-      var now = !isSell && valid && gates > 0 && passed;
+      var now = !isSell && (exempt || (valid && gates > 0 && passed));
       out.dates.push(d);
       out.closes.push(closes ? closes[i] : null);
       out.buys.push(now);
@@ -181,15 +195,19 @@
       if (end && d > end) continue;
       if (sells && sells[i]) continue; // 卖出日 cond_json 为卖出判据，不参与买门
       var rows = cbd[d] || [];
-      var gates = 0, passed = true, valid = true;
+      var exempt = false, gates = 0, passed = true, valid = true;
       for (var j = 0; j < rows.length; j++) {
+        if (rows[j] && rows[j].exempt === true) {
+          if (exemptionPassed(rows[j], null)) exempt = true;
+          continue;
+        }
         if (!isGateRow(rows[j])) continue;
         gates++;
         var p = gatePassed(rows[j], null);
         if (p == null) { valid = false; break; }
         if (!p) passed = false;
       }
-      var now = valid && gates > 0 && passed;
+      var now = exempt || (valid && gates > 0 && passed);
       if (now !== !!(baseBuys && baseBuys[i])) bad++;
     }
     return bad;

@@ -522,6 +522,15 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
     if not re.search(r"需≤|需≥|买入需≤|收盘≤此价|需<|需>", detail):
         return None
 
+    # 较前低涨幅豁免行：v=较前低涨幅读数(%)，t=豁免上限(%)，JS 随阈值联动重算
+    if name == "较前低涨幅≤10%豁免":
+        m_ex = re.match(r"较前低\s*([+-]?[0-9]+(?:\.[0-9]+)?)%\s*（需≤\s*([0-9.]+)\s*%", detail)
+        if m_ex:
+            value = _to_float(m_ex.group(1))
+            th = _to_float(m_ex.group(2))
+            if value is not None and th is not None:
+                return {"k": "compare", "v": value, "t": th, "o": "≤", "u": "%", "l": None, "h": None, "c": None}
+
     close = None
     mc = re.search(r"收盘\s*" + _NUM, detail)
     if mc:
@@ -692,6 +701,8 @@ def _table_to_series(table: pd.DataFrame) -> dict:
                         for cr in cond_rows:
                             if isinstance(cr, dict):
                                 cr = dict(cr)
+                                if cr.get("name") == "较前低涨幅≤10%豁免":
+                                    cr["exempt"] = True
                                 metric = _parse_indicator_metric(cr.get("name"), cr.get("detail"))
                                 if metric:
                                     cr["metric"] = metric

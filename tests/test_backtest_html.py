@@ -1480,6 +1480,7 @@ def test_panel_indicators_follow_basis_order_and_roles():
     ("PB分位(周频)", "19.0（需≤28）", "compare", 28.0, "≤", ""),
     ("趋势熔断", "10.3%（需≥5%）", "compare", 5.0, "≥", "%"),
     ("趋势熔断", "4.96%（需≥5%）", "compare", 5.0, "≥", "%"),
+    ("较前低涨幅≤10%豁免", "较前低 +5.28%（需≤10%，豁免全部买入条件）", "compare", 10.0, "≤", "%"),
 ])
 def test_panel_indicators_all_real_core_formats_are_gates(name, detail, kind, threshold, op, unit):
     """当前 7 指数 basis 的 18 条 core 行全部可调，不降级。"""
