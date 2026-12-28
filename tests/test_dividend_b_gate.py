@@ -316,7 +316,7 @@ def test_price_gate_config_single_source():
     assert DIVIDEND_B_BUY_MIN_PCT_BELOW_HIGH == 0.10
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
     assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
-    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
+    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 80.0
     assert describe_dividend_b_gate("H30269")["pb_ceil"] == 60.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000922") == {"mode": "veto"}
@@ -383,19 +383,19 @@ def test_h30269_env_price_floor_override_valid_and_invalid(monkeypatch):
 
 
 def test_h30269_env_pe_ceil_override(monkeypatch):
-    """H30269 PE 上限 env：未设回退 60，设为 55 时读回 55。"""
+    """H30269 PE 上限 env：未设回退 80，设为 55 时读回 55。"""
     from config.dividend import _env_float_any
 
     name = "DIVIDEND_H30269_B_STOP_PE_PCT_CEIL"
     monkeypatch.delenv(name, raising=False)
-    assert _env_float_any((name,), 60.0) == 60.0
+    assert _env_float_any((name,), 80.0) == 80.0
     monkeypatch.setenv(name, "55")
-    assert _env_float_any((name,), 60.0) == 55.0
+    assert _env_float_any((name,), 80.0) == 55.0
 
 
 def test_pe_ceil_override_h30269():
-    """H30269 PE 60；未知/已移除指数回退 veto。"""
-    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
+    """H30269 PE 80；未知/已移除指数回退 veto。"""
+    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 80.0
     assert describe_dividend_b_gate(None) == {"mode": "veto"}
     assert describe_dividend_b_gate("000688") == {"mode": "veto"}
     assert describe_dividend_b_gate("000922") == {"mode": "veto"}
@@ -405,12 +405,12 @@ def test_pe_ceil_override_boundary_and_panel_consistency():
     """分指数 PE 边界与面板文案同源。"""
     sH = _gate_ok_inputs("H30269")
     assert is_buy_signal(
-        0.03, sH["spread"], 60.0, "H30269",
+        0.03, sH["spread"], 80.0, "H30269",
         pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"],
     ) is True
     assert is_buy_signal(
-        0.03, sH["spread"], 60.1, "H30269",
+        0.03, sH["spread"], 80.1, "H30269",
         pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"],
     ) is False
-    rh = _eval("H30269", sH["spread"], 60.1, pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"])
-    assert "≤60%" in next(c for c in rh["criteria"] if c["name"] == "PE分位")["detail"]
+    rh = _eval("H30269", sH["spread"], 80.1, pct_below_high=sH["pct_below_high"], pb_percentile=sH["pb"])
+    assert "≤80%" in next(c for c in rh["criteria"] if c["name"] == "PE分位")["detail"]

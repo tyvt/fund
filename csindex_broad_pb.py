@@ -9,8 +9,6 @@ from market_data import asof_datetime
 
 # ak.stock_index_pb_lg 的 symbol 参数（中文简称）
 _PB_LG_SYMBOL = {
-    "000300": "沪深300",
-    "000905": "中证500",
     "000852": "中证1000",
 }
 
@@ -32,7 +30,7 @@ def _fetch_pb_series(symbol: str) -> pd.DataFrame:
 
 
 def fetch_csindex_pb_history(index_code: str, *, force: bool = False) -> pd.DataFrame | None:
-    """日度市净率缓存（仅 000300 / 000905 / 000852）。"""
+    """日度市净率缓存（仅 000852，乐咕乐股 akshare）。"""
     code = index_code.upper()
     symbol = _PB_LG_SYMBOL.get(code)
     if not symbol:

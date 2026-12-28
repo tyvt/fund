@@ -21,8 +21,6 @@ INDEX_BASE_DATES: dict[str, str] = {
     "000906": "20070115",
     "000688": "20200723",
     "399330": "20161222",
-    "000300": "20050408",
-    "000905": "20070115",
     "000852": "20141017",
     "399006": "20100601",
     "NDX": NDX_MARKET_DATA_START.replace("-", ""),
@@ -45,15 +43,11 @@ def get_index_base_date_iso(code: str) -> str | None:
 
 # 宽基 cn_broad 回测锚日（统一 2015-01-01）
 INDEX_STRATEGY_CALIBRATION_START: dict[str, str] = {
-    "000300": "2015-01-01",
-    "000905": "2015-01-01",
     "000852": "2015-01-01",
 }
 
 # 中证全收益指数 perf 代码（分红再投资口径收盘价）
 CN_BROAD_TOTAL_RETURN_CODE: dict[str, str] = {
-    "000300": "H00300",
-    "000905": "H00905",
     "000852": "H00852",
 }
 

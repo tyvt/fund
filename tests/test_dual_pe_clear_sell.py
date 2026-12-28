@@ -136,8 +136,8 @@ def test_cn_broad_non_whitelisted_not_trigger(monkeypatch):
         "get_cn_broad_signal_config",
         lambda code: {"sell_extreme_enabled": False},
     )
-    snap = {"code": "000300", "market_pe_percentile": 99.0, "pe_percentile": 99.0}
-    fn = cn_broad_signal.cn_broad_valuation_sell_fn("000300", snap)
+    snap = {"code": "ZZZ999", "market_pe_percentile": 99.0, "pe_percentile": 99.0}
+    fn = cn_broad_signal.cn_broad_valuation_sell_fn("ZZZ999", snap)
     assert fn["is_sell"] is False
     panel = cn_broad_signal.evaluate_cn_broad_sell(snap)
     assert panel["is_sell"] is False

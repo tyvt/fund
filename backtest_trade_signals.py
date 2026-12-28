@@ -319,6 +319,7 @@ def _cn_broad_row_snapshot(row, index_code):
         "dividend_percentile": row_field(row, "dividend_percentile"),
         "spread_percentile": row_field(row, "spread_percentile"),
         "market_pe_percentile": row_field(row, "market_pe_percentile"),
+        "dividend_yield": row_field(row, "dividend_yield"),
         "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
         "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
         "pct_above_low": row_field(row, "pct_above_low"),
@@ -636,6 +637,11 @@ def backtest_all(
     def _backtest_cn_broad(item):
         panel = panels.cn_broad_panel(item["code"])
         code = item["code"]
+        val_col = (
+            "total_return_close"
+            if "total_return_close" in panel.columns
+            else "close"
+        )
         amt = get_backtest_buy_amount(code, amounts)
         sell_on = cn_broad_any_sell_enabled(code)
         trail_cfg = _cn_broad_trailing_cfg(code) if sell_on else None
@@ -666,6 +672,7 @@ def backtest_all(
             sell_fn,
             sell_on,
             trailing_cfg=trail_cfg,
+            valuation_price_col=val_col,
         )
         if not stats:
             return []
@@ -680,6 +687,7 @@ def backtest_all(
             sell_on,
             ret,
             stats=stats,
+            valuation_price_col=val_col,
         )
         metrics.pop("trading_days", None)
         stats.update(metrics)
@@ -1403,7 +1411,7 @@ def print_table(results, start_date, end_date, amounts, portfolio=None):
     print("-" * 88)
 
 
-def save_result(markdown, filename=None, write_html=True, **html_kwargs):
+def save_result(markdown, filename=None, **html_kwargs):
     from config import BACKTEST_PRESENT_LABEL
 
     if filename is None:
@@ -1412,7 +1420,7 @@ def save_result(markdown, filename=None, write_html=True, **html_kwargs):
     path = BACKTEST_DIR / filename
     path.write_text(markdown, encoding="utf-8")
     html_path = None
-    if write_html and html_kwargs.get("daily_tables"):
+    if html_kwargs.get("daily_tables"):
         from backtest_html import save_backtest_html
 
         stem = path.stem
@@ -1449,11 +1457,6 @@ def main(argv=None):
         "--no-tier",
         action="store_true",
         help="禁用涨跌缩放，固定使用基准单次金额",
-    )
-    parser.add_argument(
-        "--no-html",
-        action="store_true",
-        help="不生成 HTML 折线图",
     )
     parser.add_argument(
         "--amount",
@@ -1502,7 +1505,6 @@ def main(argv=None):
         path, html_path = save_result(
             md,
             filename="trade_inception_present.md",
-            write_html=not args.no_html,
             daily_tables=daily_tables,
             title="自基日分指数买卖回测",
             start_date=args.start,

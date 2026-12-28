@@ -174,6 +174,9 @@ class BacktestPanels:
             _apply_pe_jump_freeze(
                 panel, get_cn_broad_signal_config(index_code), last_only=False
             )
+            from cn_broad_data import attach_cn_broad_total_return_close
+
+            panel = attach_cn_broad_total_return_close(panel, index_code)
             self._cn_broad[index_code] = panel
         return self._cn_broad[index_code]
 
@@ -499,6 +502,7 @@ def _cn_broad_buy_snapshot(row, index_code):
             "pb_percentile": row_field(row, "pb_percentile"),
             "dividend_percentile": row_field(row, "dividend_percentile"),
             "spread_percentile": row_field(row, "spread_percentile"),
+            "dividend_yield": row_field(row, "dividend_yield"),
             "pct_above_low": row_field(row, "pct_above_low"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
@@ -2027,7 +2031,6 @@ def save_backtest_result(
     amounts=None,
     panels=None,
     index_codes=None,
-    write_html=True,
 ):
     """保存回测结果到本地 Markdown（及 HTML 折线图），重新运行会覆盖。"""
     daily_tables = collect_daily_tables(
@@ -2047,7 +2050,7 @@ def save_backtest_result(
         encoding="utf-8",
     )
     html_path = None
-    if write_html and chart_tables:
+    if chart_tables:
         from backtest_html import resolve_return_pct_by_code, save_backtest_html
 
         end_label = date_range.end or "最新"

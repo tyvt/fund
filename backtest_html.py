@@ -380,24 +380,30 @@ def _advice_block_is_fresh(block: str, needed_codes: set[str]) -> bool:
     basis = payload.get("basis") or {}
     if not isinstance(basis, dict):
         return False
-    # 周频双闸门启用时，对应代码的内联 basis 必须含两条周频判据
+    # 周频闸门启用时，对应代码的内联 basis 必须含已启用的周频判据（允许单闸生效）
     cyb_cfg = config.get("cyb") or {}
     cn_broad_cfg = config.get("cn_broad") or {}
-    weekly_codes = []
-    if "399006" in basis and (
-        (cyb_cfg.get("CYB_BUY_WEEKLY_PE_PCT_MAX") or 0) > 0
-        or (cyb_cfg.get("CYB_BUY_WEEKLY_PB_PCT_MAX") or 0) > 0
-    ):
-        weekly_codes.append("399006")
+    required_weekly = {}
+    if "399006" in basis:
+        names = set()
+        if (cyb_cfg.get("CYB_BUY_WEEKLY_PE_PCT_MAX") or 0) > 0:
+            names.add("PE分位(周频)")
+        if (cyb_cfg.get("CYB_BUY_WEEKLY_PB_PCT_MAX") or 0) > 0:
+            names.add("PB分位(周频)")
+        if names:
+            required_weekly["399006"] = names
     for code in ("000688", "399330"):
         if code not in basis:
             continue
         gate = cn_broad_cfg.get(code) or {}
-        if (gate.get("buy_weekly_pe_pct_max") or 0) > 0 or (
-            gate.get("buy_weekly_pb_pct_max") or 0
-        ) > 0:
-            weekly_codes.append(code)
-    for code in weekly_codes:
+        names = set()
+        if (gate.get("buy_weekly_pe_pct_max") or 0) > 0:
+            names.add("PE分位(周频)")
+        if (gate.get("buy_weekly_pb_pct_max") or 0) > 0:
+            names.add("PB分位(周频)")
+        if names:
+            required_weekly[code] = names
+    for code, expected in required_weekly.items():
         card = basis.get(code) or {}
         names = {
             c.get("name")
@@ -405,7 +411,7 @@ def _advice_block_is_fresh(block: str, needed_codes: set[str]) -> bool:
             for c in (card.get(key) or [])
             if isinstance(c, dict)
         }
-        if not {"PE分位(周频)", "PB分位(周频)"}.issubset(names):
+        if not expected.issubset(names):
             return False
     return True
 

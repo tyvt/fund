@@ -20,8 +20,6 @@ def test_dual_innovation_addon_ladder_strict_gt():
         "399006",
         "000688",
         "399330",
-        "000300",
-        "000905",
         "000852",
     ):
         assert drawdown_amount_multiplier(0.10, code) == 1.0

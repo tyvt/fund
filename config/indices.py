@@ -16,8 +16,6 @@ def get_dividend_total_return_code(index_code):
 
 KC50_INDEX = {"code": "000688", "name": "科创50"}
 SZ100_INDEX = {"code": "399330", "name": "深证100"}
-HS300_INDEX = {"code": "000300", "name": "沪深300"}
-ZZ500_INDEX = {"code": "000905", "name": "中证500"}
 ZZ1000_INDEX = {"code": "000852", "name": "中证1000"}
 CYB_INDEX = {"code": "399006", "name": "创业板指"}
 NDX_INDEX = {"code": "NDX", "name": "纳斯达克100"}
@@ -29,15 +27,11 @@ SPX_MARKET_DATA_START = "2013-01-01"
 CN_BROAD_INDICES = [
     KC50_INDEX,
     SZ100_INDEX,
-    HS300_INDEX,
-    ZZ500_INDEX,
     ZZ1000_INDEX,
 ]
 # 仅中证 csindex perf/indicator API 有数据的代码
 CSINDEX_BROAD_INDICES = [
     KC50_INDEX,
-    HS300_INDEX,
-    ZZ500_INDEX,
     ZZ1000_INDEX,
 ]
 US_INDEX_KEYS = ("ndx", "spx")

@@ -170,15 +170,15 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     "000688": _cn_broad_index_defaults(
         # 大盘 PE 分位闸门 37→33：2015 年以来回测买次 286→256（约 −10.5%，2026-12-24）；仅本指数覆盖
         # 2026-12-24 移除大盘PE分位，改蛋卷周频自身 PE/PB 分位双闸门；
-        # 全网格消融（output/ablation/weekly_pe_pb.md）PE≤60 且 PB≤10 为双闸内 XIRR/夏普最优：
-        # 买次 312、收益 +136.25%、XIRR 27.84%、夏普 0.11、最大回撤 -48.54%
-        # （原大盘PE分位≤33 基准：买次 256、+145.87%、XIRR 31.93%、夏普 0.18、-47.86%；
-        #   双闸内无组合同时优于基准 XIRR 与夏普，详见消融报告）。
-        # 2026-12-24 用户要求增买次且 |ΔXIRR|≤1pp：细网格消融后 PB≤15、
-        # 距120日低点≤12%（近低 16%）、近1年区间≤42% → 买次 312→402、
-        # 收益 +134.05%、XIRR 27.36%（Δ-0.48pp）、夏普 0.108、MDD -48.54%。
+        # 2026-12-28 只保留有真实日频源的 PE 闸门：周频 PE 闸关闭，
+        # 改用中证 perf 日频 rolling_pe 派生的自身 PE 分位（pe_percentile）≤40；
+        # PB 上游无真实日频源，继续用蛋卷周频 PB≤15。
+        # 消融 output/ablation/daily_pe_gate.md（2015 起、官方买卖口径、涨跌缩放金额）：
+        # 日频 PE≤40 + 周频 PB≤15 → 买 448、卖 1、收益 +135.91%、XIRR 28.53%、
+        # 夏普 0.60、MDD -45.19%，与原周频 PE≤60 + 周频 PB≤15 基线完全一致（ΔXIRR 0.00pp）。
         percentile_min_days=250,
-        buy_weekly_pe_pct_max=60.0,
+        buy_pe_percentile_max=40.0,
+        buy_weekly_pe_pct_max=0.0,
         buy_weekly_pb_pct_max=15.0,
         # 2026-12-25 指标库消融（output/ablation/indicator_library_ablation_non_us.md）：绝对 PE≤44 硬门，
         # 买次 420→370（-11.9%）、XIRR 26.58%→29.63%、MDD -60.1%→-45.2%。仅本指数覆盖。
@@ -186,7 +186,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_pe_abs_max=40.0,
         buy_spread_percentile_min=0,
         buy_require_spread=False,
-        buy_max_above_low_pct=0.12,
+        # 2026-12-25 profit 最大化消融：距120日低点上限 0.12→0.20（370→456 买，profit +12,168 元）
+        buy_max_above_low_pct=0.20,
         buy_min_drawdown_from_high_pct=None,
         buy_max_year_range_pct=None,
         buy_mid_range_max_above_low_pct=0.05,
@@ -228,7 +229,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_max_above_low_pct=None,
         buy_max_year_range_pct=0.55,
         buy_pe_percentile_max=32.0,
-        buy_pb_percentile_max=15.0,
+        # 2026-12-25 profit 最大化消融：自身 PB 分位上限 15→20（490→530 买，profit +2,280 元）
+        buy_pb_percentile_max=20.0,
         # 消融：PE 主门下利差/近低利差放松冗余，不再参与判定
         buy_spread_percentile_min=0,
         buy_require_spread=False,
@@ -242,76 +244,20 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     ),
 }
 
-# 沪深300/中证500/1000/2000：消融校准起点（scripts/ablation_csi_breadth.py），达标后写回注释证据
+# 中证1000 等宽基：消融校准起点（scripts/ablation_csi_breadth.py），达标后写回注释证据
 _CSI_CALIBRATION_DEFAULTS = {
-    # 沪深300：增买次平台配置（2026-12-25，scripts/verify_clean_picks.py 官方标量核验）
-    # PE分位≤22 + 距1260日高点回撤≥15% + 年区间≤30% + 评分门2 + 移动止盈浮盈40%/回撤4%/持有15日
-    # 官方口径（2015起，涨跌缩放金额）：149 买 / 1 卖 / XIRR≈12.13%（fixed≈12.15%）；
-    # 较原 82 买 / 13.06% 买次 +82%，XIRR 仅 -0.93pp；回撤 2.5%~5% 邻域 XIRR 均约 12.0%~12.5%。
-    # 2026-12-25 指标库消融：主闸回撤 0.15→0.40（91 买 / 14.46% / MDD -15.7%）腾出 XIRR 空间，
-    # 再 OR 叠加低位极端估值救援（年区间位置≤0 ∧ 利差分位≥90 ∧ 股息率≥3.7% ∧ 绝对PE≤12）
-    # 补抓 2016-01-28 / 2018-12-27 / 2019-01-02 / 2019-01-03；
-    # 官方口径：99 买 / XIRR≈12.27%（较基线 -0.03pp）/ MDD≈-14.9% / Sharpe≈0.63。
-    # 2026-12-25 增买次：PE分位22→25、主闸回撤0.40→0.38、年区间0.30→0.50（救援/卖出不动）；
-    # 官方口径：175 买 / XIRR≈12.02%（较上一版 -0.25pp）/ MDD≈-15.1% / Sharpe≈0.61。
-    "000300": _cn_broad_index_defaults(
-        buy_pe_percentile_max=25.0,
-        buy_pb_percentile_max=0.0,
-        buy_spread_percentile_min=0,
-        buy_high_lookback_days=1260,
-        buy_max_above_low_pct=None,
-        buy_min_drawdown_from_high_pct=0.38,
-        buy_near_year_low_drawdown_waive_pct=-0.001,
-        buy_near_year_low_range_pct=0.0,
-        buy_near_year_low_pe_relax=0.0,
-        buy_near_year_low_above_low_relax=0.0,
-        buy_max_year_range_pct=0.5,
-        buy_min_pass_score_floor=2,
-        buy_rescue_enabled=True,
-        buy_rescue_year_range_max=0.0,
-        buy_rescue_spread_min=90.0,
-        buy_rescue_dividend_yield_min=0.037,
-        buy_rescue_pe_abs_max=12.0,
-        sell_trailing_drawdown_pct=0.04,
-        sell_min_unrealized_gain_pct=0.40,
-        sell_trailing_min_hold_days=15,
-        sell_extreme_enabled=False,
-    ),
-    # 中证500：增买次平台配置（2026-12-25，官方标量核验）
-    # 绝对PE≤28 + 绝对PB≤1.75 + 量比≤1.0 + 利差分位≥50 + 年区间≤80% + 移动止盈60%/回撤3%/0日
-    # 官方口径（2015起，涨跌缩放金额）：315 买 / 2 卖 / XIRR≈12.30%（fixed≈13.20%）；
-    # 较原 35 买 / 12.12% 买次约 9 倍，XIRR 微升 0.18pp，覆盖 2018/2019/2022-2025 六个年份。
-    "000905": _cn_broad_index_defaults(
-        buy_pe_percentile_max=0.0,
-        buy_pb_percentile_max=0.0,
-        buy_pe_abs_max=28.0,
-        buy_pb_abs_max=1.75,
-        buy_volume_ratio_max=1.0,
-        buy_spread_percentile_min=50,
-        buy_require_spread=True,
-        buy_near_year_low_spread_relax=0.0,
-        buy_near_year_low_drawdown_waive_pct=0.0,
-        buy_max_above_low_pct=None,
-        buy_min_drawdown_from_high_pct=None,
-        buy_max_year_range_pct=0.8,
-        buy_min_pass_score_floor=2,
-        buy_min_applicable_criteria=2,
-        sell_trailing_drawdown_pct=0.03,
-        sell_min_unrealized_gain_pct=0.60,
-        sell_trailing_min_hold_days=0,
-        sell_extreme_enabled=False,
-        pe_jump_freeze_enabled=False,
-    ),
-    # 中证1000：增买次平台配置（2026-12-25，官方标量核验）
-    # 绝对PE≤40 + 绝对PB≤2.0 + 量比≤1.1 + 评分门2 + 移动止盈浮盈60%/回撤3%/持有15日
-    # 官方口径（2015起，涨跌缩放金额）：288 买 / 2 卖 / XIRR≈12.93%（fixed≈14.32%）；
-    # 较原 177 买 / 11.24% 买次 +63%，XIRR +1.69pp；回撤 4% 邻域仍 XIRR≈12.64%。
+    # 中证1000：绝对PE≤25 + 绝对PB≤2.0 + 成交额缩量比≤1.4 + 评分门2 + 移动止盈浮盈60%/回撤3%/持有15日
+    # 2026-12-26 按用户要求收紧绝对 PE 硬门 40→25（仅本指数，其余门槛不变）。
+    # 2026-12-26 按用户要求放宽成交额缩量比硬门 1.0→1.4（仅本指数，其余门槛不变）。
+    # 官方口径（2015起，涨跌缩放金额，截至 2026-12-25）：272 买 / 2 卖 / 收益 +53.33% /
+    # XIRR≈10.38% / 最大回撤 -21.45%。
     "000852": _cn_broad_index_defaults(
         buy_pe_percentile_max=0.0,
         buy_pb_percentile_max=0.0,
-        buy_pe_abs_max=40.0,
+        # 2026-12-26 按用户要求收紧：绝对 PE 硬门 40→25（仅本指数）。
+        buy_pe_abs_max=25.0,
         buy_pb_abs_max=2.0,
-        buy_volume_ratio_max=1.1,
+        buy_volume_ratio_max=1.4,
         buy_spread_percentile_min=0,
         buy_require_spread=False,
         buy_near_year_low_spread_relax=0.0,

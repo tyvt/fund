@@ -20,8 +20,6 @@ def test_export_no_dividend_addon_ladder_but_keeps_addon_indices():
     ]
     assert cfg["cn_broad"]["000688"]["addon_ladder"] == ladder
     assert cfg["cn_broad"]["399330"]["addon_ladder"] == ladder
-    assert cfg["cn_broad"]["000300"]["addon_ladder"] == ladder
-    assert cfg["cn_broad"]["000905"]["addon_ladder"] == ladder
     assert cfg["cn_broad"]["000852"]["addon_ladder"] == ladder
     assert cfg["cyb"]["addon_ladder"] == ladder
 

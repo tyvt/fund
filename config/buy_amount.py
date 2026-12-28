@@ -47,8 +47,6 @@ BUY_AMOUNT_BASE_BY_CODE = {
     "399006": _env_float("399006_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
     "000688": _env_float("000688_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
     "399330": _env_float("399330_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
-    "000300": _env_float("000300_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
-    "000905": _env_float("000905_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
     "000852": _env_float("000852_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
     "H30269": _env_float("H30269_BUY_AMOUNT", BUY_AMOUNT_DEFAULT),
 }
@@ -232,7 +230,7 @@ def format_backtest_amount_note(amounts):
     )
     from config import get_addon_ladder
 
-    if get_addon_ladder("000300"):
+    if get_addon_ladder("000852"):
         change_suffix += (
             " + 回撤加码（近252日高点回撤>20%起每多跌10%加1倍，严格大于）"
         )

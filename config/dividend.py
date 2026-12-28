@@ -174,9 +174,10 @@ DIVIDEND_B_SPREAD_PCT_FLOOR_OVERRIDES = {}
 DIVIDEND_B_STOP_PE_PCT_CEIL = _env_float_any(
     ("DIVIDEND_B_STOP_PE_PCT_CEIL",), 90.0
 )
-# 分指数 PE 分位上限覆盖：H30269=60；可用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
+# 分指数 PE 分位上限覆盖：2026-12-25 profit 最大化消融 H30269 60→80（858→968 买，profit +6,668 元）；
+# 可用 DIVIDEND_*_B_STOP_PE_PCT_CEIL 覆盖。
 DIVIDEND_B_PE_PCT_CEIL_OVERRIDES = {
-    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 60.0),
+    "H30269": _env_float_any(("DIVIDEND_H30269_B_STOP_PE_PCT_CEIL",), 80.0),
 }
 # PB 分位硬门槛（与 PE 上限同口径，纳入 B 闸判定与估值打分）；
 # 可用 DIVIDEND_B_STOP_PB_PCT_CEIL 或分指数 DIVIDEND_*_B_STOP_PB_PCT_CEIL 覆盖。

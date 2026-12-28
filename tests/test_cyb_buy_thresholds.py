@@ -1,4 +1,4 @@
-"""创业板买入阈值（PEG≤1.6、蛋卷周频 PE≤20 且 PB≤10、距30日低点≤14%）边界单测。"""
+"""创业板买入阈值（PEG≤1.6、蛋卷周频 PB≤28、PE 周频闸关闭、距30日低点≤14%）边界单测。"""
 
 from config.cyb import (
     CYB_BUY_PEG_HIST_MAX,
@@ -32,8 +32,8 @@ def _snapshot(
 
 def test_cyb_buy_constants():
     assert CYB_BUY_PEG_HIST_MAX == 1.6
-    assert CYB_BUY_WEEKLY_PE_PCT_MAX == 20.0
-    assert CYB_BUY_WEEKLY_PB_PCT_MAX == 10.0
+    assert CYB_BUY_WEEKLY_PE_PCT_MAX == 0.0
+    assert CYB_BUY_WEEKLY_PB_PCT_MAX == 28.0
     assert CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT == 0.30
 
 
@@ -42,9 +42,11 @@ def test_cyb_buy_boundary_pass():
     assert result["is_buy"] is True
     joined = " ".join(c["detail"] for c in result["criteria"])
     assert "需≤1.6" in joined
-    assert "需≤20" in joined
+    assert "PE分位(周频)" not in joined or next(
+        c for c in result["criteria"] if c["name"] == "PE分位(周频)"
+    )["applicable"] is False
     pb = next(c for c in result["criteria"] if c["name"] == "PB分位(周频)")
-    assert "需≤10" in pb["detail"]
+    assert "需≤28" in pb["detail"]
 
 
 def test_cyb_buy_peg_stop():
@@ -56,20 +58,18 @@ def test_cyb_buy_peg_stop():
 
 def test_cyb_buy_weekly_pe_stop():
     result = evaluate_cyb_signal(_snapshot(weekly_pe_pct=21.0))
-    assert result["is_buy"] is False
-    gate = next(c for c in result["criteria"] if c["name"] == "PE分位(周频)")
-    assert gate["passed"] is False
+    assert result["is_buy"] is True
 
 
 def test_cyb_buy_weekly_pb_stop():
-    result = evaluate_cyb_signal(_snapshot(weekly_pb_pct=10.1))
+    result = evaluate_cyb_signal(_snapshot(weekly_pb_pct=28.1))
     assert result["is_buy"] is False
     gate = next(c for c in result["criteria"] if c["name"] == "PB分位(周频)")
     assert gate["passed"] is False
 
 
 def test_cyb_buy_weekly_pb_boundary_pass():
-    result = evaluate_cyb_signal(_snapshot(weekly_pb_pct=10.0))
+    result = evaluate_cyb_signal(_snapshot(weekly_pb_pct=28.0))
     gate = next(c for c in result["criteria"] if c["name"] == "PB分位(周频)")
     assert gate["passed"] is True
 

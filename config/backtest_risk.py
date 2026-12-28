@@ -10,7 +10,7 @@ BACKTEST_TRADING_DAYS_PER_YEAR = _env_int("BACKTEST_TRADING_DAYS_PER_YEAR", 252)
 CN_BROAD_SELL_ENABLED_CODES = frozenset({"000688"})
 # 仅走分指数移动止盈、不叠加双 PE 清仓/估值分档卖出的高波动宽基
 CN_BROAD_TRAILING_SELL_CODES = frozenset(
-    {"399330", "000300", "000905", "000852"}
+    {"399330", "000852"}
 )
 US_INDEX_SELL_ENABLED = _env_bool("US_INDEX_SELL_ENABLED", True)
 # 分批/移动止盈触发后：持仓浮盈须回落至该阈值及以下才允许再买入（默认关，与无人为限频一致）

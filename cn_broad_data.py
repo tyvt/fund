@@ -15,10 +15,42 @@ from market_data import (
     rolling_percentile_series,
 )
 from dividend_data import calibrate_dividend_ratio
+from index_meta import get_cn_broad_total_return_code
 from price_position import attach_ma_trend, attach_pct_above_low, attach_pct_below_high, attach_year_range_position, row_price_position_fields
 from signal_format import merge_history_meta
 
 CN_BROAD_INDEX_BY_CODE = {item["code"]: item for item in CN_BROAD_INDICES}
+
+
+def attach_cn_broad_total_return_close(panel, index_code: str):
+    """合并宽基全收益收盘价（H 代码 perf），用于官方回测估值与 XIRR 口径。"""
+    if panel is None or panel.empty or "date" not in panel.columns:
+        return panel
+    tr_code = get_cn_broad_total_return_code(index_code)
+    if not tr_code:
+        out = panel.copy()
+        out["total_return_close"] = out["close"]
+        return out
+    start = panel["date"].min()
+    end = panel["date"].max()
+    if hasattr(start, "strftime"):
+        start_s = start.strftime("%Y%m%d")
+        end_s = end.strftime("%Y%m%d")
+    else:
+        start_s = str(start).replace("-", "")
+        end_s = str(end).replace("-", "")
+    tr_hist = get_index_perf_history(tr_code, start_s, end_s)
+    if tr_hist is None or tr_hist.empty:
+        out = panel.copy()
+        out["total_return_close"] = out["close"]
+        return out
+    tr = tr_hist[["date", "close"]].rename(columns={"close": "total_return_close"})
+    out = panel.copy()
+    out["date"] = pd.to_datetime(out["date"]).dt.date
+    tr["date"] = pd.to_datetime(tr["date"]).dt.date
+    out = out.merge(tr, on="date", how="left")
+    out["total_return_close"] = out["total_return_close"].fillna(out["close"])
+    return out
 
 
 def read_cn_broad_indicator(index_code):
@@ -408,6 +440,7 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
             "spread_percentile": row_field(row, "spread_percentile"),
+            "dividend_yield": row_field(row, "dividend_yield"),
             "market_pe_percentile": row_field(row, "market_pe_percentile"),
             "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
             "weekly_pb_pct": row_field(row, "weekly_pb_pct"),

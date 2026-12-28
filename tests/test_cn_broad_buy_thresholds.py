@@ -1,4 +1,4 @@
-"""深证100（399330）PE/PB 分位（32/15）与近1年区间 0.55、科创50（000688）距低点 0.12 / 周频 PB 15 买入阈值边界、env 覆盖单测。"""
+"""深证100（399330）PE/PB 分位（32/15）与近1年区间 0.55、科创50（000688）日频 PE 分位 40 / 周频 PB 15 买入阈值边界、env 覆盖单测。"""
 
 from config.cn_broad import get_cn_broad_signal_config
 from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
@@ -34,67 +34,13 @@ def _pb_item(result):
     return next(c for c in result["criteria"] if c["name"] == "自身PB分位")
 
 
-def test_csi_breadth_indices_registered_with_pb_gate_off():
-    assert get_cn_broad_signal_config("000300")["buy_pe_percentile_max"] == 25.0
-    for code, pb_pct in (
-        ("000300", 0.0),
-        ("000905", 0.0),
-        ("000852", 0.0),
-    ):
-        cfg = get_cn_broad_signal_config(code)
-        assert cfg["buy_pb_percentile_max"] == pb_pct
-    # 500/1000 改用绝对 PE/PB + 缩量比硬门（分位 PE 关闸）
-    cfg500 = get_cn_broad_signal_config("000905")
-    assert cfg500["buy_pe_percentile_max"] == 0.0
-    assert cfg500["buy_pe_abs_max"] == 28.0
-    assert cfg500["buy_pb_abs_max"] == 1.75
-    assert cfg500["buy_volume_ratio_max"] == 1.0
+def test_csi_breadth_000852_registered_with_pb_gate_off():
     cfg852 = get_cn_broad_signal_config("000852")
     assert cfg852["buy_pe_percentile_max"] == 0.0
-    assert cfg852["buy_pe_abs_max"] == 40.0
+    assert cfg852["buy_pb_percentile_max"] == 0.0
+    assert cfg852["buy_pe_abs_max"] == 25.0
     assert cfg852["buy_pb_abs_max"] == 2.0
-
-
-def test_hs300_long_drawdown_gate_config_and_parity():
-    import pandas as pd
-
-    cfg = get_cn_broad_signal_config("000300")
-    assert cfg["buy_high_lookback_days"] == 1260
-    assert cfg["buy_min_drawdown_from_high_pct"] == 0.38
-    assert cfg["buy_max_above_low_pct"] is None
-    assert cfg["buy_max_year_range_pct"] == 0.5
-    assert cfg["buy_near_year_low_drawdown_waive_pct"] == -0.001
-    assert cfg["buy_near_year_low_range_pct"] == 0.0
-    assert cfg["buy_near_year_low_pe_relax"] == 0.0
-    assert cfg["buy_near_year_low_above_low_relax"] == 0.0
-    assert cfg["buy_rescue_enabled"] is True
-    assert cfg["buy_rescue_year_range_max"] == 0.0
-    assert cfg["buy_rescue_spread_min"] == 90.0
-    assert cfg["buy_rescue_dividend_yield_min"] == 0.037
-    assert cfg["buy_rescue_pe_abs_max"] == 12.0
-
-    panel = pd.DataFrame(
-        [
-            # 通过：PE 24<=25 且回撤 0.42>=0.38，年区间 0.25<=0.5
-            {"pe_percentile": 24.0, "pct_below_high": 0.42, "year_range_position": 0.25, "pct_above_low": 0.05},
-            # 拦截：PE 25.1>25
-            {"pe_percentile": 25.1, "pct_below_high": 0.45, "year_range_position": 0.20, "pct_above_low": 0.05},
-            # 拦截：回撤 0.37<0.38
-            {"pe_percentile": 12.0, "pct_below_high": 0.37, "year_range_position": 0.20, "pct_above_low": 0.05},
-            # 通过：边界 PE=25 且回撤=0.38
-            {"pe_percentile": 25.0, "pct_below_high": 0.38, "year_range_position": 0.25, "pct_above_low": 0.05},
-            # 通过：年区间边界 0.50<=0.5
-            {"pe_percentile": 24.0, "pct_below_high": 0.40, "year_range_position": 0.50, "pct_above_low": 0.05},
-            # 拦截：年区间 0.51>0.5
-            {"pe_percentile": 24.0, "pct_below_high": 0.40, "year_range_position": 0.51, "pct_above_low": 0.05},
-        ]
-    )
-    vec = vectorized_cn_broad_buy_mask(panel, "000300")
-    assert [bool(x) for x in vec] == [True, False, False, True, True, False]
-    for i, expected in enumerate([True, False, False, True, True, False]):
-        row = {**panel.iloc[i].to_dict(), "code": "000300"}
-        ev = evaluate_cn_broad_buy(row, buy_only=True)
-        assert ev["is_buy"] is expected, f"row {i} mismatch: {ev}"
+    assert cfg852["buy_volume_ratio_max"] == 1.4
 
 
 def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
@@ -102,35 +48,29 @@ def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
 
     panel = pd.DataFrame(
         {
-            "pe": [27.0, 29.0, 27.0],
-            "pb": [1.7, 1.7, 2.5],
-            "volume_ratio": [0.9, 0.9, 0.9],
-            "spread_percentile": [60.0, 60.0, 60.0],
-            "year_range_position": [0.20, 0.20, 0.20],
+            "pe": [24.0, 25.0, 25.01, 24.0, 24.0, None],
+            "pb": [1.7, 1.7, 1.7, 2.5, 1.7, 1.7],
+            "volume_ratio": [1.4, 0.9, 0.9, 0.9, 1.41, 0.9],
+            "spread_percentile": [60.0] * 6,
+            "year_range_position": [0.20] * 6,
         }
     )
-    # 000905: 第一行通过；第二行绝对 PE 超 28 被否；第三行 PB 超 2.0 被否
-    m500 = vectorized_cn_broad_buy_mask(panel, "000905")
-    assert bool(m500.iloc[0]) is True
-    assert bool(m500.iloc[1]) is False
-    s0 = evaluate_cn_broad_buy({**panel.iloc[0].to_dict(), "code": "000905"}, buy_only=True)
-    s1 = evaluate_cn_broad_buy({**panel.iloc[1].to_dict(), "code": "000905"}, buy_only=True)
-    assert s0["is_buy"] is True
-    assert s1["is_buy"] is False
-
     m852 = vectorized_cn_broad_buy_mask(panel, "000852")
-    assert bool(m852.iloc[0]) is True
-    assert bool(m852.iloc[2]) is False  # pb=2.5 > 2.0
+    expected = [True, True, False, False, False, False]
+    assert [bool(x) for x in m852] == expected
+    for i, want in enumerate(expected):
+        snap = {**panel.iloc[i].to_dict(), "code": "000852"}
+        assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is want
 
 
 def test_399330_pe_max_override_only_this_index():
     assert get_cn_broad_signal_config("399330")["buy_pe_percentile_max"] == 32.0
-    assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 15.0
+    assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 20.0
     assert get_cn_broad_signal_config("399330")["buy_max_above_low_pct"] is None
     assert get_cn_broad_signal_config("399330")["buy_max_year_range_pct"] == 0.55
-    assert get_cn_broad_signal_config("000688")["buy_pe_percentile_max"] == 0.0
+    assert get_cn_broad_signal_config("000688")["buy_pe_percentile_max"] == 40.0
     assert get_cn_broad_signal_config("000688")["buy_pb_percentile_max"] == 0.0
-    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.12
+    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.20
 
 
 def test_399330_120d_low_gate_removed():
@@ -192,17 +132,17 @@ def test_399330_year_range_boundary_055():
 def test_000688_above_low_boundary_and_relax():
     """通用近低距低点机制在仍启用该闸的 000688 上保留覆盖。"""
     cfg = get_cn_broad_signal_config("000688")
-    assert cfg["buy_max_above_low_pct"] == 0.12
-    assert abs(effective_max_above_low_pct(0.12, 0.10, 0.20, 0.04, 0.45, 0.06) - 0.16) < 1e-9
-    assert effective_max_above_low_pct(0.12, 0.50, 0.20, 0.04, 0.45, 0.06) == 0.06
+    assert cfg["buy_max_above_low_pct"] == 0.20
+    assert abs(effective_max_above_low_pct(0.20, 0.10, 0.20, 0.04, 0.45, 0.06) - 0.24) < 1e-9
+    assert effective_max_above_low_pct(0.20, 0.50, 0.20, 0.04, 0.45, 0.06) == 0.06
 
     def _688(pct_above_low):
         return {
             "code": "000688",
             "pe": 30.0,
-            "weekly_pe_pct": 10.0,
+            "weekly_pe_pct": 99.0,
             "weekly_pb_pct": 5.0,
-            "pe_percentile": 99.0,
+            "pe_percentile": 10.0,
             "pb_percentile": None,
             "market_pe_percentile": 20.0,
             "spread_percentile": 96.0,
@@ -211,12 +151,12 @@ def test_000688_above_low_boundary_and_relax():
             "pct_below_high": 0.30,
         }
 
-    ok = evaluate_cn_broad_buy(_688(0.12))
+    ok = evaluate_cn_broad_buy(_688(0.20))
     assert ok["is_buy"] is True
     price = next(c for c in ok["criteria"] if "日低点" in c["name"])
-    assert "需≤12%" in price["detail"]
+    assert "需≤20%" in price["detail"]
 
-    blocked = evaluate_cn_broad_buy(_688(0.121))
+    blocked = evaluate_cn_broad_buy(_688(0.201))
     assert blocked["is_buy"] is False
     price_b = next(c for c in blocked["criteria"] if "日低点" in c["name"])
     assert price_b["passed"] is False
@@ -231,9 +171,9 @@ def test_000688_absolute_pe_gate_boundary():
         return {
             "code": "000688",
             "pe": pe,
-            "weekly_pe_pct": 10.0,
+            "weekly_pe_pct": 99.0,
             "weekly_pb_pct": 5.0,
-            "pe_percentile": 99.0,
+            "pe_percentile": 10.0,
             "pb_percentile": None,
             "market_pe_percentile": 20.0,
             "spread_percentile": 96.0,
@@ -266,7 +206,7 @@ def test_000688_buy_max_above_low_env_override(monkeypatch):
     finally:
         monkeypatch.delenv(key, raising=False)
         get_cn_broad_signal_config.cache_clear()
-    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.12
+    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.20
 
 
 def test_399330_pe_boundary_normal_range():
@@ -370,18 +310,18 @@ def test_399330_vectorized_mask_matches_scalar_pe():
 
 
 def test_399330_pb_boundary_and_display_only():
-    ok = evaluate_cn_broad_buy(_snapshot(pb_percentile=15.0))
+    ok = evaluate_cn_broad_buy(_snapshot(pb_percentile=20.0))
     assert ok["is_buy"] is True
     pb = _pb_item(ok)
     assert pb["passed"] is True
-    assert "需≤15%" in pb["detail"]
+    assert "需≤20%" in pb["detail"]
     # applicable=True 使逐日 HTML cond_json 保留该硬门；display_only=True 不参与评分
     assert pb["applicable"] is True and pb["display_only"] is True
     # 展示项不参与评分/need/total：与 PB=5 时的基线一致
     baseline = evaluate_cn_broad_buy(_snapshot(pb_percentile=5.0))
     assert (ok["total"], ok["score"]) == (baseline["total"], baseline["score"])
 
-    blocked = evaluate_cn_broad_buy(_snapshot(pb_percentile=15.1))
+    blocked = evaluate_cn_broad_buy(_snapshot(pb_percentile=20.1))
     assert blocked["is_buy"] is False
     assert _pb_item(blocked)["passed"] is False
     assert "自身PB分位" in blocked["summary"]
@@ -410,22 +350,48 @@ def test_399330_pb_max_env_override(monkeypatch):
     finally:
         monkeypatch.delenv(key, raising=False)
         get_cn_broad_signal_config.cache_clear()
-    assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 15.0
+    assert get_cn_broad_signal_config("399330")["buy_pb_percentile_max"] == 20.0
 
 
 def test_other_cn_broad_index_pb_gate_disabled():
     snap = _snapshot(
-        pe_percentile=99.0,
+        pe_percentile=10.0,
         pb_percentile=None,
         spread_percentile=96.0,
     )
     snap["code"] = "000688"
     snap["market_pe_percentile"] = 20.0
     snap["pe"] = 30.0
-    snap["weekly_pe_pct"] = 10.0
+    snap["weekly_pe_pct"] = 99.0
     snap["weekly_pb_pct"] = 5.0
     assert evaluate_cn_broad_buy(snap)["is_buy"] is True
     assert all(c["name"] != "自身PB分位" for c in evaluate_cn_broad_buy(snap)["criteria"])
+
+
+def test_000688_daily_pe_percentile_gate_boundary_and_nan():
+    """000688 日频 PE 分位≤40 放行，>40 或 NaN 拦截；周频 PE 已关闭不参与。"""
+    cfg = get_cn_broad_signal_config("000688")
+    assert cfg["buy_weekly_pe_pct_max"] == 0.0
+    assert cfg["buy_pe_percentile_max"] == 40.0
+
+    def _snap(pe_pct):
+        return {
+            "code": "000688",
+            "pe": 30.0,
+            "weekly_pe_pct": 99.0,
+            "weekly_pb_pct": 5.0,
+            "pe_percentile": pe_pct,
+            "pb_percentile": None,
+            "market_pe_percentile": 20.0,
+            "spread_percentile": 96.0,
+            "year_range_position": 0.30,
+            "pct_above_low": 0.12,
+            "pct_below_high": 0.30,
+        }
+
+    assert evaluate_cn_broad_buy(_snap(40.0))["is_buy"] is True
+    assert evaluate_cn_broad_buy(_snap(40.1))["is_buy"] is False
+    assert evaluate_cn_broad_buy(_snap(float("nan")))["is_buy"] is False
 
 
 def test_399330_vectorized_mask_matches_scalar_pb():
@@ -434,7 +400,7 @@ def test_399330_vectorized_mask_matches_scalar_pb():
     panel = pd.DataFrame(
         {
             "pe_percentile": [25.0, 25.0, 25.0, 25.0, 25.0],
-            "pb_percentile": [15.0, 15.1, float("nan"), "abc", None],
+            "pb_percentile": [20.0, 20.1, float("nan"), "abc", None],
             "spread_percentile": [96.0] * 5,
             "year_range_position": [0.30] * 5,
             "pct_above_low": [0.01] * 5,
@@ -467,39 +433,3 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
     ]
     assert len(hard) == 3
     assert all(c["passed"] for c in hard)
-
-
-def test_hs300_low_valuation_rescue_branch_parity_and_fail_closed():
-    import pandas as pd
-
-    base = {
-        "pe_percentile": 49.71,
-        "pct_below_high": 0.467,
-        "year_range_position": 0.0,
-        "pct_above_low": 0.0,
-        "spread_percentile": 99.05,
-        "dividend_yield": 0.037,
-        "pe": 11.09,
-    }
-    rows = [
-        base,  # 2016-01-28 低点：主闸 PE 分位 49.71>25，救援放行
-        {**base, "pe_percentile": 24.93, "spread_percentile": 93.36, "dividend_yield": 0.039, "pe": 10.64},  # 2018 低点
-        {**base, "dividend_yield": 0.0369},  # 股息率不足
-        {**base, "spread_percentile": 89.9},  # 利差分位不足
-        {**base, "year_range_position": 0.001},  # 不在滚动低点
-        {**base, "pe": 12.01},  # 绝对 PE 超限
-        {**base, "dividend_yield": None},  # 缺值 fail-closed
-        {**base, "dividend_yield": float("inf")},  # 非有限值 fail-closed
-    ]
-    expected = [True, True, False, False, False, False, False, False]
-    panel = pd.DataFrame(rows)
-    vec = vectorized_cn_broad_buy_mask(panel, "000300")
-    assert [bool(x) for x in vec] == expected
-    for i, want in enumerate(expected):
-        snap = {**panel.iloc[i].to_dict(), "code": "000300"}
-        assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is want
-
-    # 未开启救援的指数不受影响
-    other = pd.DataFrame([{**base, "code": "000905"}])
-    assert bool(vectorized_cn_broad_buy_mask(other, "000905").iloc[0]) is False
-    assert evaluate_cn_broad_buy({**base, "code": "000905"}, buy_only=True)["is_buy"] is False

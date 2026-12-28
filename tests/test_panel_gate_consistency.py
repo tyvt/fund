@@ -31,8 +31,8 @@ def test_config_payload_dividend_gates_match_describe():
         assert row["pct_below_high_floor"] == gate["pct_below_high_floor"]
 
 
-def test_h30269_pe_ceil_60():
-    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 60.0
+def test_h30269_pe_ceil_80():
+    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 80.0
     assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
 

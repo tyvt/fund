@@ -209,7 +209,7 @@ DATA_SOURCES = [
         "frequency": "日频",
         "fields": "市净率、等权市净率、中位数",
         "used_by": ["csindex_broad_pb.align_csindex_broad_pb"],
-        "indices": "000300、000905、000852（symbol 为中文简称）",
+        "indices": "000852（symbol 为中文简称）",
         "notes": "中证 official indicator.xls 无 PB 列；perf API 亦无 PB。",
     },
     {
@@ -220,7 +220,7 @@ DATA_SOURCES = [
         "frequency": "日/月末混合",
         "fields": "滚动市盈率分位数（col[7]）等",
         "used_by": ["csindex_legu.align_legu_pe_percentile"],
-        "indices": "000300、000905、000852",
+        "indices": "000852",
         "notes": "分位列为乐咕自算历史分位；股息分位接口未暴露，仍用自算 dividend_percentile。",
     },
     {

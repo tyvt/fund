@@ -1,5 +1,6 @@
 """A 股宽基指数买入/卖出信号与报告格式化。"""
 
+import math
 import numpy as np
 import pandas as pd
 
@@ -369,6 +370,40 @@ def evaluate_cn_broad_sell(snapshot):
     }
 
 
+def _cn_broad_rescue_buy(snapshot, cfg):
+    """低位极端估值救援分支：主闸之外的窄 OR；缺值/非有限值一律 fail-closed。"""
+    if not cfg.get("buy_rescue_enabled", False):
+        return False
+    if (
+        float(cfg["buy_rescue_dividend_yield_min"]) <= 0
+        or float(cfg["buy_rescue_pe_abs_max"]) <= 0
+    ):
+        return False
+
+    def _num(key):
+        val = snapshot.get(key)
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
+
+    yr = _num("year_range_position")
+    spread = _num("spread_percentile")
+    dy = _num("dividend_yield")
+    pe = _num("pe")
+    if None in (yr, spread, dy, pe):
+        return False
+    return (
+        yr <= float(cfg["buy_rescue_year_range_max"])
+        and spread >= float(cfg["buy_rescue_spread_min"])
+        and dy >= float(cfg["buy_rescue_dividend_yield_min"])
+        and pe <= float(cfg["buy_rescue_pe_abs_max"])
+    )
+
+
 def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     """估值分位（自身PE分位或股债利差）+ 价格位置；买入需多数指标 favorable。"""
     index_code = snapshot.get("code")
@@ -377,6 +412,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     spread_pct = snapshot.get("spread_percentile")
     pe_pct = snapshot.get("pe_percentile")
     pb_pct = snapshot.get("pb_percentile")
+    market_pe_pct = snapshot.get("market_pe_percentile")
     year_range = snapshot.get("year_range_position")
     near_low = is_near_year_low(
         year_range, cfg.get("buy_near_year_low_range_pct")
@@ -434,6 +470,19 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             pb_val = None
     pb_applicable = pb_val is not None and pb_val == pb_val  # NaN 与自身不等
     pb_ok = pb_applicable and pb_val <= pb_max
+
+    market_pe_max = cfg.get("buy_market_pe_pct_max", 0.0)
+    market_pe_mode = market_pe_max > 0
+    market_pe_val = None
+    if market_pe_pct is not None and not isinstance(market_pe_pct, bool):
+        try:
+            market_pe_val = float(market_pe_pct)
+        except (TypeError, ValueError):
+            market_pe_val = None
+    market_pe_applicable = (
+        market_pe_val is not None and market_pe_val == market_pe_val
+    )
+    market_pe_ok = market_pe_applicable and market_pe_val <= market_pe_max
 
     # 蛋卷周频自身 PE/PB 历史分位双闸门（替代原大盘 000906 PE 分位一票否决）。
     # 阈值<=0 关对应单闸；两侧周频分位均缺失视为未覆盖不适用，单侧缺失否决。
@@ -500,6 +549,18 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         criteria.append(year_range_criterion)
     if weekly_pe_limit > 0 or weekly_pb_limit > 0:
         criteria.extend([pe_gate, pb_gate])
+    if market_pe_mode:
+        criteria.append(
+            make_criterion(
+                "大盘PE分位",
+                market_pe_ok,
+                f"{pct_text(market_pe_val if market_pe_applicable else None)}"
+                f"（需≤{market_pe_max:g}%）",
+                "大盘PE分位偏高",
+                applicable=market_pe_applicable,
+                indicator_id="mkt_pe",
+            )
+        )
 
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
@@ -533,6 +594,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     valuation_gate = pe_ok if pe_mode else (spread_ok or not cfg["buy_require_spread"])
     if pb_mode:
         valuation_gate = valuation_gate and pb_ok
+    if market_pe_mode:
+        valuation_gate = valuation_gate and market_pe_ok
     min_app = cfg["buy_min_applicable_criteria"]
     score_ok = score >= need if total > 0 else True
     total_ok = total >= min_app if total > 0 else True
@@ -575,7 +638,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and pe_abs_ok
         and pb_abs_ok
         and vr_ok
-    )
+    ) or _cn_broad_rescue_buy(snapshot, cfg)
 
     if is_buy and not buy_only:
         from config import SELL_REBUY_GATE_ENABLED, SELL_REBUY_MAX_GAIN_PCT
@@ -734,6 +797,7 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
     pe_pct = _col("pe_percentile")
     spread_pct = _col("spread_percentile")
     pb_pct = _col("pb_percentile")
+    market_pe_pct = _col("market_pe_percentile")
     year_range = _col("year_range_position")
     pct_above_low = _col("pct_above_low")
     pct_below_high = _col("pct_below_high")
@@ -833,6 +897,12 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
     if pb_max > 0:
         pb_ok = pb_pct.notna().to_numpy() & (pb_pct.to_numpy() <= pb_max)
         valuation_gate = valuation_gate & pb_ok
+    market_pe_max = cfg.get("buy_market_pe_pct_max", 0.0)
+    if market_pe_max > 0:
+        mkt_ok = market_pe_pct.notna().to_numpy() & (
+            market_pe_pct.to_numpy() <= market_pe_max
+        )
+        valuation_gate = valuation_gate & mkt_ok
     weekly_pe_limit = cfg.get("buy_weekly_pe_pct_max", 0.0)
     weekly_pb_limit = cfg.get("buy_weekly_pb_pct_max", 0.0)
     if weekly_pe_limit > 0 or weekly_pb_limit > 0:
@@ -873,10 +943,33 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         vr = _col("volume_ratio")
         extra_hard &= vr.notna() & (vr <= vr_max)
 
-    return pd.Series(
+    mask = pd.Series(
         base_buy & price_ok.to_numpy() & dd_ok.to_numpy() & yr_ok.to_numpy(),
         index=panel.index,
     ) & extra_hard
+    if cfg.get("buy_rescue_enabled", False) and (
+        float(cfg["buy_rescue_dividend_yield_min"]) > 0
+        and float(cfg["buy_rescue_pe_abs_max"]) > 0
+    ):
+        yr = _col("year_range_position").to_numpy()
+        spread = _col("spread_percentile").to_numpy()
+        dy = _col("dividend_yield").to_numpy()
+        pe = _col("pe").to_numpy()
+        finite = (
+            np.isfinite(yr)
+            & np.isfinite(spread)
+            & np.isfinite(dy)
+            & np.isfinite(pe)
+        )
+        rescue = (
+            finite
+            & (yr <= float(cfg["buy_rescue_year_range_max"]))
+            & (spread >= float(cfg["buy_rescue_spread_min"]))
+            & (dy >= float(cfg["buy_rescue_dividend_yield_min"]))
+            & (pe <= float(cfg["buy_rescue_pe_abs_max"]))
+        )
+        mask = mask | pd.Series(rescue, index=panel.index)
+    return mask
 
 
 def format_cn_broad_section(snapshot, buy_eval, module="cn_broad"):
