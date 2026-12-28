@@ -157,6 +157,58 @@ def ma_slope_for_simulated_close(
     return (ma_now - ma_lag) / ma_lag
 
 
+def ma200_slope_limit(max_slope_pct=None):
+    """返回 MA200 斜率禁买阈值（默认取全局配置）。"""
+    from config import BUY_MA200_SLOPE_MAX_PCT
+
+    return BUY_MA200_SLOPE_MAX_PCT if max_slope_pct is None else float(max_slope_pct)
+
+
+def ma200_slope_ok(slope_pct, max_slope_pct=None):
+    """MA200 斜率 > 阈值则禁买；缺失/NaN 一律 fail-closed 禁买。"""
+    limit = ma200_slope_limit(max_slope_pct)
+    if slope_pct is None or pd.isna(slope_pct):
+        return False
+    try:
+        return float(slope_pct) <= limit
+    except (TypeError, ValueError):
+        return False
+
+
+def ma200_slope_mask(series, max_slope_pct=None):
+    """向量化 MA200 斜率硬门；缺失/NaN 一律 fail-closed 禁买。"""
+    limit = ma200_slope_limit(max_slope_pct)
+    s = pd.to_numeric(series, errors="coerce")
+    return s.notna() & (s <= limit)
+
+
+def make_ma200_slope_criterion(slope_pct, max_slope_pct=None, *, display_only=True):
+    """生成 MA200 斜率硬门展示行（默认仅展示，不参与评分）。"""
+    from config import BUY_TREND_SLOPE_LOOKBACK_DAYS
+
+    limit = ma200_slope_limit(max_slope_pct)
+    ok = ma200_slope_ok(slope_pct, limit)
+    if slope_pct is None or pd.isna(slope_pct):
+        detail = f"—（需≤{_format_pct_threshold(limit)}）"
+    else:
+        try:
+            detail = (
+                f"近{BUY_TREND_SLOPE_LOOKBACK_DAYS}日MA斜率 "
+                f"{float(slope_pct) * 100:+.2f}%（需≤{_format_pct_threshold(limit)}）"
+            )
+        except (TypeError, ValueError):
+            detail = f"—（需≤{_format_pct_threshold(limit)}）"
+    return make_criterion(
+        None,
+        ok,
+        detail,
+        "MA200斜率向上，禁止买入",
+        applicable=True,
+        indicator_id="ma200_slope",
+        display_only=display_only,
+    )
+
+
 def price_position_ok(pct_above_low, max_above_low_pct):
     """距低点涨幅是否在允许范围内。"""
     if max_above_low_pct is None:

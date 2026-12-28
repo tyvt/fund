@@ -32,45 +32,23 @@ CYB_NAME = CYB_INDEX["name"]
 CYB_DAILY_SYMBOL = "sz399006"
 
 
-def fetch_cyb_pe_szse_official():
-    """深交所创业板平均滚动市盈率（乐咕乐股 marketId=4，含发布日指数点位）。
-
-    数据源对应 legulegu.com/stockdata/cybPE，口径为深交所创业板市场 PE。
-    """
-    def _fetch():
-        df = ak.stock_market_pe_lg(symbol="创业板")
-        out = df.rename(
-            columns={"日期": "date", "指数": "index_close", "平均市盈率": "pe"}
-        )
-        out["date"] = pd.to_datetime(out["date"])
-        out["pe"] = pd.to_numeric(out["pe"], errors="coerce")
-        out["index_close"] = pd.to_numeric(out["index_close"], errors="coerce")
-        return out.dropna(subset=["date", "pe"]).sort_values("date").reset_index(drop=True)
-
-    return get_or_fetch_dataframe("cyb_pe_szse", _fetch, subdir="cyb")
-
-
 def fetch_cyb_pe_history():
-    """创业板 PE 历史（深交所官方口径，见 fetch_cyb_pe_szse_official）。"""
-    return fetch_cyb_pe_szse_official()
+    """创业板 PE 周频历史（蛋卷 SZ399006，2016-12-22 起，不拼接旧月频）。"""
+    from danjuan_data import fetch_danjuan_weekly_valuation
+
+    return fetch_danjuan_weekly_valuation(CYB_CODE, "pe")
+
+
+def fetch_cyb_pe_szse_official():
+    """兼容别名：指向创业板周频 PE（原乐咕/深交所月频口径已停用）。"""
+    return fetch_cyb_pe_history()
 
 
 def fetch_cyb_pb_history():
-    """乐咕乐股创业板板块市净率（加权，日度）。"""
-    def _fetch():
-        df = ak.stock_market_pb_lg(symbol="创业板")
-        out = df.rename(
-            columns={
-                "日期": "date",
-                "市净率": "pb",
-            }
-        )
-        out["date"] = pd.to_datetime(out["date"])
-        out["pb"] = pd.to_numeric(out["pb"], errors="coerce")
-        return out.dropna(subset=["date", "pb"]).sort_values("date").reset_index(drop=True)
+    """创业板 PB 周频历史（蛋卷 SZ399006，2016-12-22 起，不拼接旧月频）。"""
+    from danjuan_data import fetch_danjuan_weekly_valuation
 
-    frame = get_or_fetch_dataframe("cyb_pb", _fetch, subdir="cyb")
-    return frame[["date", "pb"]].copy()
+    return fetch_danjuan_weekly_valuation(CYB_CODE, "pb")
 
 
 def fetch_cyb_dividend_history():
@@ -100,37 +78,43 @@ def fetch_cyb_price_history():
 
 
 def build_cyb_valuation_panel():
-    """合并 PE、PB、股息率为日度估值面板。
+    """合并周频 PE/PB 与日频股息率为日度估值面板。
 
-    乐咕 PE/PB 为月度发布，以日线价格为基表向前对齐；PE 再按发布日指数收盘价
-    折算为每日 PE，避免指数上涨而 PE 未更新导致分位与 PEG 被低估。
+    蛋卷周频 PE/PB 按 14 天容忍 merge_asof(backward) 对齐日线价格，仅取估值
+    发布日及之前已发布的周频值；不插值、不按收盘价折算、不拼接旧月频。
     """
+    from danjuan_data import MAX_VALUATION_STALE_DAYS
+
     pb = fetch_cyb_pb_history()
-    pe = fetch_cyb_pe_szse_official()
+    pe = fetch_cyb_pe_history()
     dividend = fetch_cyb_dividend_history()
     prices = fetch_cyb_price_history()
 
-    panel = prices[["date", "close"]].dropna(subset=["date", "close"]).sort_values("date")
-    pb_src = pb[["date", "pb"]].dropna(subset=["date", "pb"]).sort_values("date").rename(
-        columns={"date": "pb_source_date"}
-    )
-    panel = pd.merge_asof(
-        panel,
-        pb_src,
-        left_on="date",
-        right_on="pb_source_date",
-        direction="backward",
-    )
-    pe_src = pe.sort_values("date").rename(
-        columns={"date": "pe_source_date", "pe": "pe_official", "index_close": "pe_index_close"}
-    )
-    panel = pd.merge_asof(
-        panel,
-        pe_src[["pe_source_date", "pe_official", "pe_index_close"]],
-        left_on="date",
-        right_on="pe_source_date",
-        direction="backward",
-    )
+    panel = prices[["date", "close"]].dropna(subset=["date", "close"]).sort_values("date").reset_index(drop=True)
+    panel["_date_dt"] = pd.to_datetime(panel["date"])
+    tolerance = pd.Timedelta(days=MAX_VALUATION_STALE_DAYS)
+    for kind, src in (("pb", pb), ("pe", pe)):
+        val = (
+            src[["date", kind]]
+            .dropna(subset=["date", kind])
+            .drop_duplicates("date", keep="last")
+            .sort_values("date")
+        )
+        val["_val_dt"] = pd.to_datetime(val["date"])
+        val["_asof_dt"] = val["_val_dt"]
+        panel = pd.merge_asof(
+            panel.sort_values("_date_dt"),
+            val[["_val_dt", "_asof_dt", kind]],
+            left_on="_date_dt",
+            right_on="_val_dt",
+            direction="backward",
+            tolerance=tolerance,
+        )
+        stale_days = (panel["_date_dt"] - panel["_asof_dt"]).dt.days
+        panel[kind] = pd.to_numeric(panel[kind], errors="coerce").where(
+            stale_days <= MAX_VALUATION_STALE_DAYS
+        )
+        panel = panel.drop(columns=["_val_dt", "_asof_dt"])
     dividend_src = dividend[["date", "dividend_yield"]].dropna(
         subset=["date", "dividend_yield"]
     ).sort_values("date")
@@ -140,31 +124,9 @@ def build_cyb_valuation_panel():
         on="date",
         direction="backward",
     )
-    price_anchor = prices.rename(
-        columns={"date": "pe_source_date", "close": "close_at_price_source"}
-    )
-    panel = panel.merge(
-        price_anchor[["pe_source_date", "close_at_price_source"]],
-        on="pe_source_date",
-        how="left",
-    )
-    panel["close_at_pe_source"] = panel["pe_index_close"].combine_first(
-        panel["close_at_price_source"]
-    )
-    panel["pe"] = panel["pe_official"] * (
-        panel["close"] / panel["close_at_pe_source"]
-    )
     panel = panel.dropna(subset=["pe", "pb", "dividend_yield"])
     panel["date_only"] = panel["date"].dt.date
-    drop_cols = [
-        "pb_source_date",
-        "pe_source_date",
-        "pe_index_close",
-        "close_at_pe_source",
-        "close_at_price_source",
-        "close",
-        "pe_official",
-    ]
+    drop_cols = ["_date_dt", "close"]
     panel = panel.drop(columns=[c for c in drop_cols if c in panel.columns])
     return panel.reset_index(drop=True)
 
@@ -179,110 +141,6 @@ def compute_annualized_volatility(price_history, window=252):
     if len(recent) < window // 2:
         return None
     return float(recent.std() * (252**0.5))
-
-
-def compute_historical_earnings_growth(
-    panel,
-    years=None,
-    min_days=None,
-):
-    """由日度 close/PE 隐含盈利估算滚动 CAGR（对齐美股逻辑）。"""
-    from config import (
-        CYB_HISTORICAL_GROWTH,
-        CYB_HISTORICAL_GROWTH_MIN_DAYS,
-        CYB_HISTORICAL_GROWTH_YEARS,
-    )
-
-    years = years if years is not None else CYB_HISTORICAL_GROWTH_YEARS
-    min_days = min_days if min_days is not None else CYB_HISTORICAL_GROWTH_MIN_DAYS
-    if panel is None or panel.empty:
-        return None
-    if "close" not in panel.columns or "pe" not in panel.columns:
-        return None
-    work = panel.dropna(subset=["close", "pe"]).copy()
-    if len(work) < min_days:
-        return None
-    work["implied_earnings"] = work["close"] / work["pe"]
-    work = work[work["implied_earnings"] > 0]
-    if len(work) < min_days:
-        return None
-    latest = work.iloc[-1]
-    date_col = "date" if "date" in work.columns else "date_only"
-    latest_dt = pd.Timestamp(latest[date_col])
-    target = latest_dt - pd.DateOffset(years=years)
-    past = work[pd.to_datetime(work[date_col]) <= target]
-    if past.empty:
-        return None
-    start = past.iloc[-1]
-    if start["implied_earnings"] <= 0:
-        return None
-    elapsed = (latest_dt - pd.Timestamp(start[date_col])).days / 365.25
-    if elapsed <= 0:
-        return None
-    return float(
-        (latest["implied_earnings"] / start["implied_earnings"]) ** (1 / elapsed) - 1
-    )
-
-
-def resolve_cyb_historical_growth(panel=None, snapshot=None):
-    """优先滚动 5 年 CAGR，不足时回退 CYB_HISTORICAL_GROWTH；自动值不低于 floor。"""
-    from config import (
-        CYB_HISTORICAL_GROWTH,
-        CYB_HISTORICAL_GROWTH_AUTO,
-        CYB_HISTORICAL_GROWTH_FLOOR,
-    )
-
-    growth = None
-    if snapshot is not None:
-        g = snapshot.get("historical_growth")
-        if g is not None and not (isinstance(g, float) and pd.isna(g)):
-            growth = float(g)
-    if growth is None and CYB_HISTORICAL_GROWTH_AUTO and panel is not None:
-        growth = compute_historical_earnings_growth(panel)
-    if growth is None:
-        return CYB_HISTORICAL_GROWTH
-    if CYB_HISTORICAL_GROWTH_AUTO and CYB_HISTORICAL_GROWTH_FLOOR is not None:
-        growth = max(growth, CYB_HISTORICAL_GROWTH_FLOOR)
-    return growth
-
-
-def attach_historical_growth_series(panel, years=None, min_days=None):
-    """为面板逐日附加截至当日的滚动盈利 CAGR（无未来函数）。"""
-    import numpy as np
-    from config import CYB_HISTORICAL_GROWTH_MIN_DAYS, CYB_HISTORICAL_GROWTH_YEARS
-
-    years = years if years is not None else CYB_HISTORICAL_GROWTH_YEARS
-    min_days = min_days if min_days is not None else CYB_HISTORICAL_GROWTH_MIN_DAYS
-    if panel is None or panel.empty:
-        return panel
-    out = panel.copy()
-    date_col = "date_only" if "date_only" in out.columns else "date"
-    if "close" not in out.columns or "pe" not in out.columns:
-        out["historical_growth"] = np.nan
-        return out
-    dts = pd.to_datetime(out[date_col])
-    earns = (out["close"] / out["pe"]).to_numpy(dtype=float)
-    n = len(out)
-    growth = np.full(n, np.nan)
-    # 用整数日序做 searchsorted，避免 datetime64 比较问题
-    day_ord = dts.map(lambda x: x.toordinal()).to_numpy(dtype=np.int64)
-    for i in range(min_days, n):
-        e1 = earns[i]
-        if not np.isfinite(e1) or e1 <= 0:
-            continue
-        target_ord = (dts.iloc[i] - pd.DateOffset(years=years)).toordinal()
-        j = int(np.searchsorted(day_ord, target_ord, side="right") - 1)
-        if j < 0:
-            continue
-        e0 = earns[j]
-        if not np.isfinite(e0) or e0 <= 0:
-            continue
-        elapsed = (dts.iloc[i] - dts.iloc[j]).days / 365.25
-        if elapsed <= 0:
-            continue
-        growth[i] = (e1 / e0) ** (1 / elapsed) - 1
-    out["historical_growth"] = growth
-    return out
 
 
 _MARKET_PE_CODE = "000906"  # 中证全指：仓库既有的「全市场 PE」代理，近似万得全A
@@ -341,15 +199,14 @@ def attach_percentiles(
     return out
 
 
-def fetch_cyb_snapshot(expected_growth=None):
+def fetch_cyb_snapshot():
     """拉取创业板指最新估值指标与历史分位。"""
     from data_cache import run_memo
 
-    growth_key = "default" if expected_growth is None else str(expected_growth)
-    return run_memo(f"cyb:{growth_key}", lambda: _fetch_cyb_snapshot_uncached(expected_growth))
+    return run_memo("cyb:default", _fetch_cyb_snapshot_uncached)
 
 
-def _fetch_cyb_snapshot_uncached(expected_growth=None):
+def _fetch_cyb_snapshot_uncached():
     """拉取创业板指最新估值指标与历史分位（无进程内记忆）。"""
     panel = build_cyb_valuation_panel()
     if panel is None or panel.empty:
@@ -375,10 +232,8 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         ma_days=BUY_TREND_MA_DAYS,
         slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
     )
-    panel = attach_historical_growth_series(panel)
     latest = panel.iloc[-1]
     volatility = compute_annualized_volatility(price_history)
-    hist_growth = resolve_cyb_historical_growth(panel=panel, snapshot={"historical_growth": latest.get("historical_growth")})
     pct_above_low = (
         float(latest["pct_above_low"])
         if pd.notna(latest.get("pct_above_low"))
@@ -397,7 +252,6 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         "pe": pe,
         "pb": pb,
         "dividend_yield": dividend_yield,
-        "historical_growth": hist_growth,
         "pe_percentile": latest["pe_percentile"],
         "pb_percentile": latest["pb_percentile"],
         "market_pe_percentile": latest.get("market_pe_percentile"),
@@ -428,7 +282,6 @@ def _fetch_cyb_snapshot_uncached(expected_growth=None):
         "volatility": volatility,
         "history_days": int(panel["pe"].notna().sum()),
         "panel": panel,
-        "expected_growth": expected_growth,
         "high_lookback_days": CYB_BUY_HIGH_LOOKBACK_DAYS,
         **row_price_position_fields(latest),
     }

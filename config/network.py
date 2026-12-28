@@ -15,6 +15,7 @@ from data_sources import (
 )
 
 # 无日度国债数据时按年回填（2024-09 起用接口真实日度数据）
+DATA_START_DATE = "2016-12-22"  # 全量面板/回测统一起点（与蛋卷周频估值起点一致，不跨源拼接）
 BOND_YIELD_FALLBACK_BY_YEAR = {
     2015: _env_float("BOND_YIELD_2015", 0.0335),
     2016: _env_float("BOND_YIELD_2016", 0.0305),

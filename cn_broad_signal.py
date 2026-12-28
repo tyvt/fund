@@ -27,8 +27,11 @@ from price_position import (
     effective_max_above_low_pct,
     is_near_year_low,
     make_drawdown_from_high_criterion,
+    make_ma200_slope_criterion,
     make_price_position_criterion,
     make_year_range_criterion,
+    ma200_slope_mask,
+    ma200_slope_ok,
     price_position_ok,
     year_range_ok,
 )
@@ -639,6 +642,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and pb_abs_ok
         and vr_ok
     ) or _cn_broad_rescue_buy(snapshot, cfg)
+    ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
+    is_buy = bool(is_buy) and ma200_ok
 
     if is_buy and not buy_only:
         from config import SELL_REBUY_GATE_ENABLED, SELL_REBUY_MAX_GAIN_PCT
@@ -688,6 +693,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = f"绝对PB({pb_abs_max:g}倍上限)未达买入门槛，是主要制约因素"
     elif not vr_ok:
         summary = f"成交额未缩量(量比上限{vr_max:g})，是主要制约因素"
+    elif not ma200_ok:
+        summary = "MA200斜率向上，禁止买入"
     elif failed:
         summary = f"未达标项: {'、'.join(failed)}（需{need}/{total}项达标）"
     else:
@@ -767,6 +774,10 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 indicator_id="pe_freeze",
             ),
         ]
+    display_criteria = [
+        *display_criteria,
+        make_ma200_slope_criterion(snapshot.get("ma_slope_pct")),
+    ]
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
     display_score = sum(1 for c in scored_criteria if c["passed"])
 
@@ -969,6 +980,8 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
             & (pe <= float(cfg["buy_rescue_pe_abs_max"]))
         )
         mask = mask | pd.Series(rescue, index=panel.index)
+    slope = panel["ma_slope_pct"] if "ma_slope_pct" in panel.columns else pd.Series(pd.NA, index=panel.index)
+    mask = mask & ma200_slope_mask(slope)
     return mask
 
 

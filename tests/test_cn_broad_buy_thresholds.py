@@ -20,6 +20,7 @@ def _snapshot(
         "year_range_position": year_range_position,
         "pct_above_low": pct_above_low,
         "pct_below_high": 0.30,
+        "ma_slope_pct": -0.01,
         "close": 4500.0,
         "lookback_low_price": 4400.0,
         "lookback_high_price": 6000.0,
@@ -53,6 +54,7 @@ def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
             "volume_ratio": [1.4, 0.9, 0.9, 0.9, 1.41, 0.9],
             "spread_percentile": [60.0] * 6,
             "year_range_position": [0.20] * 6,
+            "ma_slope_pct": [-0.01] * 6,
         }
     )
     m852 = vectorized_cn_broad_buy_mask(panel, "000852")
@@ -96,6 +98,7 @@ def test_399330_vectorized_mask_ignores_above_low():
             "year_range_position": [0.30, 0.30],
             "pct_above_low": [0.01, 0.50],
             "pct_below_high": [0.30, 0.30],
+            "ma_slope_pct": [-0.01, -0.01],
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
@@ -124,6 +127,7 @@ def test_399330_year_range_boundary_055():
             "year_range_position": [0.55, 0.551],
             "pct_above_low": [0.01, 0.01],
             "pct_below_high": [0.30, 0.30],
+            "ma_slope_pct": [-0.01, -0.01],
         }
     )
     assert list(vectorized_cn_broad_buy_mask(panel, "399330")) == [True, False]
@@ -149,6 +153,7 @@ def test_000688_above_low_boundary_and_relax():
             "year_range_position": 0.30,
             "pct_above_low": pct_above_low,
             "pct_below_high": 0.30,
+            "ma_slope_pct": -0.01,
         }
 
     ok = evaluate_cn_broad_buy(_688(0.20))
@@ -180,6 +185,7 @@ def test_000688_absolute_pe_gate_boundary():
             "year_range_position": 0.30,
             "pct_above_low": 0.12,
             "pct_below_high": 0.30,
+            "ma_slope_pct": -0.01,
         }
 
     ok = evaluate_cn_broad_buy(_snap(40.0))
@@ -303,6 +309,7 @@ def test_399330_vectorized_mask_matches_scalar_pe():
             "year_range_position": [0.30, 0.30, 0.30, 0.30],
             "pct_above_low": [0.01, 0.01, 0.01, 0.01],
             "pct_below_high": [0.30, 0.30, 0.30, 0.30],
+            "ma_slope_pct": [-0.01] * 4,
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
@@ -387,6 +394,7 @@ def test_000688_daily_pe_percentile_gate_boundary_and_nan():
             "year_range_position": 0.30,
             "pct_above_low": 0.12,
             "pct_below_high": 0.30,
+            "ma_slope_pct": -0.01,
         }
 
     assert evaluate_cn_broad_buy(_snap(40.0))["is_buy"] is True
@@ -405,6 +413,7 @@ def test_399330_vectorized_mask_matches_scalar_pb():
             "year_range_position": [0.30] * 5,
             "pct_above_low": [0.01] * 5,
             "pct_below_high": [0.30] * 5,
+            "ma_slope_pct": [-0.01] * 5,
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
@@ -416,7 +425,13 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
     from cn_broad_data import _fetch_cn_broad_snapshot_uncached
     from sell_trailing import row_field
 
-    row = {"pe": 24.5, "pb": 1.91, "volume_ratio": 0.80, "spread_percentile": 97.6}
+    row = {
+        "pe": 24.5,
+        "pb": 1.91,
+        "volume_ratio": 0.80,
+        "spread_percentile": 97.6,
+        "ma_slope_pct": -0.01,
+    }
     snap = _daily_criteria_snapshot(row, "000852", "cn_broad")
     assert snap["pb"] == 1.91
     assert snap["volume_ratio"] == 0.80

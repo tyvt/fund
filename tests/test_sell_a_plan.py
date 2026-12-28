@@ -76,11 +76,7 @@ def test_cn_broad_sell_fields(monkeypatch):
 
 
 def test_cyb_sell_decision_fields(monkeypatch):
-    import cyb_signal
     from cyb_signal import cyb_valuation_sell_decision
-
-    # 关闭新极值卖出开关，回退旧移动止盈路径
-    monkeypatch.setattr(cyb_signal, "CYB_SELL_EXTREME_ENABLED", False)
 
     snap = {
         "close": 170.0,
@@ -98,17 +94,18 @@ def test_cyb_sell_decision_fields(monkeypatch):
 
 
 def test_cyb_sell_divergence_defaults():
-    """分化落地：399006 默认关极值层（保留 trailing 兜底），000688 保持启用。
+    """399006 仅三条件移动止盈，000688 保持极值卖出启用。
 
     背景见 output/ablation/cyb_dual_sell_sensitivity.md 与 cyb_monthly_take_profit.md：
     399006「不卖」在 8 终点中 6 次更优、月频三档止盈 Δ=-13.19pct；000688 卖出为正贡献。
     """
-    from config.cyb import CYB_SELL_ENABLED, CYB_SELL_EXTREME_ENABLED
+    import config.cyb as cyb_config
+    from config.cyb import CYB_SELL_ENABLED
     from config.cn_broad import get_cn_broad_signal_config
 
-    # 399006：极值层关，但总开关必须保持 True，否则连 trailing 兜底都没了。
+    # 399006：三条件移动止盈总开关保持 True，极值/PE 清仓开关已彻底移除。
     assert CYB_SELL_ENABLED is True
-    assert CYB_SELL_EXTREME_ENABLED is False
+    assert not hasattr(cyb_config, "CYB_SELL_EXTREME_ENABLED")
 
     # 000688：走 cn_broad 分支，极值卖出保持启用。
     assert get_cn_broad_signal_config("000688")["sell_extreme_enabled"] is True

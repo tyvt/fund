@@ -132,16 +132,6 @@ _reg(
 )
 _reg(
     _Spec(
-        "peg_hist",
-        "PEG(近5年增速)",
-        "core",
-        (),
-        ("peg_historical",),
-        tip="PEG=PE÷近5年盈利复合增速(CAGR)；衡量为成长支付的估值是否合理。",
-    )
-)
-_reg(
-    _Spec(
         "mkt_pe",
         "大盘PE分位",
         "core",
@@ -194,6 +184,16 @@ _reg(
         dynamic="year_range",
         legacy_aliases=("近1年价格区间",),
         tip="收盘价在近 N 日高低区间中的位置(0=最低、100%=最高)；过高表示处于区间高位。",
+    )
+)
+_reg(
+    _Spec(
+        "ma200_slope",
+        "MA200斜率",
+        "core",
+        ("buy_ma200_slope_max_pct", "buy_trend_ma_days", "buy_trend_slope_lookback_days"),
+        ("ma_slope_pct",),
+        tip="MA200 相对 60 个交易日前的斜率；非红利 A 股斜率向上(>0)时禁止买入，需≤0%。",
     )
 )
 _reg(

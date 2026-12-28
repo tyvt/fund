@@ -284,7 +284,7 @@
     var valAvg = avgOf(valuationScores);
     if (valAvg == null) {
       var valConds = conditions.filter(function (c) {
-        return !c.aux && /PE|PB|利差|股息|PEG|利率/.test(c.name || '');
+        return !c.aux && /PE|PB|利差|股息|利率/.test(c.name || '');
       });
       valAvg = valConds.length
         ? valConds.filter(function (c) { return c.passed; }).length / valConds.length * 100

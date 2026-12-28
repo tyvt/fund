@@ -123,7 +123,6 @@ def _config_payload() -> dict:
     try:
         from config import (
             CYB_BUY_MAX_ABOVE_LOW_PCT,
-            CYB_BUY_PEG_HIST_MAX,
             CYB_BUY_MARKET_PE_PCT_MAX,
             CYB_BUY_WEEKLY_PE_PCT_MAX,
             CYB_BUY_WEEKLY_PB_PCT_MAX,
@@ -131,7 +130,6 @@ def _config_payload() -> dict:
 
         cfg["cyb"] = {
             "CYB_BUY_MAX_ABOVE_LOW_PCT": _num(CYB_BUY_MAX_ABOVE_LOW_PCT),
-            "CYB_BUY_PEG_HIST_MAX": _num(CYB_BUY_PEG_HIST_MAX),
             "CYB_BUY_MARKET_PE_PCT_MAX": _num(CYB_BUY_MARKET_PE_PCT_MAX),
             "CYB_BUY_WEEKLY_PE_PCT_MAX": _num(CYB_BUY_WEEKLY_PE_PCT_MAX),
             "CYB_BUY_WEEKLY_PB_PCT_MAX": _num(CYB_BUY_WEEKLY_PB_PCT_MAX),

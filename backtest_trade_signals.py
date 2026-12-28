@@ -26,7 +26,6 @@ from config import (
     BACKTEST_RISK_FREE_RATE,
     INDICES,
     CYB_BUY_MAX_ABOVE_LOW_PCT,
-    CYB_BUY_PEG_HIST_MAX,
     CYB_INDEX,
     CYB_SELL_ENABLED,
     cn_broad_sell_enabled,
@@ -154,7 +153,7 @@ def _filter_panel(panel, start_date, end_date, date_col="date"):
 
 
 # A 方案单一粗移动止盈：三指数统一口径（浮盈≥50% 且自峰值回撤≥15% 且持有≥90日）。
-# 旧估值分档 / 利差 / MA200 / PEG / TTM-PE 卖出逻辑已删除，仅保留此一条规则。
+# 旧估值分档 / 利差 / MA200 / PEG / TTM-PE 卖出逻辑已删除，创业板统一三条件移动止盈。
 _UNIFIED_SELL_TRAILING = {
     "trailing_drawdown_pct": 0.15,
     "min_unrealized_gain_pct": 0.50,
@@ -355,7 +354,6 @@ def _cyb_signals(row):
             "year_range_position": row_field(row, "year_range_position"),
             "ma_slope_pct": row_field(row, "ma_slope_pct"),
             "below_ma": row_field(row, "below_ma"),
-            "historical_growth": row_field(row, "historical_growth"),
             "close": row_field(row, "close"),
             "recent_signal_buy_avg": row_field(row, "recent_signal_buy_avg"),
             "peak_since_last_buy": row_field(row, "peak_since_last_buy"),
@@ -982,7 +980,6 @@ def collect_trade_chart_tables(
         date_col="date",
         price_col="close",
         cond_kind=None,
-        cond_growth=None,
         valuation_col=None,
     ):
         from backtest_buy_signals import BacktestRange, _chart_simulate_amount
@@ -1006,7 +1003,7 @@ def collect_trade_chart_tables(
         cond_by_date = None
         if cond_kind:
             cond_by_date = daily_conditions_by_code(
-                code, panel, cond_kind, date_col=date_col, historical_growth=cond_growth
+                code, panel, cond_kind, date_col=date_col
             )
         table = build_daily_table_range(
             panel,
@@ -1032,7 +1029,6 @@ def collect_trade_chart_tables(
                 panel,
                 cond_kind,
                 date_col=date_col,
-                historical_growth=cond_growth,
                 start_date=start_date,
                 end_date=end_date,
                 amounts=amounts,
@@ -1207,7 +1203,7 @@ def _format_config_snapshot(daily_tables=None):
             break
         sell_text = (
             "估值+均线" if code in {c["code"] for c in CN_BROAD_BACKTEST_INDICES}
-            else "估值分位(PE/PB≥85%)+PEG≥3.0" if code == CYB_INDEX["code"]
+            else "移动止盈(50%/15%/90日)" if code == CYB_INDEX["code"]
             else "移动止盈" if code in {US_INDEX_META[k]["code"] for k in US_INDEX_KEYS}
             else "无（仅买）"
         )
@@ -1273,7 +1269,7 @@ def format_markdown(results, start_date, end_date, amounts, portfolio=None, dail
         "> 买入/卖出标准：当前 config 阈值  ",
         f"> 每次买入金额：{format_backtest_amount_note(amounts)}  ",
         "> 策略：**分指数独立买卖**（三指数统一买卖口径，不共享资金池）  ",
-        "> 卖出规则：宽基/创业板为估值极值止盈（创业板另含 PEG）；美股为移动止盈  ",
+        "> 卖出规则：创业板为三条件移动止盈（浮盈≥50%、峰值回撤≥15%、持有≥90日）；宽基为估值极值止盈；美股为移动止盈  ",
         "> 买入触发：信号日买入，默认无冷却期；非每日定投  ",
         "> 区间默认自 2015-01-01",
         "",

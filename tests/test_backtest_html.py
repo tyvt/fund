@@ -1457,7 +1457,6 @@ def test_panel_indicators_follow_basis_order_and_roles():
     ("绝对PE", "24.0倍（需≤40倍）", "compare", 40.0, "≤", "倍"),
     ("绝对PB", "1.87倍（需≤2倍）", "compare", 2.0, "≤", "倍"),
     ("成交额缩量比", "0.84（需≤1）", "compare", 1.0, "≤", ""),
-    ("PEG(近5年增速)", "1.49（需≤1.6，增速 16.6%）", "compare", 1.6, "≤", ""),
     ("近30日低点涨幅",
      "收盘 2,189.33（近30日低2183.58，买入需≤2,576.63，=低点×1.18，较该低点涨幅≤18%）",
      "low_pct", 18.0, "≤", "%"),
@@ -1466,7 +1465,7 @@ def test_panel_indicators_follow_basis_order_and_roles():
     ("趋势熔断", "4.96%（需≥5%）", "compare", 5.0, "≥", "%"),
 ])
 def test_panel_indicators_all_real_core_formats_are_gates(name, detail, kind, threshold, op, unit):
-    """当前 7 指数 basis 的 19 条 core 行全部可调，不降级。"""
+    """当前 7 指数 basis 的 18 条 core 行全部可调，不降级。"""
     from backtest_html import _panel_indicators_from_basis
 
     items = _panel_indicators_from_basis({"conditions": [{"name": name, "detail": detail}]})

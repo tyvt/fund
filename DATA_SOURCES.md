@@ -115,8 +115,8 @@ flowchart LR
 |----------|----------|
 | `cache/cn/index_perf_<code>.csv` | `date`、`close`、`rolling_pe`、`trading_value` |
 | `cache/cn/indicator_<code>.csv` | `date`、`pe`、`dividend_yield`（全收益指数无此文件） |
-| `cache/cyb/cyb_pe_szse.csv` | `date`、`index_close`、`pe` |
-| `cache/cyb/cyb_pb.csv` | `date`、`pb`（加权 PB；等权/中位数已移除） |
+| `cache/danjuan_SZ399006_pe.csv.csv` | `date`、`pe`（蛋卷周频，2016-12-22 起） |
+| `cache/danjuan_SZ399006_pb.csv.csv` | `date`、`pb`（蛋卷周频，2016-12-22 起） |
 | `cache/cyb/cyb_dividend.csv` | `date`、`dividend_yield` |
 | `cache/cyb/cyb_price.csv` | `date`、`close` |
 | `cache/us/ndx_price_akshare.csv`、`cache/us/spx_price_akshare.csv` | `date`、`close` |
@@ -132,12 +132,12 @@ flowchart LR
 
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
-| `legulegu_pe` / `legulegu_cyb_pe_page` | 创业板滚动 PE（深交所口径） | API: `https://legulegu.com/api/stock-data/market-pe`；页面: `https://legulegu.com/stockdata/cybPE` | 月度 | `cyb_data.fetch_cyb_pe_szse_official` |
-| `legulegu_pb` | 创业板加权 PB | `https://legulegu.com/api/stockdata/index-basic-pb` | 日频 | `cyb_data.fetch_cyb_pb_history` |
+| `danjuan_cyb_pe` | 创业板 PE（蛋卷周频） | `https://danjuanfunds.com/djapi/index_eva/pe_history/SZ399006?day=all` | 周频 | `cyb_data.fetch_cyb_pe_history` |
+| `danjuan_cyb_pb` | 创业板 PB（蛋卷周频） | `https://danjuanfunds.com/djapi/index_eva/pb_history/SZ399006?day=all` | 周频 | `cyb_data.fetch_cyb_pb_history` |
 | `legulegu_dividend` | 创业板股息率 | `https://legulegu.com/api/stockdata/guxilv` | 日频 | `cyb_data.fetch_cyb_dividend_history` |
 | `sina_a_index` | 创业板指日 K | `https://finance.sina.com.cn/realstock/company/sz399006/hisdata/klc_kl.js` | 日频 | `ak.stock_zh_index_daily('sz399006')` |
 
-**说明**：乐咕 PE 为月度发布；`cyb_data` 按指数收盘价折算为日度 PE。乐咕接口经 akshare 调用，需 CSRF Cookie。
+**说明**：创业板 PE/PB 已切换为蛋卷周频（2016-12-22 起持续更新），以 14 天容忍 `merge_asof(backward)` 对齐日线价格，不插值、不折算、不拼接旧月频；全量面板/回测统一起点 `config.DATA_START_DATE = 2016-12-22`。乐咕 PE/PB 仅作历史参考；乐咕股息率接口经 akshare 调用，需 CSRF Cookie。
 
 ---
 

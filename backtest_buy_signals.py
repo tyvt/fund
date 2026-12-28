@@ -25,6 +25,7 @@ from config import (
     CYB_BUY_HIGH_LOOKBACK_DAYS,
     CYB_BUY_LOW_LOOKBACK_DAYS,
     CYB_INDEX,
+    DATA_START_DATE,
     NDX_INDEX,
     BACKTEST_OUTPUT_DIR,
     BACKTEST_PRESENT_LABEL,
@@ -135,6 +136,15 @@ BACKTEST_AMOUNT_NOTE = (
 class BacktestPanels:
     """一次拉取全部估值面板，供多年份回测/列日期复用。"""
 
+    @staticmethod
+    def _from_data_start(panel):
+        """按统一起点截断面板；滚动指标不得跨起点回看。"""
+        if panel is None or getattr(panel, "empty", True) or "date" not in panel:
+            return panel
+        cutoff = pd.Timestamp(DATA_START_DATE)
+        dates = pd.to_datetime(panel["date"], errors="coerce")
+        return panel.loc[dates >= cutoff].reset_index(drop=True)
+
     def __init__(self):
         self.bond_history = get_gov_bond_yield_history()
         self._dividend = {}
@@ -147,7 +157,10 @@ class BacktestPanels:
             from config.dividend import DIVIDEND_SIGNAL_HISTORY_START
             from dividend_data import build_signal_history
 
-            start = get_index_base_date(index_code) or DIVIDEND_SIGNAL_HISTORY_START
+            start = max(
+                pd.Timestamp(get_index_base_date(index_code) or DIVIDEND_SIGNAL_HISTORY_START),
+                pd.Timestamp(DATA_START_DATE),
+            )
             self._dividend[index_code] = build_signal_history(
                 index_code,
                 start_date=start,
@@ -157,12 +170,16 @@ class BacktestPanels:
 
     def cn_broad_panel(self, index_code):
         if index_code not in self._cn_broad:
-            start = get_index_base_date(index_code) or "20150101"
+            start = max(
+                pd.Timestamp(get_index_base_date(index_code) or "20150101"),
+                pd.Timestamp(DATA_START_DATE),
+            )
             panel = build_cn_broad_valuation_history(
                 index_code,
                 start_date=start,
                 bond_history=self.bond_history,
             )
+            panel = self._from_data_start(panel)
             panel = attach_cn_broad_percentiles(panel, index_code)
             from cn_broad_data import _apply_pe_jump_freeze
             from config import get_cn_broad_signal_config
@@ -178,13 +195,24 @@ class BacktestPanels:
 
     def us_index_panel(self, key):
         if key not in self._us:
-            self._us[key] = build_daily_valuation_panel(key)
+            from us_index_data import _load_us_valuation_sources
+
+            prices, us10y = _load_us_valuation_sources(key)
+            cutoff = pd.Timestamp(DATA_START_DATE)
+            prices = prices.loc[pd.to_datetime(prices["date"]) >= cutoff].copy()
+            us10y = us10y.loc[pd.to_datetime(us10y["date"]) >= cutoff].copy()
+            self._us[key] = self._from_data_start(
+                build_daily_valuation_panel(key, sources=(prices, us10y))
+            )
         return self._us[key]
 
     def cyb_panel(self):
         if self._cyb is None:
             panel = build_cyb_valuation_panel()
             prices = fetch_cyb_price_history()
+            cutoff = pd.Timestamp(DATA_START_DATE)
+            prices = prices.loc[pd.to_datetime(prices["date"]) >= cutoff].copy()
+            panel = self._from_data_start(panel)
             prices["date_only"] = pd.to_datetime(prices["date"]).dt.date
             panel = panel.merge(
                 prices[["date_only", "close"]],
@@ -206,9 +234,6 @@ class BacktestPanels:
                 ma_days=BUY_TREND_MA_DAYS,
                 slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
             )
-            from cyb_data import attach_historical_growth_series
-
-            self._cyb = attach_historical_growth_series(self._cyb)
         return self._cyb
 
 
@@ -520,7 +545,7 @@ def _us_buy_snapshot(key, row):
     return is_us_index_buy(key, snapshot)
 
 
-def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
+def _daily_criteria_snapshot(row, code, kind):
     """从 panel 行组装 evaluator 的 snapshot（逐日真实读数，缺失交 row_field 处理）。"""
     from sell_trailing import row_field
 
@@ -544,11 +569,6 @@ def _daily_criteria_snapshot(row, code, kind, historical_growth=None):
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
         "ma_slope_pct": _f("ma_slope_pct"),
-        "historical_growth": (
-            historical_growth
-            if historical_growth is not None
-            else _f("historical_growth")
-        ),
         "close": _f("close"),
         "lookback_low_price": _f("lookback_low_price"),
         "lookback_high_price": _f("lookback_high_price"),
@@ -636,7 +656,7 @@ def _dividend_daily_criteria(row, code, snap):
 
 
 def daily_conditions_by_code(
-    code, panel, kind, *, date_col="date", historical_growth=None
+    code, panel, kind, *, date_col="date"
 ):
     """逐交易日重建 criteria 真实读数 {date_str: [{name,passed,detail}, ...]}。
 
@@ -649,7 +669,7 @@ def daily_conditions_by_code(
         return {}
     out = {}
     for _, row in panel.iterrows():
-        snap = _daily_criteria_snapshot(row, code, kind, historical_growth)
+        snap = _daily_criteria_snapshot(row, code, kind)
         try:
             if kind == "cn_broad":
                 criteria = evaluate_cn_broad_buy(snap, buy_only=False)["criteria"]
@@ -918,7 +938,6 @@ def _sell_criteria_rows_for_chart_sell_day(
     date_str,
     *,
     date_col="date",
-    historical_growth=None,
     start_date=None,
     end_date=None,
     amounts=None,
@@ -977,11 +996,7 @@ def _sell_criteria_rows_for_chart_sell_day(
         if replay_reason:
             hist = _panel_through_date(panel, date_str, date_col)
             last_row = hist.iloc[-1] if hist is not None and not hist.empty else None
-            snap = (
-                _daily_criteria_snapshot(last_row, code, kind, historical_growth)
-                if last_row is not None
-                else {}
-            )
+            snap = _daily_criteria_snapshot(last_row, code, kind) if last_row is not None else {}
             if kind == "cn_broad":
                 from config.cn_broad import get_cn_broad_signal_config
                 from cn_broad_signal import _cn_broad_momentum_tracker
@@ -1007,17 +1022,6 @@ def _sell_criteria_rows_for_chart_sell_day(
                     rows = momentum_sell_criteria_rows(snap, fake_result, cfg)
                     if rows:
                         return rows
-            if kind == "cyb":
-                from config import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
-                from sell_criteria_display import pe_clear_sell_criteria_rows
-
-                rows = pe_clear_sell_criteria_rows(
-                    snap,
-                    threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
-                    enabled=DUAL_PE_CLEAR_SELL_ENABLED,
-                )
-                if rows and any(r.get("passed") for r in rows):
-                    return rows
             name = _criterion_name_from_sell_reason(replay_reason)
             return [make_criterion(name, True, replay_reason, applicable=True)]
 
@@ -1029,9 +1033,7 @@ def _sell_criteria_rows_for_chart_sell_day(
             )
         ]
     last_row = hist.iloc[-1]
-    snap = _daily_criteria_snapshot(
-        last_row, code, kind, historical_growth
-    )
+    snap = _daily_criteria_snapshot(last_row, code, kind)
     if kind == "cn_broad":
         from config.cn_broad import get_cn_broad_signal_config
         from cn_broad_signal import cn_broad_valuation_sell_fn
@@ -1121,25 +1123,13 @@ def _sell_criteria_rows_for_chart_sell_day(
             )
         ]
     if kind == "cyb":
-        from config import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
-        from sell_criteria_display import pe_clear_sell_criteria_rows
-
         is_s, reasons = cyb_valuation_sell_decision(snap)
         if reasons:
-            reason_text = "；".join(reasons)
-            if "PE分位" in reason_text or "全指PE" in reason_text:
-                rows = pe_clear_sell_criteria_rows(
-                    snap,
-                    threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
-                    enabled=DUAL_PE_CLEAR_SELL_ENABLED,
-                )
-                if rows and any(r.get("passed") for r in rows):
-                    return rows
             return [
                 make_criterion(
                     "波段卖出触发",
                     True,
-                    reason_text,
+                    "；".join(reasons),
                     applicable=True,
                 )
             ]
@@ -1160,7 +1150,6 @@ def patch_sell_day_cond_json_in_table(
     kind,
     *,
     date_col="date",
-    historical_growth=None,
     start_date=None,
     end_date=None,
     amounts=None,
@@ -1186,7 +1175,6 @@ def patch_sell_day_cond_json_in_table(
                 kind,
                 date_str,
                 date_col=date_col,
-                historical_growth=historical_growth,
                 start_date=start_date,
                 end_date=end_date,
                 amounts=amounts,
@@ -1399,7 +1387,6 @@ def backtest_cyb(date_range, amount=None, amounts=None, panels=None):
             "pct_below_high": r.get("pct_below_high"),
             "year_range_position": r.get("year_range_position"),
             "ma_slope_pct": r.get("ma_slope_pct"),
-            "historical_growth": r.get("historical_growth"),
             "close": r.get("close"),
             "recent_signal_buy_avg": r.get("recent_signal_buy_avg"),
             "peak_since_last_buy": r.get("peak_since_last_buy"),
@@ -1488,7 +1475,6 @@ def _iter_backtest_configs(panels):
                 "pct_below_high": r.get("pct_below_high"),
                 "year_range_position": r.get("year_range_position"),
                 "ma_slope_pct": r.get("ma_slope_pct"),
-                "historical_growth": r.get("historical_growth"),
                 "close": r.get("close"),
             }
         )["is_buy"],

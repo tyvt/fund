@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from config import CN_BROAD_INDICES, CYB_EXPECTED_GROWTH, US_INDEX_KEYS
+from config import CN_BROAD_INDICES, US_INDEX_KEYS
 from market_data import configure_stdout_utf8, get_gov_bond_yield_history
 from signal_format import join_index_sections, log_fetch_done, log_fetch_start
 
@@ -96,15 +96,13 @@ def generate_cn_broad_reports(live_quotes=None):
     return join_index_sections(sections), sections
 
 
-def generate_cyb_report(expected_growth=None, live_quotes=None):
+def generate_cyb_report(live_quotes=None):
     from cyb_data import fetch_cyb_snapshot
     from cyb_signal import evaluate_cyb_signal, format_cyb_report, format_cyb_section
     from live_snapshot import maybe_apply_live
 
-    if expected_growth is None:
-        expected_growth = CYB_EXPECTED_GROWTH
     log_fetch_start("创业板指", "399006")
-    snapshot = fetch_cyb_snapshot(expected_growth=expected_growth)
+    snapshot = fetch_cyb_snapshot()
     snapshot = maybe_apply_live(snapshot, live_quotes)
     _log_snapshot_ready(snapshot, live_quotes=live_quotes)
     signal_eval = evaluate_cyb_signal(snapshot)
@@ -156,7 +154,7 @@ def _resolve_modules(modules):
 
 
 def generate_reports(
-    modules=None, index_codes=None, cyb_growth=None, us_growth=None
+    modules=None, index_codes=None, us_growth=None
 ):
     """按模块生成报告；modules 含 all 或未指定时生成全部。"""
     from concurrent.futures import ThreadPoolExecutor
@@ -177,7 +175,6 @@ def generate_reports(
 
         get_position_allocation(
             live_quotes=live_quotes,
-            cyb_growth=cyb_growth,
             us_growth=us_growth,
         )
     elif BUY_AMOUNT_RANKING_ENABLED:
@@ -191,7 +188,7 @@ def generate_reports(
             index_codes, live_quotes=live_quotes
         ),
         MODULE_CN_BROAD: lambda: generate_cn_broad_reports(live_quotes=live_quotes),
-        MODULE_CYB: lambda: generate_cyb_report(cyb_growth, live_quotes=live_quotes),
+        MODULE_CYB: lambda: generate_cyb_report(live_quotes=live_quotes),
         MODULE_US: lambda: generate_us_reports(us_growth, live_quotes=live_quotes),
     }
 
@@ -252,12 +249,6 @@ def main(argv=None):
         help="红利模块：仅分析指定指数（可多次指定）",
     )
     parser.add_argument(
-        "--growth",
-        type=float,
-        default=None,
-        help="创业板模块：机构预期净利润增速（小数，默认读取配置）",
-    )
-    parser.add_argument(
         "--us-growth",
         type=float,
         default=None,
@@ -269,7 +260,6 @@ def main(argv=None):
         report, _sections = generate_reports(
             modules=args.modules,
             index_codes=args.index,
-            cyb_growth=args.growth,
             us_growth=args.us_growth,
         )
     except (ValueError, RuntimeError) as exc:

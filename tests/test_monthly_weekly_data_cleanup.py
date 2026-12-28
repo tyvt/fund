@@ -56,7 +56,8 @@ def test_removed_sources_not_registered_and_gate_sources_kept():
         "barrons_forward_pe",
     }
     assert ids.isdisjoint(removed)
-    assert {"danjuan_cn_broad_pb", "legulegu_pb", "legulegu_pe", "danjuan_dividend_pb", "fred_us10y"} <= ids
+    assert {"danjuan_cn_broad_pb", "danjuan_cyb_pe", "danjuan_cyb_pb", "danjuan_dividend_pb", "fred_us10y"} <= ids
+    assert "legulegu_pe" in ids and "legulegu_pb" in ids  # 仅作历史参考，已不在 used_by
     assert not hasattr(__import__("config"), "NDX_FORWARD_PE_URL")
     assert not hasattr(__import__("config"), "SHILLER_IE_DATA_URL")
 
@@ -116,8 +117,9 @@ def test_us_report_text_and_section_dict_drop_pe_display(monkeypatch):
     json.dumps(rebuilt, ensure_ascii=False, default=str)
 
 
-def test_cyb_monthly_pb_only_keeps_weighted_field(monkeypatch):
-    assert duckdb_cache._CYB_MAPPINGS["cyb_pb"] == ("cyb_board", "399006", {"pb": "pb"})
+def test_cyb_weekly_pb_only_keeps_weighted_field(monkeypatch):
+    assert "cyb_pb" not in duckdb_cache._CYB_MAPPINGS
+    assert "cyb_pe_szse" not in duckdb_cache._CYB_MAPPINGS
     dates = pd.bdate_range("2025-01-02", periods=160)
     panel = pd.DataFrame(
         {
@@ -151,7 +153,6 @@ def test_cyb_drop_to_buy_still_works_without_monthly_pb_gate(monkeypatch):
             "pb": np.linspace(4.0, 3.0, len(dates)),
         }
     )
-    monkeypatch.setattr(cyb_data, "resolve_cyb_historical_growth", lambda **_kwargs: 0.10)
     result = drop_to_buy.cyb_drop_to_buy({"panel": panel})
     assert isinstance(result, tuple) and len(result) == 2
     drop_pct, rise_breaks_pct = result
@@ -200,6 +201,56 @@ def test_weekly_pe_pb_percentiles_remain_available(monkeypatch):
     )
     assert {"weekly_pe_pct", "weekly_pb_pct"} <= set(out.columns)
     assert out["weekly_pe_pct"].notna().all() and out["weekly_pb_pct"].notna().all()
+
+
+def test_cyb_panel_weekly_asof_no_lookahead(monkeypatch):
+    dates = pd.bdate_range("2016-12-19", "2017-01-20")
+    prices = pd.DataFrame({"date": dates, "close": np.linspace(100.0, 130.0, len(dates))})
+    dividend = pd.DataFrame({"date": dates, "dividend_yield": 0.01})
+    weekly = pd.DataFrame(
+        {
+            "date": pd.to_datetime(
+                ["2016-12-22", "2016-12-29", "2017-01-05", "2017-01-12", "2017-01-12"]
+            ),
+            "pe": [30.0, np.nan, 31.0, 32.0, 32.5],
+            "pb": [3.0, np.nan, 3.1, 3.2, 3.25],
+        }
+    )
+    monkeypatch.setattr(cyb_data, "fetch_cyb_price_history", lambda: prices.copy())
+    monkeypatch.setattr(cyb_data, "fetch_cyb_dividend_history", lambda: dividend.copy())
+    monkeypatch.setattr(cyb_data, "fetch_cyb_pe_history", lambda: weekly[["date", "pe"]].copy())
+    monkeypatch.setattr(cyb_data, "fetch_cyb_pb_history", lambda: weekly[["date", "pb"]].copy())
+
+    panel = cyb_data.build_cyb_valuation_panel()
+    by_date = panel.set_index(pd.to_datetime(panel["date"]))
+
+    # 2016-12-22 首发，之前无已发布周频点，不能取到未来值
+    assert pd.Timestamp("2016-12-21") not in by_date.index
+    assert pd.Timestamp("2016-12-22") in by_date.index
+    # 14 天容忍窗内取最近已发布值；发布日前一天不得提前取到该周值
+    assert by_date.loc["2017-01-04", "pe"] == 30.0
+    assert by_date.loc["2017-01-05", "pe"] == 31.0
+    # 重复日期取最后一条，面板 PE/PB 严格等于周频源值（无收盘价折算）
+    assert by_date.loc["2017-01-12", "pe"] == 32.5
+    assert by_date.loc["2017-01-12", "pb"] == 3.25
+    assert by_date.loc["2017-01-20", "pe"] == 32.5
+    assert (panel["pe"] == panel["pe"].round(2)).all()
+
+
+def test_unified_data_start_truncates_panels():
+    from backtest_buy_signals import BacktestPanels
+    from config import DATA_START_DATE
+
+    assert DATA_START_DATE == "2016-12-22"
+    panel = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2016-12-21", "2016-12-22", "2017-01-03"]),
+            "pe": [1.0, 2.0, 3.0],
+        }
+    )
+    out = BacktestPanels._from_data_start(panel)
+    assert len(out) == 2
+    assert pd.to_datetime(out["date"]).min() == pd.Timestamp(DATA_START_DATE)
 
 
 def test_strength_without_forward_pe_matches_python_and_node():

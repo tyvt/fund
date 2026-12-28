@@ -66,6 +66,7 @@ def test_000852_pb_gate_rejects_missing_or_above_two():
             "volume_ratio": [0.9, 0.9, 0.9],
             "spread_percentile": [60.0] * 3,
             "year_range_position": [0.20] * 3,
+            "ma_slope_pct": [-0.01] * 3,
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "000852")

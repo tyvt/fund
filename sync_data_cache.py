@@ -74,6 +74,17 @@ def _record_empty(name: str, value, failures: list[str]) -> None:
         print(f"  {name}: 无数据")
 
 
+def _from_data_start(panel):
+    """派生面板按统一起点 2016-12-22 截断；原始缓存文件不删除。"""
+    import pandas as pd
+    from config import DATA_START_DATE
+
+    if panel is None or getattr(panel, "empty", True) or "date" not in panel:
+        return panel
+    dates = pd.to_datetime(panel["date"], errors="coerce")
+    return panel.loc[dates >= pd.Timestamp(DATA_START_DATE)].reset_index(drop=True)
+
+
 def sync_cn_perf(force: bool = False, failures: list[str] | None = None) -> list[str]:
     failures = failures if failures is not None else []
     lines = []
@@ -132,7 +143,7 @@ def sync_cyb(force: bool = False, failures: list[str] | None = None) -> list[str
     ):
         value = _sync_step(label, fetch, failures)
         _record_empty(label, value, failures)
-    panel = _sync_step("创业板估值面板", build_cyb_valuation_panel, failures)
+    panel = _sync_step("创业板估值面板", lambda: _from_data_start(build_cyb_valuation_panel()), failures)
     _record_empty("创业板估值面板", panel, failures)
     n = len(panel) if panel is not _FAILED and panel is not None else 0
     return [f"  创业板面板: {n} 行"]
@@ -155,7 +166,9 @@ def sync_us(force: bool = False, failures: list[str] | None = None) -> list[str]
         )
         _record_empty(f"{upper} 股息率", dividends, failures)
         panel = _sync_step(
-            f"{upper} 日频面板", lambda key=key: build_daily_valuation_panel(key), failures
+            f"{upper} 日频面板",
+            lambda key=key: _from_data_start(build_daily_valuation_panel(key)),
+            failures,
         )
         daily = panel if panel is not _FAILED and panel is not None else None
         _record_empty(f"{upper} 日频面板", daily, failures)

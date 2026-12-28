@@ -1,4 +1,4 @@
-"""创业板指估值信号与报告格式化（PEG + 价格位置 + 趋势）。"""
+"""创业板指估值信号与报告格式化（价格位置 + 周频估值 + 趋势）。"""
 
 from buy_amount_config import enrich_signal_buy_amount
 from config import (
@@ -7,17 +7,9 @@ from config import (
     CYB_BUY_LOW_LOOKBACK_DAYS,
     CYB_BUY_MAX_ABOVE_LOW_PCT,
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
-    CYB_BUY_PEG_HIST_MAX,
     CYB_BUY_WEEKLY_PE_PCT_MAX,
     CYB_BUY_WEEKLY_PB_PCT_MAX,
     CYB_SELL_ENABLED,
-    CYB_SELL_EXTREME_ENABLED,
-    CYB_SELL_EXTREME_GAIN_MIN_PCT,
-    CYB_SELL_EXTREME_PE_CLEAR_PCT,
-    CYB_SELL_EXTREME_PE_SPLIT_PCT,
-    CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT,
-    DUAL_PE_CLEAR_SELL_ENABLED,
-    DUAL_PE_CLEAR_SELL_PCT,
     SELL_REBUY_GATE_ENABLED,
     SELL_REBUY_MAX_GAIN_PCT,
 )
@@ -29,12 +21,12 @@ from drop_to_buy import (
 from price_position import (
     build_buy_price_ceilings,
     effective_max_above_low_pct,
+    make_ma200_slope_criterion,
     make_price_position_criterion,
+    ma200_slope_ok,
     price_position_ok,
 )
 from sell_trailing import (
-    ExtremeSellTracker,
-    pe_clear_sell_hit,
     rebuy_allowed_after_take_profit,
     trailing_sell_hit,
 )
@@ -49,13 +41,6 @@ from signal_format import (
 )
 
 
-def compute_peg(pe, growth_rate):
-    """PEG = PE / 净利润增速（百分比）。"""
-    if pe is None or growth_rate is None or growth_rate <= 0:
-        return None
-    return pe / (growth_rate * 100)
-
-
 def _snapshot_first(snapshot, *names):
     """按优先级取快照字段，兼容实盘与回测两套键名。"""
     for name in names:
@@ -65,50 +50,27 @@ def _snapshot_first(snapshot, *names):
     return None
 
 
-_CYB_EXTREME_TRACKER = ExtremeSellTracker(
-    enabled=CYB_SELL_EXTREME_ENABLED,
-    pe_split_pct=CYB_SELL_EXTREME_PE_SPLIT_PCT,
-    pe_clear_pct=CYB_SELL_EXTREME_PE_CLEAR_PCT,
-    gain_min_pct=CYB_SELL_EXTREME_GAIN_MIN_PCT,
-    trail_drawdown_pct=CYB_SELL_EXTREME_TRAIL_DRAWDOWN_PCT,
-)
-
-
 def cyb_valuation_sell_decision(snapshot):
-    """创业板卖出判定：新开关走分层极值止盈，关闭时回退旧移动止盈。
+    """创业板卖出判定：浮盈≥50%、峰值回撤≥15%、持有≥90日移动止盈。
 
     返回 ``(is_sell, sell_reasons)``。
     """
     if not CYB_SELL_ENABLED:
         return False, []
 
-    pe_hit, pe_reason = pe_clear_sell_hit(
-        _snapshot_first(snapshot, "market_pe_percentile"),
-        _snapshot_first(snapshot, "pe_percentile"),
-        DUAL_PE_CLEAR_SELL_PCT,
-        DUAL_PE_CLEAR_SELL_ENABLED,
+    trail_hit = trailing_sell_hit(
+        close=snapshot.get("close"),
+        cost_basis=_snapshot_first(snapshot, "cost_basis", "recent_signal_buy_avg"),
+        peak_price=_snapshot_first(snapshot, "peak_price", "peak_since_last_buy"),
+        min_unrealized_gain_pct=0.50,
+        trailing_drawdown_pct=0.15,
+        min_hold_days=90,
+        days_since_buy=_snapshot_first(
+            snapshot, "days_since_buy", "days_since_last_buy"
+        ),
     )
-    if pe_hit:
-        return True, [pe_reason]
-
-    result = _CYB_EXTREME_TRACKER(snapshot)
-    if result["is_sell"]:
-        return True, [result["reason"]]
-
-    if not CYB_SELL_EXTREME_ENABLED:
-        trail_hit = trailing_sell_hit(
-            close=snapshot.get("close"),
-            cost_basis=_snapshot_first(snapshot, "cost_basis", "recent_signal_buy_avg"),
-            peak_price=_snapshot_first(snapshot, "peak_price", "peak_since_last_buy"),
-            min_unrealized_gain_pct=0.50,
-            trailing_drawdown_pct=0.15,
-            min_hold_days=90,
-            days_since_buy=_snapshot_first(
-                snapshot, "days_since_buy", "days_since_last_buy"
-            ),
-        )
-        if trail_hit:
-            return True, ["移动止盈触发"]
+    if trail_hit:
+        return True, ["移动止盈触发"]
     return False, []
 
 
@@ -120,26 +82,16 @@ def cyb_valuation_sell_fn(snapshot):
     """
     if not CYB_SELL_ENABLED:
         return {"is_sell": False, "fraction": 0.0, "reason": None}
-    pe_hit, pe_reason = pe_clear_sell_hit(
-        _snapshot_first(snapshot, "market_pe_percentile"),
-        _snapshot_first(snapshot, "pe_percentile"),
-        DUAL_PE_CLEAR_SELL_PCT,
-        DUAL_PE_CLEAR_SELL_ENABLED,
-    )
-    if pe_hit:
-        return {"is_sell": True, "fraction": 1.0, "reason": pe_reason}
-    return _CYB_EXTREME_TRACKER(snapshot)
+    is_sell, reasons = cyb_valuation_sell_decision(snapshot)
+    return {
+        "is_sell": is_sell,
+        "fraction": 1.0 if is_sell else 0.0,
+        "reason": "；".join(reasons) if is_sell else None,
+    }
 
 
 def evaluate_cyb_signal(snapshot):
-    """买入：PEG(近5年增速) + 价格位置 + MA 趋势。"""
-    from cyb_data import resolve_cyb_historical_growth
-
-    pe = snapshot.get("pe")
-    hist_growth = resolve_cyb_historical_growth(
-        panel=snapshot.get("panel"), snapshot=snapshot
-    )
-    peg_historical = compute_peg(pe, hist_growth)
+    """买入：价格位置 + 周频估值分位 + MA 趋势。"""
 
     year_range = snapshot.get("year_range_position")
     max_above_low = effective_max_above_low_pct(
@@ -151,8 +103,6 @@ def evaluate_cyb_signal(snapshot):
         None,
     )
 
-    peg_hist_ok = peg_historical is not None and peg_historical <= CYB_BUY_PEG_HIST_MAX
-
     # 蛋卷周频自身 PE/PB 历史分位双闸门（替代原大盘 000906 PE 分位一票否决）。
     # 阈值<=0 关对应单闸；两侧周频分位均缺失视为未覆盖不适用，单侧缺失否决。
     pe_gate = weekly_valuation_gate(
@@ -163,21 +113,7 @@ def evaluate_cyb_signal(snapshot):
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
-    buy_criteria = [
-        make_criterion(
-            None,
-            peg_hist_ok,
-            (
-                f"{peg_historical:.2f}（需≤{CYB_BUY_PEG_HIST_MAX:.1f}，"
-                f"增速 {hist_growth * 100:.1f}%）"
-                if peg_historical is not None and hist_growth is not None
-                else "—"
-            ),
-            "估值相对历史盈利增速偏贵",
-            applicable=peg_historical is not None,
-            indicator_id="peg_hist",
-        ),
-    ]
+    buy_criteria = []
     price_criterion = make_price_position_criterion(
         snapshot.get("pct_above_low"),
         max_above_low,
@@ -214,11 +150,10 @@ def evaluate_cyb_signal(snapshot):
                 indicator_id="addon_dd",
             )
         )
-    is_buy = (
-        peg_hist_ok
-        and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
-        and weekly_ok
-    )
+    is_buy = price_position_ok(snapshot.get("pct_above_low"), max_above_low) and weekly_ok
+    ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
+    is_buy = bool(is_buy) and ma200_ok
+    criteria.append(make_ma200_slope_criterion(snapshot.get("ma_slope_pct")))
 
     if is_buy and not rebuy_allowed_after_take_profit(
         close=snapshot.get("close"),
@@ -230,32 +165,21 @@ def evaluate_cyb_signal(snapshot):
     ):
         is_buy = False
 
-    is_sell, sell_reasons = cyb_valuation_sell_decision(
-        {**snapshot, "peg_historical": peg_historical}
-    )
+    is_sell, sell_reasons = cyb_valuation_sell_decision(snapshot)
     if is_sell:
         is_buy = False
 
     sell_criteria = []
     if is_sell and sell_reasons:
         reason_text = "；".join(sell_reasons)
-        if "PE分位" in reason_text or "全指PE" in reason_text:
-            from sell_criteria_display import pe_clear_sell_criteria_rows
-
-            sell_criteria = pe_clear_sell_criteria_rows(
-                snapshot,
-                threshold_pct=DUAL_PE_CLEAR_SELL_PCT,
-                enabled=DUAL_PE_CLEAR_SELL_ENABLED,
+        sell_criteria = [
+            make_criterion(
+                "波段卖出触发",
+                True,
+                reason_text,
+                applicable=True,
             )
-        if not sell_criteria:
-            sell_criteria = [
-                make_criterion(
-                    "波段卖出触发",
-                    True,
-                    reason_text,
-                    applicable=True,
-                )
-            ]
+        ]
     elif is_sell:
         sell_criteria = [
             make_criterion(
@@ -272,7 +196,11 @@ def evaluate_cyb_signal(snapshot):
         display_criteria = sell_criteria
     elif is_buy:
         signal_short = SIGNAL_BUY
-        summary = "PEG(5年) 可接受，且价格/趋势达标"
+        summary = "价格/趋势与周频估值达标"
+        display_criteria = criteria
+    elif not ma200_ok and all(c["passed"] for c in criteria if not c.get("display_only")):
+        signal_short = SIGNAL_HOLD
+        summary = "MA200斜率向上，禁止买入"
         display_criteria = criteria
     else:
         signal_short = SIGNAL_HOLD
@@ -281,8 +209,6 @@ def evaluate_cyb_signal(snapshot):
         display_criteria = criteria
 
     return {
-        "peg_historical": peg_historical,
-        "historical_growth": hist_growth,
         "is_buy": is_buy,
         "is_sell": is_sell,
         "score": score,

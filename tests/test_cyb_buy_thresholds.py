@@ -1,7 +1,7 @@
-"""创业板买入阈值（PEG≤1.6、蛋卷周频 PB≤28、PE 周频闸关闭、距30日低点≤14%）边界单测。"""
+"""创业板买入阈值（蛋卷周频 PB≤28、PE 周频闸关闭、距30日低点≤14%）边界单测。"""
 
+import config.cyb as cyb_config
 from config.cyb import (
-    CYB_BUY_PEG_HIST_MAX,
     CYB_BUY_WEEKLY_PE_PCT_MAX,
     CYB_BUY_WEEKLY_PB_PCT_MAX,
     CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT,
@@ -19,19 +19,20 @@ def _snapshot(
     return {
         "code": "399006",
         "pe": pe,
-        "historical_growth": 0.25,  # 25% > 0.1663 floor，PEG = pe / 25
         "pct_above_low": pct_above_low,
         "pct_below_high": 0.25,
         "year_range_position": year_range_position,
         "close": 2000.0,
         "lookback_low_price": 1980.0,
+        "ma_slope_pct": -0.01,
         "weekly_pe_pct": weekly_pe_pct,
         "weekly_pb_pct": weekly_pb_pct,
     }
 
 
 def test_cyb_buy_constants():
-    assert CYB_BUY_PEG_HIST_MAX == 1.6
+    assert not hasattr(cyb_config, "CYB_BUY_PEG_HIST_MAX")
+    assert not hasattr(cyb_config, "CYB_HISTORICAL_GROWTH")
     assert CYB_BUY_WEEKLY_PE_PCT_MAX == 0.0
     assert CYB_BUY_WEEKLY_PB_PCT_MAX == 28.0
     assert CYB_BUY_NEAR_YEAR_LOW_RANGE_PCT == 0.30
@@ -41,7 +42,7 @@ def test_cyb_buy_boundary_pass():
     result = evaluate_cyb_signal(_snapshot())
     assert result["is_buy"] is True
     joined = " ".join(c["detail"] for c in result["criteria"])
-    assert "需≤1.6" in joined
+    assert "PEG" not in joined and "PEG" not in result["summary"]
     assert "PE分位(周频)" not in joined or next(
         c for c in result["criteria"] if c["name"] == "PE分位(周频)"
     )["applicable"] is False
@@ -49,11 +50,11 @@ def test_cyb_buy_boundary_pass():
     assert "需≤28" in pb["detail"]
 
 
-def test_cyb_buy_peg_stop():
-    result = evaluate_cyb_signal(_snapshot(pe=40.1))  # PEG 1.604 > 1.6
-    assert result["is_buy"] is False
-    peg = next(c for c in result["criteria"] if c["name"] == "PEG(近5年增速)")
-    assert peg["passed"] is False
+def test_cyb_buy_ignores_pe_without_growth():
+    """PEG 移除后，仅有 PE 不再否决买入。"""
+    result = evaluate_cyb_signal(_snapshot(pe=1000.0))
+    assert result["is_buy"] is True
+    assert "peg_historical" not in result and "historical_growth" not in result
 
 
 def test_cyb_buy_weekly_pe_stop():

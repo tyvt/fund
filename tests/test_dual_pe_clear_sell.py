@@ -1,4 +1,4 @@
-"""双创 PE 分位 90% 清仓卖出：纯函数 + 四入口关键分支单测。"""
+"""PE 分位 90% 清仓卖出：纯函数 + 000688 入口单测；创业板已改为纯移动止盈。"""
 import math
 
 import cyb_signal
@@ -36,21 +36,33 @@ def test_pure_disabled():
     assert pe_clear_sell_hit(99.0, 99.0, 90.0, False) == (False, None)
 
 
-# --- CYB 两入口 ---
-def test_cyb_both_entries_market_trigger(monkeypatch):
-    snap = {"code": "399006", "market_pe_percentile": 95.0, "pe_percentile": 10.0}
-    is_sell, reasons = cyb_signal.cyb_valuation_sell_decision(snap)
-    assert is_sell is True and "全指" in reasons[0]
-    fn = cyb_signal.cyb_valuation_sell_fn(snap)
-    assert fn["is_sell"] is True and fn["fraction"] == 1.0 and "全指" in fn["reason"]
+# --- CYB 两入口：仅三条件移动止盈，PE 分位高不触发 ---
+def test_cyb_pe_percentile_never_triggers_and_trailing_does():
+    from config.backtest_risk import DUAL_PE_CLEAR_SELL_ENABLED, DUAL_PE_CLEAR_SELL_PCT
+    assert DUAL_PE_CLEAR_SELL_ENABLED is True and DUAL_PE_CLEAR_SELL_PCT == 90.0
 
+    high_pe = {
+        "code": "399006",
+        "market_pe_percentile": 99.0,
+        "pe_percentile": 99.0,
+        "close": 100.0,
+    }
+    assert cyb_signal.cyb_valuation_sell_decision(high_pe) == (False, [])
+    assert cyb_signal.cyb_valuation_sell_fn(high_pe)["is_sell"] is False
 
-def test_cyb_entries_disabled_no_trigger(monkeypatch):
-    monkeypatch.setattr(cyb_signal, "DUAL_PE_CLEAR_SELL_ENABLED", False)
-    snap = {"code": "399006", "market_pe_percentile": 99.0, "pe_percentile": 99.0}
-    # 极值 tracker 未配置成本，走不到卖出；确认新规则被开关关掉
-    assert cyb_signal.cyb_valuation_sell_decision(snap)[0] is False
-    assert cyb_signal.cyb_valuation_sell_fn(snap)["is_sell"] is False
+    trailing = {
+        "code": "399006",
+        "market_pe_percentile": 99.0,
+        "pe_percentile": 99.0,
+        "close": 100.0,
+        "cost_basis": 60.0,      # 浮盈 66.7% ≥ 50%
+        "peak_price": 120.0,     # 峰值回撤 16.7% ≥ 15%
+        "days_since_buy": 120,   # 持有 ≥ 90 日
+    }
+    is_sell, reasons = cyb_signal.cyb_valuation_sell_decision(trailing)
+    assert is_sell is True and reasons == ["移动止盈触发"]
+    fn = cyb_signal.cyb_valuation_sell_fn(trailing)
+    assert fn["is_sell"] is True and fn["fraction"] == 1.0 and fn["reason"] == "移动止盈触发"
 
 
 # --- CN broad 两入口（仅 000688）---

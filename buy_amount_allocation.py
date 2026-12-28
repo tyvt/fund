@@ -164,15 +164,11 @@ def _fetch_one_index_state(task: dict, live_quotes=None) -> dict | None:
             }
 
         if kind == "cyb":
-            from config import CYB_EXPECTED_GROWTH
             from cyb_data import fetch_cyb_snapshot
             from cyb_signal import evaluate_cyb_signal
             from live_snapshot import maybe_apply_live
 
-            cyb_growth = task.get("cyb_growth")
-            if cyb_growth is None:
-                cyb_growth = CYB_EXPECTED_GROWTH
-            snapshot = fetch_cyb_snapshot(expected_growth=cyb_growth)
+            snapshot = fetch_cyb_snapshot()
             snapshot = maybe_apply_live(snapshot, live_quotes)
             signal_eval = evaluate_cyb_signal(snapshot)
             return {"code": code, "name": "创业板指", "snapshot": snapshot, "signal_eval": signal_eval}
@@ -209,7 +205,7 @@ def _build_index_tasks():
 
 
 def collect_index_states(
-    live_quotes=None, *, cyb_growth=None, us_growth=None
+    live_quotes=None, *, us_growth=None
 ) -> list[dict]:
     from market_data import get_gov_bond_yield_history
 
@@ -218,8 +214,6 @@ def collect_index_states(
     for task in tasks:
         if task["kind"] in ("dividend", "cn_broad"):
             task["bond_history"] = bond_history
-        if cyb_growth is not None:
-            task["cyb_growth"] = cyb_growth
         if us_growth is not None:
             task["us_growth"] = us_growth
 
@@ -248,23 +242,21 @@ def _live_quotes_fingerprint(live_quotes) -> str:
 
 
 def _growth_allocation_fingerprint(
-    cyb_growth=None, us_growth=None
+    us_growth=None
 ) -> str:
     parts = []
-    if cyb_growth is not None:
-        parts.append(f"cyb:{cyb_growth}")
     if us_growth is not None:
         parts.append(f"us:{us_growth}")
     return "|".join(parts) if parts else "def"
 
 
 def _light_allocation_fingerprint(
-    live_quotes=None, *, cyb_growth=None, us_growth=None
+    live_quotes=None, *, us_growth=None
 ) -> str:
     """不依赖全量状态的轻量指纹，用于在拉数前判断磁盘缓存是否可用。"""
     from buy_amount_ranking import _data_cache_fingerprint
 
-    growth = _growth_allocation_fingerprint(cyb_growth, us_growth)
+    growth = _growth_allocation_fingerprint(us_growth)
     return (
         f"{_data_cache_fingerprint()}#live:{_live_quotes_fingerprint(live_quotes)}"
         f"#gr:{growth}"
@@ -274,7 +266,6 @@ def _light_allocation_fingerprint(
 def compute_position_allocation(
     live_quotes=None,
     *,
-    cyb_growth=None,
     us_growth=None,
     force: bool = False,
 ) -> dict:
@@ -285,7 +276,7 @@ def compute_position_allocation(
 
     today = date.today().isoformat()
     light_fp = _light_allocation_fingerprint(
-        live_quotes, cyb_growth=cyb_growth, us_growth=us_growth
+        live_quotes, us_growth=us_growth
     )
 
     # 同进程复用：enrich 无 live_quotes 时直接复用；有 live 时指纹一致才复用
@@ -304,7 +295,7 @@ def compute_position_allocation(
             return disk
 
     states = collect_index_states(
-        live_quotes=live_quotes, cyb_growth=cyb_growth, us_growth=us_growth
+        live_quotes=live_quotes, us_growth=us_growth
     )
     ranking = compute_index_ranking(force=False)
     returns = ranking.get("returns") or {}
@@ -397,13 +388,11 @@ def compute_position_allocation(
 def get_position_allocation(
     live_quotes=None,
     *,
-    cyb_growth=None,
     us_growth=None,
     force: bool = False,
 ) -> dict:
     return compute_position_allocation(
         live_quotes=live_quotes,
-        cyb_growth=cyb_growth,
         us_growth=us_growth,
         force=force,
     )
