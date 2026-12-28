@@ -1274,6 +1274,8 @@ def render_backtest_html(
               Object.assign({{}}, series, {{ indicators: basisCard.panelIndicators }}))
           : IndicatorEngine.collectIndicatorDefs(series);
       }}
+      // 买入门槛控制面板不展示「回撤加码」；建议条件卡与倍投逻辑不受影响。
+      delete defs['回撤加码'];
       const ov = getOverrideMap(code);
       indicatorPanel.innerHTML = '<span class="ind-head">买入门槛控制 · '
         + escapeHtml(series.name || code) + '</span>';

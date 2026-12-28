@@ -1092,6 +1092,23 @@ def test_render_html_tooltip_badge_and_filter_applies_to_all_codes():
         assert f'"{code}": {{' in html
 
 
+def test_indicator_panel_excludes_addon_even_when_basis_includes_it():
+    """买入门槛控制面板移除「回撤加码」，建议条件卡与倍投字段保持不变。"""
+    html = render_backtest_html(
+        title="测试",
+        daily_tables=[
+            {"code": "399006", "name": "创业板指",
+             "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+        ],
+    )
+    panel_start = html.index("function buildIndicatorControls()")
+    panel_end = html.index("function syncIndexCards()", panel_start)
+    panel_js = html[panel_start:panel_end]
+    assert "delete defs['回撤加码'];" in panel_js
+    assert "card.conditions" in html
+    assert "c.name === '回撤加码'" in html
+
+
 def test_save_backtest_html_rebuilds_stale_advice_basis(monkeypatch, tmp_path):
     """旧建议区块 basis 与图表代码不一致时重建内联基准，避免切换指数卡片回退。"""
     import json as _json
