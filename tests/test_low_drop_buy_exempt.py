@@ -220,21 +220,20 @@ def test_since_buy_low_pct_and_tracker():
     assert since_buy_low_pct(3300.0, 0.0) is None
 
     tracker = SinceBuyLowTracker()
-    # 首次买入前的最低收盘为 3000；买入后重置基线为 3600
+    # 锚点为累计最低收盘，仅创新低时下移，买入不重置
     assert tracker.decorate({"close": 3100.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.0)
     assert tracker.decorate({"close": 3000.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.0)
     assert tracker.decorate({"close": 3300.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.10)
     buy_row = tracker.decorate({"close": 3600.0})
     assert buy_row[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.20)
-    tracker.on_buy(buy_row)
-    # 买入日收盘 3600 成为新基线
-    assert tracker.decorate({"close": 3960.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.10)
-    # 买入后若继续下探至 3500，则最低点下移
-    assert tracker.decorate({"close": 3500.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.0)
-    assert tracker.decorate({"close": 3850.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.10)
+    # 买入不重置锚点：3900/3000-1=30%，超过 +10% 不再豁免
+    assert tracker.decorate({"close": 3900.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.30)
+    # 只有跌破前低至 2900，锚点才下移
+    assert tracker.decorate({"close": 2900.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.0)
+    assert tracker.decorate({"close": 3190.0})[SINCE_BUY_LOW_PCT_FIELD] == pytest.approx(0.10)
 
 
-def test_attach_since_buy_low_column_replays_actual_buy_sequence():
+def test_attach_since_buy_low_column_anchors_to_cumulative_low():
     from price_position import SINCE_BUY_LOW_PCT_FIELD, attach_since_buy_low_column
 
     panel = pd.DataFrame(
@@ -243,22 +242,19 @@ def test_attach_since_buy_low_column_replays_actual_buy_sequence():
             "close": [3000.0, 2900.0, 3200.0, 3300.0, 3500.0, 3900.0],
         }
     )
-    # 第 1 日实际买入（基线 3000）；第 5 日再次买入（此后基线 3500）
-    buy_dates = ["2026-01-01", "2026-01-05"]
     out = attach_since_buy_low_column(
         panel,
-        lambda row: str(pd.Timestamp(row["date"]).date()) in buy_dates,
+        lambda row: str(pd.Timestamp(row["date"]).date()) in {"2026-01-01", "2026-01-05"},
         index_code="000300",
     )
     vals = [float(v) for v in out[SINCE_BUY_LOW_PCT_FIELD]]
-    # 新低当日读数归零：2900→0%，3200/2900-1=10.34%，3300/2900-1=13.79%，
-    # 第 5 日买入后重置基线为 3500，第 6 日 3900/3500-1=11.43%
+    # 累计最低收盘：3000→2900 后锚点固定 2900，买入日也不重置
     assert vals[0] == pytest.approx(0.0)
     assert vals[1] == pytest.approx(0.0)
     assert vals[2] == pytest.approx(3200.0 / 2900.0 - 1.0)
     assert vals[3] == pytest.approx(3300.0 / 2900.0 - 1.0)
     assert vals[4] == pytest.approx(3500.0 / 2900.0 - 1.0)
-    assert vals[5] == pytest.approx(3900.0 / 3500.0 - 1.0)
+    assert vals[5] == pytest.approx(3900.0 / 2900.0 - 1.0)
 
 
 def test_exempt_prefers_since_buy_low_and_all_entries_use_it():
@@ -272,9 +268,9 @@ def test_exempt_prefers_since_buy_low_and_all_entries_use_it():
     assert exempt_pct_above_low({**snap, "pct_above_low_since_buy": None}) == 0.25
     from price_position import make_low_drop_exempt_criterion
 
-    assert "较上次买入后最低点 +10.00%（需≤10%" in make_low_drop_exempt_criterion(0.10)["detail"]
+    assert "较上次新低 +10.00%（需≤10%" in make_low_drop_exempt_criterion(0.10)["detail"]
 
-    # 滚动涨幅 25% 不过豁免，但上次买入后最低点涨幅 10% 应豁免全部买入门槛
+    # 滚动涨幅 25% 不过豁免，但上次新低涨幅 10% 应豁免全部买入门槛
     ev = evaluate_cn_broad_buy(
         {**snap, "pct_above_low_since_buy": 0.10}, buy_only=True
     )
@@ -292,7 +288,7 @@ def test_exempt_prefers_since_buy_low_and_all_entries_use_it():
     cyb = _cyb_fail_snapshot(0.25)
     cyb_ev = evaluate_cyb_signal({**cyb, "pct_above_low_since_buy": 0.10})
     assert cyb_ev["is_buy"] is True
-    assert "较上次买入后最低点涨幅≤10%" in cyb_ev["summary"]
+    assert "较上次新低涨幅≤10%" in cyb_ev["summary"]
 
     div_row = {
         "spread_percentile": 10.0,
@@ -303,7 +299,7 @@ def test_exempt_prefers_since_buy_low_and_all_entries_use_it():
         "pct_above_low_since_buy": 0.10,
     }
     assert is_buy_signal_row(div_row, "H30269") is True
-    assert "较上次买入后最低点涨幅≤10%" in build_dividend_signal_eval(
+    assert "较上次新低涨幅≤10%" in build_dividend_signal_eval(
         "H30269", div_row, 0.01, 10.0, 99.0
     )["summary"]
 

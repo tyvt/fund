@@ -210,7 +210,7 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         if low_drop_exempt:
             b_criteria = [*b_criteria, make_low_drop_exempt_criterion(exempt_pct)]
         summary_b = (
-            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
+            f"较上次新低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
             if low_drop_exempt
             else (
                 "B 闸门达标"
@@ -327,7 +327,7 @@ def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct)
         buy_criteria.append(make_low_drop_exempt_criterion(exempt_pct))
     if low_drop_exempt:
         summary = (
-            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
+            f"较上次新低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
             "豁免全部买入条件直接买入"
         )
     elif is_buy:

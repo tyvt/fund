@@ -203,7 +203,7 @@ def evaluate_cyb_signal(snapshot):
     elif is_buy:
         signal_short = SIGNAL_BUY
         summary = (
-            f"较上次买入后最低点涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
+            f"较上次新低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
             if low_drop_exempt
             else "价格/趋势与周频估值达标"
         )
