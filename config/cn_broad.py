@@ -182,8 +182,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_weekly_pb_pct_max=15.0,
         # 2026-12-25 指标库消融（output/ablation/indicator_library_ablation_non_us.md）：绝对 PE≤44 硬门，
         # 买次 420→370（-11.9%）、XIRR 26.58%→29.63%、MDD -60.1%→-45.2%。仅本指数覆盖。
-        # 2026-12-26 按用户要求收紧：绝对 PE 硬门 44→40。
-        buy_pe_abs_max=40.0,
+        # 2026-12-26 绝对 PE 硬门 44→40；2026-12-28 按用户要求收紧至 ≤30 倍。
+        buy_pe_abs_max=30.0,
         buy_spread_percentile_min=0,
         buy_require_spread=False,
         # 2026-12-25 profit 最大化消融：距120日低点上限 0.12→0.20（370→456 买，profit +12,168 元）
@@ -229,8 +229,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_max_above_low_pct=None,
         buy_max_year_range_pct=0.55,
         buy_pe_percentile_max=32.0,
-        # 2026-12-25 profit 最大化消融：自身 PB 分位上限 15→20（490→530 买，profit +2,280 元）
-        buy_pb_percentile_max=20.0,
+        # 2026-12-28 用户要求：自身 PB 分位买入上限 20→10（仅展示硬门 display_only）
+        buy_pb_percentile_max=10.0,
         # 消融：PE 主门下利差/近低利差放松冗余，不再参与判定
         buy_spread_percentile_min=0,
         buy_require_spread=False,
