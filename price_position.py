@@ -132,6 +132,58 @@ def attach_ma_trend(panel, ma_days=200, slope_lookback=60, close_col="close"):
     return out
 
 
+def attach_ma_trend_with_warmup(
+    panel,
+    price_history,
+    ma_days=200,
+    slope_lookback=60,
+    date_col="date",
+    close_col="close",
+):
+    """用更早的真实收盘价预热 MA 后，仅回贴 panel 原有日期行的趋势列。
+
+    不改 panel 行集合、估值与分位起点；MA/斜率公式与 attach_ma_trend 一致。
+    """
+    if panel is None or panel.empty:
+        return panel
+    out = panel.copy()
+    dt_key = "__ma_warmup_dt"
+    if price_history is None or price_history.empty or date_col not in price_history:
+        return attach_ma_trend(
+            out, ma_days=ma_days, slope_lookback=slope_lookback, close_col=close_col
+        )
+
+    out[dt_key] = pd.to_datetime(out[date_col], errors="coerce")
+    hist = price_history[[date_col, close_col]].copy()
+    hist[dt_key] = pd.to_datetime(hist[date_col], errors="coerce")
+    hist[close_col] = pd.to_numeric(hist[close_col], errors="coerce")
+    first_dt = out[dt_key].min()
+    pre = hist.loc[hist[dt_key] < first_dt, [dt_key, close_col]]
+    cur = out[[dt_key, close_col]].copy()
+    cur[close_col] = pd.to_numeric(cur[close_col], errors="coerce")
+    combined = (
+        pd.concat([pre, cur], ignore_index=True)
+        .sort_values(dt_key, kind="mergesort")
+        .drop_duplicates(subset=dt_key, keep="last")
+        .reset_index(drop=True)
+    )
+    trend = attach_ma_trend(
+        combined, ma_days=ma_days, slope_lookback=slope_lookback, close_col=close_col
+    )
+    warm = trend.loc[combined[dt_key] >= first_dt, ["ma_trend", "ma_slope_pct", "below_ma"]]
+    if len(warm) != len(out):
+        return attach_ma_trend(
+            out.drop(columns=dt_key),
+            ma_days=ma_days,
+            slope_lookback=slope_lookback,
+            close_col=close_col,
+        )
+    out["ma_trend"] = warm["ma_trend"].to_numpy()
+    out["ma_slope_pct"] = warm["ma_slope_pct"].to_numpy()
+    out["below_ma"] = warm["below_ma"].to_numpy()
+    return out.drop(columns=dt_key)
+
+
 def ma_slope_for_simulated_close(
     panel, idx, new_close, ma_days, slope_lookback, close_col="close"
 ):

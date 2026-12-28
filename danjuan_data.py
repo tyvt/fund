@@ -488,7 +488,19 @@ def build_danjuan_valuation_history(
     ) if c in panel.columns]
     if drop_cols:
         panel = panel.drop(columns=drop_cols)
-    return panel.sort_values("date").reset_index(drop=True)
+    panel = panel.sort_values("date").reset_index(drop=True)
+
+    # 估值起点仍按 start_date 截断；MA200 斜率仅用更早的真实收盘价预热，避免早期误禁买。
+    from config.cn_broad import get_cn_broad_signal_config
+    from price_position import attach_ma_trend_with_warmup
+
+    cfg = get_cn_broad_signal_config(index_code)
+    return attach_ma_trend_with_warmup(
+        panel,
+        prices,
+        ma_days=cfg["buy_trend_ma_days"],
+        slope_lookback=cfg["buy_trend_slope_lookback_days"],
+    )
 
 
 def sync_danjuan(force: bool = False, failures: list[str] | None = None) -> list[str]:

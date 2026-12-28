@@ -47,7 +47,7 @@ from market_data import configure_stdout_utf8, get_gov_bond_yield_history
 from us_index_data import build_daily_valuation_panel
 from us_index_signal import is_buy as is_us_index_buy
 from us_index_signal import resolve_expected_growth
-from price_position import attach_ma_trend, attach_pct_above_low, attach_pct_below_high, attach_year_range_position
+from price_position import attach_ma_trend_with_warmup, attach_pct_above_low, attach_pct_below_high, attach_year_range_position
 
 CN_BROAD_BACKTEST_INDICES = CN_BROAD_INDICES
 
@@ -209,7 +209,8 @@ class BacktestPanels:
     def cyb_panel(self):
         if self._cyb is None:
             panel = build_cyb_valuation_panel()
-            prices = fetch_cyb_price_history()
+            full_prices = fetch_cyb_price_history()
+            prices = full_prices.copy()
             cutoff = pd.Timestamp(DATA_START_DATE)
             prices = prices.loc[pd.to_datetime(prices["date"]) >= cutoff].copy()
             panel = self._from_data_start(panel)
@@ -229,8 +230,10 @@ class BacktestPanels:
             self._cyb = attach_year_range_position(
                 self._cyb, lookback_days=BUY_RANGE_LOOKBACK_DAYS, date_col="date"
             )
-            self._cyb = attach_ma_trend(
+            # 估值/分位起点不变；MA200 斜率用更早的真实创业板收盘价预热。
+            self._cyb = attach_ma_trend_with_warmup(
                 self._cyb,
+                full_prices,
                 ma_days=BUY_TREND_MA_DAYS,
                 slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
             )

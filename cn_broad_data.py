@@ -16,10 +16,19 @@ from market_data import (
 )
 from dividend_data import calibrate_dividend_ratio
 from index_meta import get_cn_broad_total_return_code
-from price_position import attach_ma_trend, attach_pct_above_low, attach_pct_below_high, attach_year_range_position, row_price_position_fields
+from price_position import attach_ma_trend_with_warmup, attach_pct_above_low, attach_pct_below_high, attach_year_range_position, row_price_position_fields
 from signal_format import merge_history_meta
 
 CN_BROAD_INDEX_BY_CODE = {item["code"]: item for item in CN_BROAD_INDICES}
+
+
+def _load_full_price_history(index_code, end_date=None):
+    """加载缓存中该指数全量真实日收盘价（不截断起点），供 MA200 预热使用。"""
+    if is_danjuan_index(index_code):
+        from danjuan_data import fetch_danjuan_price_history
+
+        return fetch_danjuan_price_history(index_code)
+    return get_index_perf_history(index_code, start_date=None, end_date=end_date, years=None)
 
 
 def attach_cn_broad_total_return_close(panel, index_code: str):
@@ -202,6 +211,19 @@ def build_cn_broad_valuation_history(
     ]
     if drop_cols:
         panel = panel.drop(columns=drop_cols)
+    panel = panel.sort_values("date").reset_index(drop=True)
+
+    # 估值起点仍按 start_date 截断；MA200 斜率仅用缓存中更早的真实收盘价预热。
+    warmup_prices = _load_full_price_history(index_code, end_date=end_date)
+    if warmup_prices is not None and not warmup_prices.empty:
+        panel = attach_ma_trend_with_warmup(
+            panel,
+            warmup_prices,
+            ma_days=get_cn_broad_signal_config(index_code)["buy_trend_ma_days"],
+            slope_lookback=get_cn_broad_signal_config(index_code)[
+                "buy_trend_slope_lookback_days"
+            ],
+        )
     return panel
 
 
@@ -252,8 +274,9 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
     out = attach_year_range_position(
         out, lookback_days=cfg["buy_range_lookback_days"]
     )
-    out = attach_ma_trend(
+    out = attach_ma_trend_with_warmup(
         out,
+        _load_full_price_history(index_code),
         ma_days=cfg["buy_trend_ma_days"],
         slope_lookback=cfg["buy_trend_slope_lookback_days"],
     )
