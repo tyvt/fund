@@ -31,73 +31,88 @@ def _reg(spec: _Spec) -> None:
 _reg(
     _Spec(
         "spread_pct",
-        "股债利差分位",
+        "股债利差分位(日频)",
         "core",
         ("buy_spread_percentile_min", "buy_rescue_spread_min"),
         ("spread_percentile",),
         tip="股债收益率利差在历史样本中的分位；越高表示股票相对债券越有吸引力，宽基买入评分核心项之一。",
+        legacy_aliases=("股债利差分位",),
     )
 )
 _reg(
     _Spec(
         "pe_pct_self",
-        "自身PE分位",
+        "自身PE分位(日频)",
         "core",
         ("buy_pe_percentile_max",),
         ("pe_percentile",),
         tip="本指数市盈率(TTM)在近约10年交易日窗口中的历史分位；越低相对自身历史越便宜。",
+        legacy_aliases=("自身PE分位",),
     )
 )
 _reg(
     _Spec(
         "pb_pct_self",
-        "自身PB分位",
+        "自身PB分位(周频)",
         "core",
         ("buy_pb_percentile_max",),
         ("pb_percentile",),
-        tip="本指数市净率在历史窗口中的分位；与 PE 分位配合衡量估值高低。",
+        tip="蛋卷周频 PB 对齐日面板后在交易日窗口中的历史分位（如中证1000）；与 PE 分位配合。",
+        legacy_aliases=("自身PB分位",),
+    )
+)
+_reg(
+    _Spec(
+        "pb_pct_self_daily",
+        "自身PB分位(日频)",
+        "core",
+        ("buy_pb_percentile_max",),
+        ("pb_percentile",),
+        tip="本指数市净率在交易日窗口中的历史分位；与 PE 分位配合衡量估值高低。",
     )
 )
 _reg(
     _Spec(
         "pe_pct",
-        "PE分位",
+        "PE分位(日频)",
         "core",
         ("buy_pe_percentile_max",),
         ("pe_percentile",),
         tip="市盈率(TTM)历史分位；须不超过策略配置的买入上限分位。",
+        legacy_aliases=("PE分位",),
     )
 )
 _reg(
     _Spec(
         "pb_pct",
-        "PB分位",
+        "PB分位(日频)",
         "core",
         ("buy_pb_percentile_max",),
         ("pb_percentile",),
         tip="市净率历史分位；须不超过策略配置的买入上限分位。",
+        legacy_aliases=("PB分位",),
     )
 )
 _reg(
     _Spec(
         "pe_abs",
-        "绝对PE",
+        "绝对PE(日频)",
         "core",
         ("buy_pe_abs_max", "buy_rescue_pe_abs_max"),
         ("pe",),
-        legacy_aliases=("绝对PE上限",),
-        tip="市盈率绝对值硬闸：超过配置上限则不买，与分位闸门互补。",
+        legacy_aliases=("绝对PE上限", "绝对PE"),
+        tip="市盈率绝对值硬闸（日频 rolling_pe）：超过配置上限则不买，与分位闸门互补。",
     )
 )
 _reg(
     _Spec(
         "pb_abs",
-        "绝对PB",
+        "绝对PB(周频)",
         "core",
         ("buy_pb_abs_max",),
         ("pb",),
-        legacy_aliases=("绝对PB上限",),
-        tip="市净率绝对值硬闸：超过配置上限则不买。",
+        legacy_aliases=("绝对PB上限", "绝对PB"),
+        tip="市净率绝对值硬闸（蛋卷周频 PB 前向对齐日面板）：超过配置上限则不买。",
     )
 )
 _reg(
@@ -133,11 +148,23 @@ _reg(
 _reg(
     _Spec(
         "mkt_pe",
-        "大盘PE分位",
+        "大盘PE分位(日频)",
         "core",
         ("buy_market_pe_pct_max",),
         ("market_pe_percentile",),
         tip="全市场或参考宽基 PE 分位，用于在系统性高估时收紧买入。",
+        legacy_aliases=("大盘PE分位",),
+    )
+)
+_reg(
+    _Spec(
+        "mkt_pe_global",
+        "全指PE分位(日频)",
+        "sell_only",
+        (),
+        ("market_pe_percentile",),
+        tip="全市场宽基 PE 历史分位（日频）；与自身 PE 分位配合判断系统性高估。",
+        legacy_aliases=("全指PE分位",),
     )
 )
 _reg(
@@ -176,6 +203,28 @@ _reg(
 )
 _reg(
     _Spec(
+        "chain_low_exempt",
+        "买入链内低点涨幅",
+        "core",
+        (),
+        ("pct_above_low_since_buy",),
+        tip="自按完整买门开仓起维护买入链；链内相对新低涨幅≤该上限时可连续买入（不受其它买门约束）；"
+        "超上限当日结束豁免段。红利指数不适用。",
+    )
+)
+_reg(
+    _Spec(
+        "chain_high_exempt",
+        "上次连续买入最高点",
+        "core",
+        (),
+        ("last_buy_chain_high",),
+        tip="所有指数通用：当前收盘低于本轮未清仓连续买入链中买入日的最高收盘时，豁免其它买门直接买入；"
+        "卖出清仓后链重置。",
+    )
+)
+_reg(
+    _Spec(
         "yr_range",
         "近{n}年价格区间",
         "core",
@@ -194,16 +243,6 @@ _reg(
         ("buy_ma200_slope_max_pct", "buy_trend_ma_days", "buy_trend_slope_lookback_days"),
         ("ma_slope_pct",),
         tip="MA200 相对 60 个交易日前的斜率；非红利 A 股斜率向上(>0)时禁止买入，需≤0%。",
-    )
-)
-_reg(
-    _Spec(
-        "low_drop_exempt",
-        "较前低涨幅≤10%豁免",
-        "core",
-        ("buy_low_drop_exempt_max_pct",),
-        ("pct_above_low",),
-        tip="较滚动前低涨幅 ≤ +10%（默认，如前低 3000 点、3300 点以内）时豁免全部买入条件直接买入；缺失/NaN 不豁免。",
     )
 )
 _reg(
@@ -312,11 +351,12 @@ _reg(
 _reg(
     _Spec(
         "sell_pe_clear",
-        "PE分位卖出",
+        "PE分位卖出(日频)",
         "sell_only",
         (),
         (),
         tip="自身或全指 PE 分位超过卖出阈值时触发减仓或清仓。",
+        legacy_aliases=("PE分位卖出",),
     )
 )
 _reg(
@@ -343,9 +383,12 @@ _reg(
 # 非注册行/细分卖出条件展示名（同样展示 ⓘ）
 CONDITION_EXTRA_TIPS: dict[str, str] = {
     "PE高位连续确认": "PE 分位连续多个交易日处于高位才确认卖出，避免单日尖峰误触发。",
-    "全指PE分位": "全市场宽基 PE 历史分位；与自身 PE 分位配合判断系统性高估。",
-    "利差历史分位": "股债利差在历史样本中的分位；用于估值打分与救援买入判断。",
-    "近10年利差分位": "股债利差在近10年样本中的历史分位，越高股票相对债券越便宜。",
+    "全指PE分位(日频)": "全市场宽基 PE 历史分位（日频）；与自身 PE 分位配合判断系统性高估。",
+    "全指PE分位": "全市场宽基 PE 历史分位（日频）；与自身 PE 分位配合判断系统性高估。",
+    "利差历史分位(日频)": "股债利差在历史样本中的分位（日频）；用于估值打分与救援买入判断。",
+    "利差历史分位": "股债利差在历史样本中的分位（日频）；用于估值打分与救援买入判断。",
+    "近10年利差分位(日频)": "股债利差在近10年样本中的历史分位（日频），越高股票相对债券越便宜。",
+    "近10年利差分位": "股债利差在近10年样本中的历史分位（日频），越高股票相对债券越便宜。",
     "卖出触发": "卖出引擎给出的触发摘要（移动止盈、估值转弱或波段卖点之一）。",
     "持有天数": "自最近一次买入至当前/卖出日的交易日数；移动止盈需满足最短持有期。",
     "浮盈": "当前价相对持仓成本价的涨幅；移动止盈需先达到最低浮盈门槛。",
@@ -365,6 +408,8 @@ STATS_TIPS: dict[str, str] = {
     "最大回撤": "剔除现金流后的单位化净值，相对历史峰值的最大跌幅。",
     "回撤持续": "自最大回撤谷底收复前峰值所需的交易日数；至样本末仍未收复则标注未收复。",
     "最大浮亏": "持仓期间成本减市值的最大缺口(元)，按真实买入金额含回撤加码计算。",
+    "买入金额": "当前筛选区间内历次实际买入金额合计(元)，含涨跌缩放与回撤加码等倍投；无买入为破折号。",
+    "总收益": "区间内累计买入对应期末市值与已实现卖出现金之和，减累计买入(元)；与 XIRR 同口径现金流终值。",
     "样本": "当前图表日期筛选内的交易日数量。",
     "买入": "当前筛选区间内触发买入信号的次数。",
 }

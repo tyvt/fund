@@ -20,14 +20,17 @@ from drop_to_buy import (
 )
 from price_position import (
     build_buy_price_ceilings,
-    buy_low_drop_exempt,
-    buy_low_drop_exempt_limit,
     effective_max_above_low_pct,
-    make_low_drop_exempt_criterion,
+    exempt_pct_above_low,
+    make_chain_low_exempt_criterion,
     make_ma200_slope_criterion,
     make_price_position_criterion,
     ma200_slope_ok,
+    near_low_ma200_waive,
     price_position_ok,
+    chain_buy_exempt_unconstrained_active,
+    chain_high_exempt_active,
+    post_buy_low_valuation_exempt_active,
 )
 from sell_trailing import (
     rebuy_allowed_after_take_profit,
@@ -105,7 +108,7 @@ def evaluate_cyb_signal(snapshot):
     )
 
     # 蛋卷周频自身 PE/PB 历史分位双闸门（替代原大盘 000906 PE 分位一票否决）。
-    # 阈值<=0 关对应单闸；两侧周频分位均缺失视为未覆盖不适用，单侧缺失否决。
+    # 阈值<=0 关对应单闸；任一侧或双侧周频分位缺失/未算出则否决买入。
     pe_gate = weekly_valuation_gate(
         snapshot, "weekly_pe_pct", CYB_BUY_WEEKLY_PE_PCT_MAX, indicator_id="weekly_pe"
     )
@@ -113,6 +116,7 @@ def evaluate_cyb_signal(snapshot):
         snapshot, "weekly_pb_pct", CYB_BUY_WEEKLY_PB_PCT_MAX, indicator_id="weekly_pb"
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
+    pb_low_val_exempt = post_buy_low_valuation_exempt_active(snapshot)
 
     buy_criteria = []
     price_criterion = make_price_position_criterion(
@@ -151,17 +155,33 @@ def evaluate_cyb_signal(snapshot):
                 indicator_id="addon_dd",
             )
         )
-    is_buy = price_position_ok(snapshot.get("pct_above_low"), max_above_low) and weekly_ok
+    gates_before_ma200 = price_position_ok(
+        snapshot.get("pct_above_low"), max_above_low
+    ) and (weekly_ok or pb_low_val_exempt)
+    chain_buy_free = chain_buy_exempt_unconstrained_active(snapshot)
+    chain_high_free = chain_high_exempt_active(snapshot)
     ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    from price_position import exempt_pct_above_low
+    ma_waive = gates_before_ma200 and near_low_ma200_waive(
+        exempt_pct_above_low(snapshot)
+    )
+    is_buy = bool(
+        chain_buy_free
+        or chain_high_free
+        or (gates_before_ma200 and (ma200_ok or ma_waive))
+    )
+    criteria.append(
+        make_ma200_slope_criterion(
+            snapshot.get("ma_slope_pct"),
+            passed_override=bool(ma200_ok or ma_waive),
+        )
+    )
+    chain_exempt_row = make_chain_low_exempt_criterion(
+        snapshot, index_code=snapshot.get("code") or "399006"
+    )
+    if chain_exempt_row is not None:
+        criteria.append(chain_exempt_row)
 
-    low_drop_exempt = buy_low_drop_exempt(exempt_pct_above_low(snapshot))
-    is_buy = bool(low_drop_exempt or (bool(is_buy) and ma200_ok))
-    criteria.append(make_ma200_slope_criterion(snapshot.get("ma_slope_pct")))
-    if low_drop_exempt:
-        criteria.append(make_low_drop_exempt_criterion(exempt_pct_above_low(snapshot)))
-
-    if is_buy and not low_drop_exempt and not rebuy_allowed_after_take_profit(
+    if is_buy and not rebuy_allowed_after_take_profit(
         close=snapshot.get("close"),
         cost_basis=snapshot.get("recent_signal_buy_avg"),
         peak_price=snapshot.get("peak_since_last_buy"),
@@ -170,6 +190,8 @@ def evaluate_cyb_signal(snapshot):
         gate_enabled=SELL_REBUY_GATE_ENABLED,
     ):
         is_buy = False
+    if chain_high_free:
+        is_buy = True
 
     is_sell, sell_reasons = cyb_valuation_sell_decision(snapshot)
     if is_sell:
@@ -202,15 +224,13 @@ def evaluate_cyb_signal(snapshot):
         display_criteria = sell_criteria
     elif is_buy:
         signal_short = SIGNAL_BUY
-        summary = (
-            f"较上次新低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
-            if low_drop_exempt
-            else "价格/趋势与周频估值达标"
-        )
+        summary = "价格/趋势与周频估值达标"
         display_criteria = criteria
     elif not ma200_ok and all(c["passed"] for c in criteria if not c.get("display_only")):
         signal_short = SIGNAL_HOLD
-        summary = "MA200斜率向上，禁止买入"
+        from price_position import ma200_buy_block_summary
+
+        summary = ma200_buy_block_summary(snapshot.get("ma_slope_pct"))
         display_criteria = criteria
     else:
         signal_short = SIGNAL_HOLD

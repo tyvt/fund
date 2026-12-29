@@ -3,11 +3,7 @@
 import math
 
 import config
-from price_position import (
-    buy_low_drop_exempt,
-    format_index_price,
-    make_low_drop_exempt_criterion,
-)
+from price_position import chain_high_exempt_active, format_index_price
 from signal_format import (
     SIGNAL_BUY,
     SIGNAL_HOLD,
@@ -61,11 +57,9 @@ def evaluate_signal(key: str, snapshot):
     below_high = snapshot.get("pct_below_high")
     valid = _pct_below_high_valid(below_high)
     pct = float(below_high) if valid else None
-    from price_position import exempt_pct_above_low
-
-    low_drop_exempt = buy_low_drop_exempt(exempt_pct_above_low(snapshot))
-
-    is_buy = low_drop_exempt or (valid and pct >= threshold)
+    is_buy = valid and pct >= threshold
+    if chain_high_exempt_active(snapshot):
+        is_buy = True
     close = snapshot.get("close")
     high = snapshot.get("lookback_high_price")
     recover_price = high * (1 - threshold) if high is not None else None
@@ -125,10 +119,6 @@ def evaluate_signal(key: str, snapshot):
         criterion["display_rows"] = rows
     signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
     criteria = [criterion]
-    if low_drop_exempt:
-        criteria.append(
-            make_low_drop_exempt_criterion(exempt_pct_above_low(snapshot))
-        )
     return {
         "is_buy": is_buy,
         "score": 1 if is_buy else 0,

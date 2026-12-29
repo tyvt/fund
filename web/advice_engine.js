@@ -130,6 +130,19 @@
       return out;
     }
 
+    if (kind === 'chain_high') {
+      var prevHigh = Number(rc.high);
+      out.passed = isFinite(prevHigh) && prevHigh > 0 && isFinite(live) && live < prevHigh - 1e-9;
+      out.detail = isFinite(prevHigh) && prevHigh > 0
+        ? '收盘 ' + fmtPrice(live) + '（需<上次连续买入最高点 ' + fmtPrice(prevHigh) + '）'
+        : '—（需<上次连续买入最高点；未在买入链）';
+      if (ov && ov.enabled === false) {
+        out.passed = true;
+        out.detail += '（已停用）';
+      }
+      return out;
+    }
+
     if (kind === 'low') {
       if (!isFinite(low) || low <= 0) return out;
       var above = live / low - 1;
@@ -383,7 +396,9 @@
     var gates = conditions.filter(function (c) { return !c.aux; });
     var criteriaMet = gates.length > 0 && gates.every(function (c) { return c.passed; });
     // display_only 硬门（绝对PE/PB、缩量比等）不参与评分，但仍须全部通过才允许买入。
-    var hardGatesOk = conditions.every(function (c) { return !c.hardGate || c.passed; });
+    var hardGatesOk = conditions.every(function (c) {
+      return !c.hardGate || c.passed || c.name === '上次连续买入最高点';
+    });
     if (decision.mode === 'dividend_b') {
       return signalResult(criteriaMet ? '买入' : '观望');
     }

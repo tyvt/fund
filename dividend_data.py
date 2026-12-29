@@ -30,6 +30,7 @@ from price_position import (
     attach_pct_above_low,
     attach_pct_below_high,
     attach_year_range_position,
+    chain_high_exempt_active,
     drawdown_from_high_ok,
     effective_drawdown_threshold,
     effective_max_above_low_pct,
@@ -242,6 +243,7 @@ def is_buy_signal(
     div_yield_spike=None,
     pb_percentile=None,
     pct_above_low_since_buy=None,
+    chain_high_exempt=False,
 ):
     """买入条件须全部满足（阈值按指数读取）。
 
@@ -250,13 +252,7 @@ def is_buy_signal(
     pct_below_high<回撤下限（B 闸默认 10%；可用 env 覆盖）停投；分位 NaN 不触发，价格 NaN 停投（与消融回测口径一致）。
     其余指数/模式走 veto 旧逻辑。
     """
-    from price_position import buy_low_drop_exempt, exempt_pct_above_low
-
-    if buy_low_drop_exempt(
-        exempt_pct_above_low(
-            {"pct_above_low_since_buy": pct_above_low_since_buy, "pct_above_low": pct_above_low}
-        )
-    ):
+    if chain_high_exempt:
         return True
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] == "B":
@@ -391,6 +387,12 @@ def is_buy_signal_row(row, index_code):
         div_yield_spike=row_field(row, "div_yield_spike"),
         pb_percentile=row_field(row, "pb_percentile"),
         pct_above_low_since_buy=row_field(row, "pct_above_low_since_buy"),
+        chain_high_exempt=chain_high_exempt_active(
+            {
+                "close": row_field(row, "close"),
+                "last_buy_chain_high": row_field(row, "last_buy_chain_high"),
+            }
+        ),
     )
 
 

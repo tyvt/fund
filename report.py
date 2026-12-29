@@ -214,6 +214,10 @@ def generate_reports(
                 else:
                     all_sections.append(module_sections)
 
+    from price_position import decorate_live_sections_chain_high
+
+    decorate_live_sections_chain_high(all_sections)
+
     body = join_index_sections(all_sections)
     return append_comparison_table(body, all_sections), all_sections
 

@@ -21,6 +21,7 @@
 
   var GATE_HINT = /需≤|需≥|买入需≤|收盘≤此价|需<|需>/;
   var SELL_HINT = /触发：|本卖点走|已满足路径/;
+  var CHAIN_HIGH_NAME = '上次连续买入最高点';
 
   function isGateRow(row) {
     if (!row || typeof row !== 'object') return false;
@@ -28,6 +29,7 @@
     var name = String(row.name || '');
     var detail = String(row.detail || '');
     if (SKIP_NAMES[name]) return false;
+    if (name === CHAIN_HIGH_NAME || row.indicator_id === 'chain_high_exempt') return false;
     if (SELL_HINT.test(detail)) return false;
     return GATE_HINT.test(detail);
   }
@@ -37,6 +39,18 @@
     if (row.name === '买入链内低点涨幅') return true;
     var m = row.metric;
     return !!(m && m.k === 'chain_exempt');
+  }
+
+  function isChainHighExemptRow(row) {
+    if (!row) return false;
+    return row.name === CHAIN_HIGH_NAME
+      || row.indicator_id === 'chain_high_exempt'
+      || !!(row.metric && row.metric.k === 'chain_high');
+  }
+
+  function chainHighEnabled(ov) {
+    var o = ov && ov[CHAIN_HIGH_NAME];
+    return !(o && o.enabled === false);
   }
 
   function chainExemptThreshold(rows, ov) {
@@ -83,9 +97,12 @@
   }
 
   /** 与 Python 硬门 AND 同口径（无 overrides 时）；有 buy_meta 且默认参数则直接信任 is_buy。 */
-  function evaluateDayBuy(rows, ov, buyMeta, sinceBuyPct, chainEligible) {
+  function evaluateDayBuy(rows, ov, buyMeta, sinceBuyPct, chainEligible, chainHighVal, closeVal) {
     rows = rows || [];
     ov = ov || {};
+    var close = closeVal != null ? num(closeVal) : (buyMeta && buyMeta.close != null ? num(buyMeta.close) : null);
+    var high = chainHighVal != null ? num(chainHighVal) : null;
+    if (chainHighEnabled(ov) && close != null && high != null && close < high - 1e-9) return true;
     if (!overridesActive(ov) && buyMeta && typeof buyMeta.is_buy === 'boolean') {
       return buyMeta.is_buy;
     }
@@ -100,6 +117,7 @@
       var r = rows[i];
       if (!r || r.aux) continue;
       if (isChainLowExemptRow(r)) continue;
+      if (isChainHighExemptRow(r)) continue;
       if (isHardGateRow(r) || isGateRow(r)) gates.push(r);
     }
     if (!gates.length) return false;
@@ -205,7 +223,7 @@
       var rows = cbd[dates[di]] || [];
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
-        if (!r || !isGateRow(r) || !r.metric || !r.metric.k) continue;
+        if (!r || isChainHighExemptRow(r) || !isGateRow(r) || !r.metric || !r.metric.k) continue;
         var name = r.name;
         if (!defs[name]) {
           defs[name] = {
@@ -227,12 +245,16 @@
     var cbd = series.cond_by_date || {};
     var metaByDate = series.buy_meta_by_date || {};
     var sinceBy = series.since_buy_pct_by_date || {};
+    var chainHighBy = series.chain_high_by_date || {};
     var ov = overrides || {};
     var dates = series.dates, closes = series.closes, baseBuys = series.buys, sells = series.sells;
     var chainEligible = chainExemptEligible(series);
     var coupled = overridesActive(ov) && chainEligible;
     var chainActive = false;
     var chainLow = null;
+    var chainHighActive = false;
+    var chainHighVal = null;
+    var hasOverrides = overridesActive(ov);
     var sampleRows = cbd[dates[0]] || cbd[String(dates[0])] || [];
     for (var sk = 0; sk < dates.length && !sampleRows.length; sk++) {
       sampleRows = cbd[String(dates[sk])] || [];
@@ -264,8 +286,14 @@
       if (end && d > end) continue;
       var isSell = !!(sells && sells[i]);
       var base = !!(baseBuys && baseBuys[i]);
-      if (isSell) clearChain();
+      if (isSell) {
+        clearChain();
+        chainHighActive = false;
+        chainHighVal = null;
+      }
       var close = closes ? num(closes[i]) : null;
+      var chainHighNow = chainHighActive ? chainHighVal
+        : (chainHighBy[d] != null ? num(chainHighBy[d]) : null);
       var sincePct = null;
       if (coupled) {
         sincePct = sinceFromChain(close);
@@ -274,7 +302,15 @@
       } else {
         sincePct = sinceBy[d] != null ? num(sinceBy[d]) : null;
       }
-      var now = !isSell && evaluateDayBuy(cbd[d], ov, metaByDate[d], sincePct, chainEligible);
+      var now = !isSell && evaluateDayBuy(cbd[d], ov, metaByDate[d], sincePct, chainEligible, chainHighNow, close);
+      if (hasOverrides && now && close != null) {
+        if (!chainHighActive) {
+          chainHighActive = true;
+          chainHighVal = close;
+        } else {
+          chainHighVal = Math.max(chainHighVal, close);
+        }
+      }
       if (coupled && now && close != null) {
         if (!chainActive) {
           chainActive = true;
@@ -302,6 +338,7 @@
     var cbd = series.cond_by_date || {};
     var metaByDate = series.buy_meta_by_date || {};
     var sinceBy = series.since_buy_pct_by_date || {};
+    var chainHighBy = series.chain_high_by_date || {};
     var dates = series.dates, baseBuys = series.buys, sells = series.sells;
     var bad = 0;
     for (var i = 0; i < dates.length; i++) {
@@ -310,7 +347,8 @@
       if (end && d > end) continue;
       if (sells && sells[i]) continue; // 卖出日 cond_json 为卖出判据，不参与买门
       var sincePct = sinceBy[d] != null ? num(sinceBy[d]) : null;
-      var now = evaluateDayBuy(cbd[d], {}, metaByDate[d], sincePct, chainExemptEligible(series));
+      var ch = chainHighBy[d] != null ? num(chainHighBy[d]) : null;
+      var now = evaluateDayBuy(cbd[d], {}, metaByDate[d], sincePct, chainExemptEligible(series), ch);
       if (now !== !!(baseBuys && baseBuys[i])) bad++;
     }
     return bad;
@@ -383,6 +421,8 @@
   var api = {
     SKIP_NAMES: SKIP_NAMES,
     isGateRow: isGateRow,
+    isChainHighExemptRow: isChainHighExemptRow,
+    chainHighEnabled: chainHighEnabled,
     gatePassed: gatePassed,
     evalMetric: evalMetric,
     impliedHigh: impliedHigh,

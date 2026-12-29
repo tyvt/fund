@@ -610,6 +610,7 @@ def _daily_criteria_snapshot(row, code, kind):
         "weekly_pb_pct": _f("weekly_pb_pct"),
         "pct_above_low": _f("pct_above_low"),
         "pct_above_low_since_buy": _f("pct_above_low_since_buy"),
+        "last_buy_chain_high": _f("last_buy_chain_high"),
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
         "ma_slope_pct": _f("ma_slope_pct"),
@@ -652,6 +653,8 @@ def _criteria_to_rows(criteria):
                 "passed": bool(c.get("passed")),
                 "detail": detail if detail not in (None, "") else "—",
             }
+            if c.get("indicator_id"):
+                row["indicator_id"] = c.get("indicator_id")
             if c.get("display_only"):
                 row["hard_gate"] = True
             if c.get("show_if_buy"):
@@ -759,8 +762,13 @@ def _gate_row_python(row):
     skip = {
         "回撤加码", "转弱判定规则", "路径A·20日收益", "路径B·收盘vs MA20",
         "路径B·60日回撤", "趋势转弱", "PE高位连续确认", "买入上限",
+        "上次连续买入最高点",
     }
     if not isinstance(row, dict) or row.get("aux"):
+        return False
+    if row.get("indicator_id") == "chain_high_exempt" or (
+        isinstance(row.get("metric"), dict) and row["metric"].get("k") == "chain_high"
+    ):
         return False
     name = str(row.get("name") or "")
     detail = str(row.get("detail") or "")
@@ -777,6 +785,8 @@ def _evaluate_day_buy_python(rows, buy_meta=None):
     """默认 overrides 下与 indicator_engine.evaluateDayBuy 一致。"""
     if buy_meta is not None and isinstance(buy_meta.get("is_buy"), bool):
         return bool(buy_meta["is_buy"])
+    if buy_meta is not None and buy_meta.get("chain_high_exempt"):
+        return True
     gates = [r for r in (rows or []) if _gate_row_python(r)]
     if not gates:
         return False
@@ -822,11 +832,19 @@ def daily_conditions_by_code(
             ev = _daily_eval_result(kind, code, row, snap)
             if ev is None:
                 continue
-            criteria = ev.get("criteria") or []
+            from price_position import make_chain_high_exempt_criterion
+
+            criteria = list(ev.get("criteria") or [])
+            high_row = make_chain_high_exempt_criterion(snap)
+            if high_row is not None:
+                criteria.append(high_row)
+            high_exempt = bool(high_row and high_row.get("passed"))
             buy_meta = {
-                "is_buy": bool(ev.get("is_buy")),
+                "is_buy": bool(ev.get("is_buy")) or high_exempt,
                 "score": int(ev.get("score") or 0),
                 "total": int(ev.get("total") or 0),
+                "chain_high_exempt": high_exempt,
+                "close": snap.get("close"),
             }
         except Exception:
             continue
@@ -1725,6 +1743,14 @@ def build_daily_table_range(
             )
             for d in out["date"]
         ]
+    if "pct_above_low_since_buy" in sample.columns:
+        out["pct_above_low_since_buy"] = pd.to_numeric(
+            sample["pct_above_low_since_buy"], errors="coerce"
+        ).to_numpy()
+    if "last_buy_chain_high" in sample.columns:
+        out["last_buy_chain_high"] = pd.to_numeric(
+            sample["last_buy_chain_high"], errors="coerce"
+        ).to_numpy()
     return out
 
 

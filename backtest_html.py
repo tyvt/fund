@@ -668,6 +668,20 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
                 "tip": tip or spec.tip or "",
             })
             continue
+        if iid == "chain_high_exempt":
+            out.append({
+                "id": iid,
+                "name": show_name,
+                "role": "toggle",
+                "kind": "chain_high",
+                "op": "<",
+                "threshold": None,
+                "unit": "点",
+                "hint": "低于上次连续买入最高点",
+                "detail": detail,
+                "tip": tip or spec.tip or "",
+            })
+            continue
         try:
             metric = _parse_indicator_metric(name, detail)
             th = float(metric["t"]) if metric and metric.get("t") is not None else None
@@ -711,6 +725,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "cond_by_date": {},
             "buy_meta_by_date": {},
             "since_buy_pct_by_date": {},
+            "chain_high_by_date": {},
         }
 
     import json
@@ -718,6 +733,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     has_amount = "buy_amount" in table.columns
     has_cond = "cond_json" in table.columns
     has_valuation = "valuation_close" in table.columns
+    has_chain_high = "last_buy_chain_high" in table.columns
     dates = []
     closes = []
     buys = []
@@ -727,6 +743,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     cond_by_date = {}
     buy_meta_by_date = {}
     since_buy_pct_by_date = {}
+    chain_high_by_date = {}
     for _, row in table.iterrows():
         d = str(row["date"])
         dates.append(d)
@@ -758,6 +775,10 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             sb = row.get("pct_above_low_since_buy")
             if sb is not None and pd.notna(sb):
                 since_buy_pct_by_date[d] = float(sb)
+        if has_chain_high:
+            ch = row.get("last_buy_chain_high")
+            if ch is not None and pd.notna(ch):
+                chain_high_by_date[d] = float(ch)
         if has_valuation:
             val = row.get("valuation_close")
             valuation_closes.append(float(val) if pd.notna(val) else None)
@@ -786,6 +807,7 @@ def _table_to_series(table: pd.DataFrame) -> dict:
         "cond_by_date": cond_by_date,
         "buy_meta_by_date": buy_meta_by_date,
         "since_buy_pct_by_date": since_buy_pct_by_date,
+        "chain_high_by_date": chain_high_by_date,
     }
 
 
@@ -1358,6 +1380,26 @@ def render_backtest_html(
         }}
         const cur = ov[name] || {{}};
         const enabled = cur.enabled !== false;
+        if (d.role === 'toggle') {{
+          const tLabel = document.createElement('label');
+          tLabel.className = 'ind-item' + (enabled ? '' : ' is-off');
+          tLabel.title = name + '（默认 ' + (d.hint || '开启') + '）';
+          tLabel.innerHTML = '<input type="checkbox" class="ind-toggle">'
+            + '<span class="ind-name">' + escapeHtml(name) + '</span>'
+            + '<span class="ind-op">' + escapeHtml(d.op || '') + '</span>'
+            + '<span class="ind-info-tag">' + escapeHtml(d.hint || '开关') + '</span>';
+          const tToggle = tLabel.querySelector('.ind-toggle');
+          tToggle.checked = enabled;
+          tToggle.addEventListener('change', () => {{
+            if (!ov[name]) ov[name] = {{}};
+            ov[name].enabled = tToggle.checked;
+            tLabel.classList.toggle('is-off', !tToggle.checked);
+            render();
+            if (window.AdviceEngine && typeof AdviceEngine.refreshCard === 'function') AdviceEngine.refreshCard();
+          }});
+          indicatorPanel.appendChild(tLabel);
+          continue;
+        }}
         const th = cur.threshold != null ? cur.threshold : d.threshold;
         const label = document.createElement('label');
         label.className = 'ind-item' + (enabled ? '' : ' is-off');

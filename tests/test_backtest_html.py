@@ -1591,9 +1591,11 @@ def test_build_inline_payload_attaches_panel_indicators(monkeypatch):
     payload = eas.build_inline_payload()
     assert payload["config"] == {"demo": True}
     assert [x["name"] for x in payload["basis"]["399330"]["panelIndicators"]] == [
-        "自身PE分位(日频)", "回撤加码",
+        "自身PE分位(日频)", "回撤加码", "上次连续买入最高点",
     ]
-    assert [x["role"] for x in payload["basis"]["399330"]["panelIndicators"]] == ["gate", "info"]
+    assert [x["role"] for x in payload["basis"]["399330"]["panelIndicators"]] == [
+        "gate", "info", "toggle",
+    ]
     assert payload["basis"]["BROKEN"] is None
 
 
