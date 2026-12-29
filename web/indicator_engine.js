@@ -24,11 +24,91 @@
 
   function isGateRow(row) {
     if (!row || typeof row !== 'object') return false;
+    if (row.aux) return false;
     var name = String(row.name || '');
     var detail = String(row.detail || '');
     if (SKIP_NAMES[name]) return false;
     if (SELL_HINT.test(detail)) return false;
     return GATE_HINT.test(detail);
+  }
+
+  function isChainLowExemptRow(row) {
+    if (!row) return false;
+    if (row.name === '买入链内低点涨幅') return true;
+    var m = row.metric;
+    return !!(m && m.k === 'chain_exempt');
+  }
+
+  function chainExemptThreshold(rows, ov) {
+    var name = '买入链内低点涨幅';
+    var o = ov && ov[name];
+    if (o && o.enabled === false) return null;
+    if (o && o.threshold != null) return num(o.threshold);
+    for (var i = 0; i < (rows || []).length; i++) {
+      var r = rows[i];
+      if (!isChainLowExemptRow(r) || !r.metric) continue;
+      return num(r.metric.t);
+    }
+    if (root.__ADVICE_INLINE__ && root.__ADVICE_INLINE__.config) {
+      var g = num(root.__ADVICE_INLINE__.config.BUY_LOW_DROP_EXEMPT_MAX_PCT);
+      if (g != null) return g * 100;
+    }
+    return 10;
+  }
+
+  /** 链内新低≤阈值豁免仅适用于 A 股宽基/创业板，代码集合由 Python 单一来源下发。
+   *  有 code 但配置缺失时一律拒绝；无 code 的合成单测默认允许。 */
+  function chainExemptEligible(series) {
+    var code = series && series.code != null ? String(series.code) : '';
+    if (!code) return true;
+    var cfg = root.__ADVICE_INLINE__ && root.__ADVICE_INLINE__.config;
+    var codes = cfg && cfg.chain_exempt_codes;
+    return Array.isArray(codes) && codes.map(String).indexOf(code) >= 0;
+  }
+
+  function isHardGateRow(row) {
+    return !!(row && (row.hard_gate || row.hardGate));
+  }
+
+  function overridesActive(ov) {
+    if (!ov || typeof ov !== 'object') return false;
+    var keys = Object.keys(ov);
+    for (var i = 0; i < keys.length; i++) {
+      var o = ov[keys[i]];
+      if (!o || typeof o !== 'object') continue;
+      if (o.enabled === false) return true;
+      if (o.threshold != null && Number(o.threshold) === Number(o.threshold)) return true;
+    }
+    return false;
+  }
+
+  /** 与 Python 硬门 AND 同口径（无 overrides 时）；有 buy_meta 且默认参数则直接信任 is_buy。 */
+  function evaluateDayBuy(rows, ov, buyMeta, sinceBuyPct, chainEligible) {
+    rows = rows || [];
+    ov = ov || {};
+    if (!overridesActive(ov) && buyMeta && typeof buyMeta.is_buy === 'boolean') {
+      return buyMeta.is_buy;
+    }
+    if (chainEligible !== false && overridesActive(ov)) {
+      var thPct = chainExemptThreshold(rows, ov);
+      if (thPct != null && sinceBuyPct != null && isFinite(sinceBuyPct)) {
+        if (sinceBuyPct <= thPct / 100 + 1e-9) return true;
+      }
+    }
+    var gates = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r || r.aux) continue;
+      if (isChainLowExemptRow(r)) continue;
+      if (isHardGateRow(r) || isGateRow(r)) gates.push(r);
+    }
+    if (!gates.length) return false;
+    for (var g = 0; g < gates.length; g++) {
+      var gp = gatePassed(gates[g], ov[gates[g].name]);
+      if (gp === false) return false;
+      if (gp == null) return false;
+    }
+    return true;
   }
 
   function num(v) {
@@ -75,17 +155,12 @@
       if (high == null || high <= 0) return false;
       return (1 - close / high) * 100 >= th - eps;
     }
+    if (m.k === 'chain_exempt') {
+      var cv = num(m.v);
+      if (cv == null) return true;
+      return cv <= th + eps;
+    }
     return null;
-  }
-
-  /** 豁免行：关闭开关表示不豁免；默认沿用基线 passed，改阈值则按读数重算。 */
-  function exemptionPassed(row, override) {
-    if (!row || row.exempt !== true) return false;
-    if (override && override.enabled === false) return false;
-    var th = override && override.threshold != null ? num(override.threshold) : null;
-    var m = row.metric;
-    if (th == null || !m || Math.abs(th - num(m.t)) < 1e-9) return !!row.passed;
-    return evalMetric(row, { enabled: true, threshold: th }) === true;
   }
 
   /** 计算某日期的隐含高点（供「买入上限」价格别名联动「趋势熔断」阈值）。 */
@@ -150,28 +225,66 @@
     var out = { dates: [], closes: [], buys: [], sells: [], removed: [], added: [], mismatch: false };
     if (!series || !Array.isArray(series.dates)) return out;
     var cbd = series.cond_by_date || {};
+    var metaByDate = series.buy_meta_by_date || {};
+    var sinceBy = series.since_buy_pct_by_date || {};
     var ov = overrides || {};
     var dates = series.dates, closes = series.closes, baseBuys = series.buys, sells = series.sells;
+    var chainEligible = chainExemptEligible(series);
+    var coupled = overridesActive(ov) && chainEligible;
+    var chainActive = false;
+    var chainLow = null;
+    var sampleRows = cbd[dates[0]] || cbd[String(dates[0])] || [];
+    for (var sk = 0; sk < dates.length && !sampleRows.length; sk++) {
+      sampleRows = cbd[String(dates[sk])] || [];
+    }
+    var chainThPct = chainExemptThreshold(sampleRows, ov);
+    var chainLimit = chainThPct != null ? chainThPct / 100 : 0.1;
+    var chainGateOff = !!(ov['买入链内低点涨幅'] && ov['买入链内低点涨幅'].enabled === false);
+    var eps = 1e-9;
+
+    function clearChain() {
+      chainActive = false;
+      chainLow = null;
+    }
+
+    function sinceFromChain(close) {
+      if (!chainActive || chainLow == null || close == null) return null;
+      if (!(chainLow > 0)) return null;
+      return close / chainLow - 1;
+    }
+
+    function breakChainIfOver(sincePct) {
+      if (chainGateOff) return;
+      if (sincePct != null && sincePct >= chainLimit - eps) clearChain();
+    }
+
     for (var i = 0; i < dates.length; i++) {
       var d = String(dates[i]);
       if (start && d < start) continue;
       if (end && d > end) continue;
-      var rows = cbd[d] || [];
-      var exempt = false, gates = 0, passed = true, valid = true;
-      for (var j = 0; j < rows.length; j++) {
-        if (rows[j] && rows[j].exempt === true) {
-          if (exemptionPassed(rows[j], ov[rows[j].name])) exempt = true;
-          continue;
-        }
-        if (!isGateRow(rows[j])) continue;
-        gates++;
-        var p = gatePassed(rows[j], ov[rows[j].name]);
-        if (p == null) { valid = false; break; }
-        if (!p) passed = false;
-      }
       var isSell = !!(sells && sells[i]);
       var base = !!(baseBuys && baseBuys[i]);
-      var now = !isSell && (exempt || (valid && gates > 0 && passed));
+      if (isSell) clearChain();
+      var close = closes ? num(closes[i]) : null;
+      var sincePct = null;
+      if (coupled) {
+        sincePct = sinceFromChain(close);
+        breakChainIfOver(sincePct);
+        sincePct = sinceFromChain(close);
+      } else {
+        sincePct = sinceBy[d] != null ? num(sinceBy[d]) : null;
+      }
+      var now = !isSell && evaluateDayBuy(cbd[d], ov, metaByDate[d], sincePct, chainEligible);
+      if (coupled && now && close != null) {
+        if (!chainActive) {
+          chainActive = true;
+          chainLow = close;
+        } else {
+          chainLow = Math.min(chainLow, close);
+        }
+        var afterBuy = sinceFromChain(close);
+        breakChainIfOver(afterBuy);
+      }
       out.dates.push(d);
       out.closes.push(closes ? closes[i] : null);
       out.buys.push(now);
@@ -187,6 +300,8 @@
   function baselineMismatch(series, start, end) {
     if (!series || !Array.isArray(series.dates)) return 0;
     var cbd = series.cond_by_date || {};
+    var metaByDate = series.buy_meta_by_date || {};
+    var sinceBy = series.since_buy_pct_by_date || {};
     var dates = series.dates, baseBuys = series.buys, sells = series.sells;
     var bad = 0;
     for (var i = 0; i < dates.length; i++) {
@@ -194,20 +309,8 @@
       if (start && d < start) continue;
       if (end && d > end) continue;
       if (sells && sells[i]) continue; // 卖出日 cond_json 为卖出判据，不参与买门
-      var rows = cbd[d] || [];
-      var exempt = false, gates = 0, passed = true, valid = true;
-      for (var j = 0; j < rows.length; j++) {
-        if (rows[j] && rows[j].exempt === true) {
-          if (exemptionPassed(rows[j], null)) exempt = true;
-          continue;
-        }
-        if (!isGateRow(rows[j])) continue;
-        gates++;
-        var p = gatePassed(rows[j], null);
-        if (p == null) { valid = false; break; }
-        if (!p) passed = false;
-      }
-      var now = exempt || (valid && gates > 0 && passed);
+      var sincePct = sinceBy[d] != null ? num(sinceBy[d]) : null;
+      var now = evaluateDayBuy(cbd[d], {}, metaByDate[d], sincePct, chainExemptEligible(series));
       if (now !== !!(baseBuys && baseBuys[i])) bad++;
     }
     return bad;

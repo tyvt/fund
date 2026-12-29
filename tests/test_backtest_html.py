@@ -274,7 +274,7 @@ def _live_decision_fixture():
                   {"kind": "high", "lookback": 252, "high": 2207.86}),
                 c("近1年价格区间", True, "收盘 1,280.35（区间 1,151.28–2,207.86，买入需≤1,552.78，=区间低+38%×区间跨度）",
                   {"kind": "range", "lookback": 252, "low": 1151.28, "high": 2207.86}),
-                c("大盘PE分位", True, "47.2（需≤50）"),
+                c("大盘PE分位(日频)", True, "47.2（需≤50）"),
             ],
             "buyConditions": [
                 c("回撤加码", True, "当前回撤 42.0%；>20%起每多跌10%加1倍（严格大于）；当前 4倍",
@@ -295,7 +295,7 @@ def _live_decision_fixture():
                 c("PEG(近5年增速)", True, "1.55（需≤2.0，增速 16.6%）"),
                 c("近30日低点", True, "收盘 2,284.84（近30日低 2,183.58，买入需≤2,401.94，=低点×1.10，较该低点涨幅≤10%）",
                   {"kind": "low", "lookback": 30, "low": 2183.584}),
-                c("大盘PE分位", True, "47.2（需≤60）"),
+                c("大盘PE分位(日频)", True, "47.2（需≤60）"),
                 c("回撤加码", True, "当前回撤 47.7%；>20%起每多跌10%加1倍（严格大于）；当前 4倍",
                   {"kind": "addon", "lookback": 252, "high": 4372.0,
                    "ladder": [[0.9, 9], [0.8, 8], [0.7, 7], [0.6, 6],
@@ -553,6 +553,17 @@ def test_holding_avg_cost_metric():
     assert "Math.round(stats.avgCost).toLocaleString('zh-CN') + ' 点' : '—'" in html
 
 
+def test_buy_amount_and_total_profit_metrics():
+    html = _rendered_html()
+    assert "buyAmountTotal: null, totalProfit: null," in html
+    assert "result.buyAmountTotal = totalBought;" in html
+    assert "result.totalProfit = terminal - totalBought;" in html
+    assert "statMetricHtml('买入金额', buyAmtVal)" in html
+    assert "statMetricHtml('总收益', profitVal)" in html
+    assert '"买入金额":' in html or "'买入金额':" in html
+    assert '"总收益":' in html or "'总收益':" in html
+
+
 def test_capital_metrics():
     html = _rendered_html()
     # result 初始化含三项资金指标字段，除零/空序列保持 null
@@ -771,6 +782,26 @@ def test_table_to_series_optional_valuation_close():
     s = _table_to_series(df)
     assert s["closes"] == [10.0, 11.0, 12.0]
     assert s["valuation_closes"] == [20.0, 22.0, 24.0]
+
+
+def test_table_to_series_cond_json_wrapper_and_buy_meta():
+    """新版 cond_json {rows,buy_meta} 解析与旧版 list 兼容。"""
+    import json
+
+    from backtest_buy_signals import _cond_json_blob
+
+    rows = [{"name": "PE分位(日频)", "passed": True, "detail": "20%（需≤80%）"}]
+    meta = {"is_buy": True, "score": 3, "total": 4}
+    df = _daily_frame([10.0])
+    df["cond_json"] = [json.dumps(_cond_json_blob(rows, meta), ensure_ascii=False)]
+    s = _table_to_series(df)
+    date_key = df["date"].iloc[0]
+    assert s["cond_by_date"][date_key][0]["name"] == "PE分位(日频)"
+    assert s["buy_meta_by_date"][date_key] == meta
+    df2 = _daily_frame([11.0])
+    df2["cond_json"] = [json.dumps(rows, ensure_ascii=False)]
+    s2 = _table_to_series(df2)
+    assert s2["buy_meta_by_date"] == {}
 
 
 def _extract_js_function(script: str, name: str) -> str:
@@ -1251,7 +1282,9 @@ def test_save_backtest_html_rebuilds_stale_advice_block(monkeypatch, tmp_path, s
     elif stale_kind == "stale_source_hash":
         payload["config"]["source_hash"] = "deadbeef"
     elif stale_kind == "missing_weekly":
-        basis["000688"]["conditions"] = [{"name": "股债利差分位", "passed": True, "detail": "80%"}]
+        basis["000688"]["conditions"] = [{"name": "股债利差分位(日频)", "passed": True, "detail": "80%"}]
+        cfg.setdefault("cn_broad", {}).setdefault("000688", {})["buy_weekly_pe_pct_max"] = 20.0
+        cfg["cn_broad"]["000688"]["buy_weekly_pb_pct_max"] = 15.0
     inline = "not-json" if stale_kind == "parse_error" else _json.dumps(payload, ensure_ascii=False)
     stale_block = (
         f"{DAILY_ADVICE_START}\n"
@@ -1355,7 +1388,7 @@ def test_parse_indicator_metric_variants():
     assert _parse_indicator_metric("PEG", "1.70（需≤1.7，增速 16.6%）") == {
         "k": "compare", "v": 1.7, "t": 1.7, "o": "≤", "u": "", "l": None, "h": None, "c": None,
     }
-    assert _parse_indicator_metric("绝对PE", "90.7倍（需≤44倍）") == {
+    assert _parse_indicator_metric("绝对PE(日频)", "90.7倍（需≤44倍）") == {
         "k": "compare", "v": 90.7, "t": 44.0, "o": "≤", "u": "倍", "l": None, "h": None, "c": None,
     }
     assert _parse_indicator_metric("股债利差分位", "66.7%（需≥30%）") == {
@@ -1375,6 +1408,16 @@ def test_parse_indicator_metric_variants():
         "收盘 3,400.00（近1年高 4,000.00，买入需≤3,440.00，距该高点回撤≥14%）") == {
         "k": "high_dd", "v": None, "t": 14.0, "o": "≥", "u": "%",
         "l": None, "h": 4000.0, "c": 3400.0,
+    }
+    assert _parse_indicator_metric("MA200斜率", "近60日MA斜率 -0.13%（需≤0%）") == {
+        "k": "compare", "v": -0.13, "t": 0.0, "o": "≤", "u": "%", "l": None, "h": None, "c": None,
+    }
+    assert _parse_indicator_metric("MA200斜率", "近60日MA斜率 +0.05%（需≤0%）")["v"] == 0.05
+    assert _parse_indicator_metric("买入链内低点涨幅", "+3.2%（需≤10%）") == {
+        "k": "chain_exempt", "v": 3.2, "t": 10.0, "o": "≤", "u": "%", "l": None, "h": None, "c": None,
+    }
+    assert _parse_indicator_metric("PE高位连续确认", "连续 3 个交易日≥90%（需≥3 日）") == {
+        "k": "compare", "v": None, "t": 3.0, "o": "≥", "u": "", "l": None, "h": None, "c": None,
     }
     assert _parse_indicator_metric("买入上限", "收盘 5,000.00（买入需≤5,000.00）") is None
     assert _parse_indicator_metric("路径A", "触发：20日收益 ≥ 5%，买入需≤100") is None
@@ -1440,11 +1483,13 @@ def test_panel_indicators_follow_basis_order_and_roles():
         {"name": "成交额缩量比", "detail": "0.84（需≤1）"},
     ]}
     items = _panel_indicators_from_basis(basis)
-    assert [x["name"] for x in items] == ["自身PE分位", "近1年价格区间", "回撤加码", "自身PB分位", "成交额缩量比"]
+    assert [x["name"] for x in items] == [
+        "自身PE分位(日频)", "近1年价格区间", "回撤加码", "自身PB分位(周频)", "成交额缩量比",
+    ]
     assert [x["role"] for x in items] == ["gate", "gate", "info", "gate", "gate"]
     pe, yr, addon, pb, vol = items
     assert pe == {
-        "id": "pe_pct_self", "name": "自身PE分位", "role": "gate", "kind": "compare",
+        "id": "pe_pct_self", "name": "自身PE分位(日频)", "role": "gate", "kind": "compare",
         "op": "≤", "threshold": 32.0, "unit": "%", "hint": "需≤32%",
         "detail": "5.8%（需≤32%）", "tip": pe["tip"],
     }
@@ -1456,31 +1501,30 @@ def test_panel_indicators_follow_basis_order_and_roles():
 
 
 @pytest.mark.parametrize("name,detail,kind,threshold,op,unit", [
-    ("股债利差分位", "17.3%（需≥30%）", "compare", 30.0, "≥", "%"),
-    ("PE分位", "96.2%（需≤80%）", "compare", 80.0, "≤", "%"),
-    ("PB分位", "90.1%（需≤60%）", "compare", 60.0, "≤", "%"),
+    ("股债利差分位(日频)", "17.3%（需≥30%）", "compare", 30.0, "≥", "%"),
+    ("PE分位(日频)", "96.2%（需≤80%）", "compare", 80.0, "≤", "%"),
+    ("PB分位(日频)", "90.1%（需≤60%）", "compare", 60.0, "≤", "%"),
     ("近252日回撤", "2.0%（需≥10%）", "compare", 10.0, "≥", "%"),
     ("近120日低点涨幅",
      "收盘 1,234.62（近120日低1,151.28，买入需≤1,427.59，=低点×1.24，较该低点涨幅≤24%）",
      "low_pct", 24.0, "≤", "%"),
     ("PE分位(周频)", "14.3（需≤60）", "compare", 60.0, "≤", ""),
     ("PB分位(周频)", "90.5（需≤15）", "compare", 15.0, "≤", ""),
-    ("绝对PE", "30.72倍（需≤44倍）", "compare", 44.0, "≤", "倍"),
-    ("自身PE分位", "5.8%（需≤32%）", "compare", 32.0, "≤", "%"),
+    ("绝对PE(日频)", "30.72倍（需≤44倍）", "compare", 44.0, "≤", "倍"),
+    ("自身PE分位(日频)", "5.8%（需≤32%）", "compare", 32.0, "≤", "%"),
     ("近1年价格区间",
      "收盘 4,338.95（区间 4,338.95–7,056.28，买入需≤5,833.48，=区间低+55%×区间跨度）",
      "range_pct", 55.0, "≤", "%"),
-    ("自身PB分位", "14.8%（需≤20%）", "compare", 20.0, "≤", "%"),
-    ("绝对PE", "24.0倍（需≤40倍）", "compare", 40.0, "≤", "倍"),
-    ("绝对PB", "1.87倍（需≤2倍）", "compare", 2.0, "≤", "倍"),
+    ("自身PB分位(周频)", "14.8%（需≤20%）", "compare", 20.0, "≤", "%"),
+    ("绝对PE(日频)", "24.0倍（需≤40倍）", "compare", 40.0, "≤", "倍"),
+    ("绝对PB(周频)", "1.87倍（需≤2倍）", "compare", 2.0, "≤", "倍"),
     ("成交额缩量比", "0.84（需≤1）", "compare", 1.0, "≤", ""),
     ("近30日低点涨幅",
      "收盘 2,189.33（近30日低2183.58，买入需≤2,576.63，=低点×1.18，较该低点涨幅≤18%）",
      "low_pct", 18.0, "≤", "%"),
-    ("PB分位(周频)", "19.0（需≤28）", "compare", 28.0, "≤", ""),
+    ("PB分位(周频)", "19.0（需≤20）", "compare", 20.0, "≤", ""),
     ("趋势熔断", "10.3%（需≥5%）", "compare", 5.0, "≥", "%"),
     ("趋势熔断", "4.96%（需≥5%）", "compare", 5.0, "≥", "%"),
-    ("较前低涨幅≤10%豁免", "较前低 +5.28%（需≤10%，豁免全部买入条件）", "compare", 10.0, "≤", "%"),
 ])
 def test_panel_indicators_all_real_core_formats_are_gates(name, detail, kind, threshold, op, unit):
     """当前 7 指数 basis 的 18 条 core 行全部可调，不降级。"""
@@ -1502,27 +1546,42 @@ def test_panel_indicators_info_sell_degrade_and_bad_input(capsys):
         {"name": "买入上限", "detail": "29,663.46（收盘≤此价方可定投）"},
         {"name": "移动止盈", "detail": "卖出侧指标不应出现在买入面板"},
         {"name": "某未知新指标", "detail": "未知读数"},
-        {"name": "绝对PE", "detail": "暂不可用"},
+        {"name": "绝对PE(日频)", "detail": "暂不可用"},
         None,
         {"name": ""},
     ]})
-    assert [x["name"] for x in items] == ["买入上限", "某未知新指标", "绝对PE"]
+    assert [x["name"] for x in items] == ["买入上限", "某未知新指标", "绝对PE(日频)"]
     assert all(x["role"] == "info" for x in items)
     assert items[0]["id"] == "buy_ceil" and items[0]["detail"].startswith("29,663.46")
     assert items[1]["id"] is None and items[1]["detail"] == "未知读数"
     assert items[2].get("degraded") is True and items[2]["detail"] == "暂不可用"
     captured = capsys.readouterr()
-    assert "指标清单降级为只读：绝对PE" in (captured.out + captured.err)
+    assert "指标清单降级为只读：绝对PE(日频)" in (captured.out + captured.err)
     assert _panel_indicators_from_basis(None) == []
     assert _panel_indicators_from_basis({}) == []
     assert _panel_indicators_from_basis({"conditions": "bad"}) == []
+
+
+def test_panel_indicators_chain_low_exempt_gate():
+    from backtest_html import _panel_indicators_from_basis
+
+    items = _panel_indicators_from_basis({
+        "conditions": [
+            {"name": "买入链内低点涨幅", "detail": "5.0%（需≤10%）", "tip": "链内说明"},
+        ],
+    })
+    assert len(items) == 1
+    assert items[0]["id"] == "chain_low_exempt"
+    assert items[0]["role"] == "gate"
+    assert items[0]["kind"] == "chain_exempt"
+    assert items[0]["threshold"] == 10.0
 
 
 def test_build_inline_payload_attaches_panel_indicators(monkeypatch):
     import export_advice_sqlite as eas
 
     basis = {
-        "399330": {"conditions": [
+        "399330": {"code": "H30269", "conditions": [
             {"name": "自身PE分位", "detail": "5.8%（需≤32%）"},
             {"name": "回撤加码", "detail": "当前回撤 38.5%；>20%起每多跌10%加1倍（严格大于）；当前 3倍"},
         ]},
@@ -1531,7 +1590,9 @@ def test_build_inline_payload_attaches_panel_indicators(monkeypatch):
     monkeypatch.setattr(eas, "_build_payload", lambda sections=None: (basis, {"demo": True}))
     payload = eas.build_inline_payload()
     assert payload["config"] == {"demo": True}
-    assert [x["name"] for x in payload["basis"]["399330"]["panelIndicators"]] == ["自身PE分位", "回撤加码"]
+    assert [x["name"] for x in payload["basis"]["399330"]["panelIndicators"]] == [
+        "自身PE分位(日频)", "回撤加码",
+    ]
     assert [x["role"] for x in payload["basis"]["399330"]["panelIndicators"]] == ["gate", "info"]
     assert payload["basis"]["BROKEN"] is None
 

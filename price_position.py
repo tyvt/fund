@@ -119,7 +119,10 @@ def since_buy_low_pct(close, low_since_buy):
 
 
 class SinceBuyLowTracker:
-    """维护「截至当日的累计最低收盘」（即上次新低），买入不重置。"""
+    """维护「截至当日的累计最低收盘」（即上次新低），买入不重置。
+
+    回测买入链请用 :class:`PostBuyLowTracker`。
+    """
 
     def __init__(self, close_col="close"):
         self.close_col = close_col
@@ -142,24 +145,138 @@ class SinceBuyLowTracker:
         return row
 
 def attach_since_buy_low_column(
-    panel, buy_fn=None, *, index_code=None, close_col="close", price_col="close"
+    panel,
+    buy_fn=None,
+    *,
+    index_code=None,
+    close_col="close",
+    price_col="close",
+    sell_fn=None,
 ):
-    """给面板附加 pct_above_low_since_buy 列：收盘相对截至当日累计最低收盘的涨幅。
+    """给面板附加 pct_above_low_since_buy 列。
 
-    锚点为上次新低，仅在创新低时下移，买入不重置；buy_fn/index_code 保留兼容参数，
-    不参与锚点计算。
+    提供 ``buy_fn`` 时按日回放买入链：每次买入开启/延续链，链内维护最低价；
+    ``sell_fn`` 返回真时结束链；链内相对新低涨幅达到
+    ``BUY_LOW_DROP_EXEMPT_MAX_PCT``（默认 10%）当日也结束豁免段（直至下次按全门买入
+    再开链）。无 ``buy_fn`` 时退化为全样本 ``cummin``（红利等场景）。
     """
     if panel is None or panel.empty or close_col not in panel.columns:
         return panel
     out = panel.copy()
     close = pd.to_numeric(out[close_col], errors="coerce")
+    if buy_fn is not None:
+        from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
+
+        tracker = PostBuyLowTracker(close_col=close_col)
+        pct_col = []
+        for _, row in out.iterrows():
+            if sell_fn is not None:
+                try:
+                    if sell_fn(row):
+                        tracker.clear_chain()
+                except Exception:
+                    pass
+            try:
+                if buy_fn(row):
+                    tracker.on_buy(row)
+            except Exception:
+                pass
+            row_out = tracker.decorate(row)
+            pct = row_out.get(SINCE_BUY_LOW_PCT_FIELD)
+            if pct is not None and not pd.isna(pct):
+                try:
+                    if float(pct) >= float(BUY_LOW_DROP_EXEMPT_MAX_PCT) - 1e-9:
+                        tracker.clear_chain()
+                        pct = None
+                except (TypeError, ValueError):
+                    pass
+            pct_col.append(pct)
+        out[SINCE_BUY_LOW_PCT_FIELD] = pct_col
+        return out
     low = close.cummin()
     out[SINCE_BUY_LOW_PCT_FIELD] = (close / low - 1.0).where(low > 0)
     return out
 
 
+class PostBuyLowTracker:
+    """买入链内：记录自链起（含买入日）的最低收盘；未在链上时豁免读数为 NaN。"""
+
+    def __init__(self, close_col="close"):
+        self.close_col = close_col
+        self._chain_active = False
+        self._low = None
+
+    def clear_chain(self):
+        self._chain_active = False
+        self._low = None
+
+    def on_buy(self, row):
+        close = _positive_float(row.get(self.close_col) if hasattr(row, "get") else None)
+        if close is None:
+            return
+        if not self._chain_active:
+            self._chain_active = True
+            self._low = close
+        else:
+            self._low = min(self._low, close)
+
+    def decorate(self, row):
+        close = _positive_float(row.get(self.close_col) if hasattr(row, "get") else None)
+        if not self._chain_active or close is None or self._low is None:
+            pct = None
+        else:
+            self._low = min(self._low, close)
+            pct = since_buy_low_pct(close, self._low)
+        if isinstance(row, dict):
+            return {**row, SINCE_BUY_LOW_PCT_FIELD: pct}
+        out = row.copy()
+        out[SINCE_BUY_LOW_PCT_FIELD] = pct
+        return out
+
+
+def chain_exempt_index_codes() -> frozenset:
+    """允许「买入链内新低≤10%」全门槛豁免的指数代码集合（A 股宽基 + 创业板）。"""
+    from config.indices import CN_BROAD_INDICES, CYB_INDEX
+
+    allowed = {str(item["code"]) for item in CN_BROAD_INDICES}
+    allowed.add(str(CYB_INDEX["code"]))
+    return frozenset(allowed)
+
+
+def valuation_post_buy_low_exempt_eligible(index_code) -> bool:
+    """仅 A 股宽基/创业板可对估值门做「买入后新低≤10%」豁免；红利/美股返回 False。
+
+    空 code 兼容合成快照调用；有 code 时按 config/indices.py 白名单判定。
+    """
+    if not index_code:
+        return True
+    return str(index_code) in chain_exempt_index_codes()
+
+
+def post_buy_low_valuation_exempt_active(snapshot, *, index_code=None) -> bool:
+    """链上且相对链内新低涨幅 ≤ BUY_LOW_DROP_EXEMPT_MAX_PCT。"""
+    return chain_buy_exempt_unconstrained_active(snapshot, index_code=index_code)
+
+
+def chain_buy_exempt_unconstrained_active(snapshot, *, index_code=None) -> bool:
+    """买入链上且距链内新低涨幅 < BUY_LOW_DROP_EXEMPT_MAX_PCT（默认 10%）：连续买入不受其它买门约束。"""
+    code = index_code
+    if code is None and isinstance(snapshot, dict):
+        code = snapshot.get("code")
+    if not valuation_post_buy_low_exempt_eligible(code):
+        return False
+    return near_low_ma200_waive(exempt_pct_post_buy_chain(snapshot), threshold_pct=None)
+
+
+def exempt_pct_post_buy_chain(snapshot):
+    """仅读取买入链内新低涨幅；无链时返回 None（不回退滚动低点）。"""
+    if not isinstance(snapshot, dict):
+        return None
+    return _finite_float(snapshot.get(SINCE_BUY_LOW_PCT_FIELD))
+
+
 def exempt_pct_above_low(snapshot):
-    """豁免判定读数：优先「截至当日累计最低收盘（上次新低）」，缺失回退滚动 N 日低点。"""
+    """豁免判定读数：优先链内新低涨幅 ``pct_above_low_since_buy``，缺失回退 ``pct_above_low``。"""
     if not isinstance(snapshot, dict):
         return None
     since = _finite_float(snapshot.get(SINCE_BUY_LOW_PCT_FIELD))
@@ -168,6 +285,37 @@ def exempt_pct_above_low(snapshot):
         if since is not None
         else _finite_float(snapshot.get("pct_above_low"))
     )
+
+
+def near_low_ma200_waive_limit(threshold_pct=None):
+    """前置买入门均已满足时，较前低涨幅 ≤ 该上限可豁免 MA200 斜率硬门（默认配置 +10%）。"""
+    from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
+
+    return BUY_LOW_DROP_EXEMPT_MAX_PCT if threshold_pct is None else float(threshold_pct)
+
+
+def near_low_ma200_waive(pct_reading, threshold_pct=None):
+    """读数 ≤ 阈值时允许豁免 MA200；缺失/NaN 不豁免。"""
+    limit = near_low_ma200_waive_limit(threshold_pct)
+    try:
+        if pct_reading is None or pd.isna(pct_reading):
+            return False
+        return float(pct_reading) <= limit + 1e-9
+    except (TypeError, ValueError):
+        return False
+
+
+def near_low_ma200_waive_mask(series, threshold_pct=None):
+    limit = near_low_ma200_waive_limit(threshold_pct)
+    s = pd.to_numeric(series, errors="coerce")
+    return s.notna() & (s <= limit + 1e-9)
+
+
+def ma200_slope_ok_with_near_low_waive(ma_slope_pct, snapshot, threshold_pct=None):
+    """MA200 硬门；当前低涨幅读数满足 near_low 阈值时豁免（须由调用方保证前置门已通过）。"""
+    if ma200_slope_ok(ma_slope_pct):
+        return True
+    return near_low_ma200_waive(exempt_pct_above_low(snapshot), threshold_pct)
 
 
 def attach_pct_below_high(panel, lookback_days=252, close_col="close"):
@@ -310,6 +458,25 @@ def ma200_slope_ok(slope_pct, max_slope_pct=None):
         return False
 
 
+def ma200_slope_missing(slope_pct):
+    """MA200 斜率或均线未就绪（None/NaN）。"""
+    if slope_pct is None:
+        return True
+    try:
+        return bool(pd.isna(slope_pct))
+    except (TypeError, ValueError):
+        return True
+
+
+def ma200_buy_block_summary(slope_pct, max_slope_pct=None):
+    """买入被 MA200 硬门拒绝时的摘要文案。"""
+    if ma200_slope_missing(slope_pct):
+        return "MA200数据不足，禁止买入"
+    if ma200_slope_ok(slope_pct, max_slope_pct):
+        return ""
+    return "MA200斜率向上，禁止买入"
+
+
 def ma200_slope_mask(series, max_slope_pct=None):
     """向量化 MA200 斜率硬门；缺失/NaN 一律 fail-closed 禁买。"""
     limit = ma200_slope_limit(max_slope_pct)
@@ -317,14 +484,20 @@ def ma200_slope_mask(series, max_slope_pct=None):
     return s.notna() & (s <= limit)
 
 
-def make_ma200_slope_criterion(slope_pct, max_slope_pct=None, *, display_only=True):
+def make_ma200_slope_criterion(
+    slope_pct, max_slope_pct=None, *, display_only=True, passed_override=None
+):
     """生成 MA200 斜率硬门展示行（默认仅展示，不参与评分）。"""
     from config import BUY_TREND_SLOPE_LOOKBACK_DAYS
 
     limit = ma200_slope_limit(max_slope_pct)
-    ok = ma200_slope_ok(slope_pct, limit)
+    ok = (
+        bool(passed_override)
+        if passed_override is not None
+        else ma200_slope_ok(slope_pct, limit)
+    )
     if slope_pct is None or pd.isna(slope_pct):
-        detail = f"—（需≤{_format_pct_threshold(limit)}）"
+        detail = f"MA200/斜率数据不足（需≤{_format_pct_threshold(limit)}）"
     else:
         try:
             detail = (
@@ -333,62 +506,14 @@ def make_ma200_slope_criterion(slope_pct, max_slope_pct=None, *, display_only=Tr
             )
         except (TypeError, ValueError):
             detail = f"—（需≤{_format_pct_threshold(limit)}）"
+    block_msg = ma200_buy_block_summary(slope_pct, limit) or "MA200斜率向上，禁止买入"
     return make_criterion(
         None,
         ok,
         detail,
-        "MA200斜率向上，禁止买入",
+        block_msg,
         applicable=True,
         indicator_id="ma200_slope",
-        display_only=display_only,
-    )
-
-
-def buy_low_drop_exempt_limit(threshold_pct=None):
-    """较前低涨幅豁免上限（默认取全局配置 +0.10）。"""
-    from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
-
-    return BUY_LOW_DROP_EXEMPT_MAX_PCT if threshold_pct is None else float(threshold_pct)
-
-
-def buy_low_drop_exempt(pct_above_low, threshold_pct=None):
-    """较前低涨幅 <= 阈值（默认 +10%）时豁免全部买入条件；缺失/NaN/非数值不豁免。"""
-    limit = buy_low_drop_exempt_limit(threshold_pct)
-    try:
-        if pct_above_low is None or pd.isna(pct_above_low):
-            return False
-        return float(pct_above_low) <= limit + 1e-9
-    except (TypeError, ValueError):
-        return False
-
-
-def buy_low_drop_exempt_mask(series, threshold_pct=None):
-    """向量化较前低涨幅豁免；缺失/NaN 一律不豁免。"""
-    limit = buy_low_drop_exempt_limit(threshold_pct)
-    s = pd.to_numeric(series, errors="coerce")
-    return s.notna() & (s <= limit + 1e-9)
-
-
-def make_low_drop_exempt_criterion(pct_above_low, threshold_pct=None, *, display_only=True):
-    """生成较前低涨幅豁免展示行（display_only，不参与评分）。"""
-    limit = buy_low_drop_exempt_limit(threshold_pct)
-    exempt = buy_low_drop_exempt(pct_above_low, limit)
-    try:
-        detail = (
-            f"较上次新低 {float(pct_above_low) * 100:+.2f}%"
-            if pct_above_low is not None and not pd.isna(pct_above_low)
-            else "较上次新低 —"
-        )
-    except (TypeError, ValueError):
-        detail = "较上次新低 —"
-    detail += f"（需≤{_format_pct_threshold(limit)}，豁免全部买入条件）"
-    return make_criterion(
-        None,
-        exempt,
-        detail,
-        "较前低涨幅超过豁免上限",
-        applicable=True,
-        indicator_id="low_drop_exempt",
         display_only=display_only,
     )
 
@@ -608,6 +733,31 @@ def make_price_position_criterion(
         applicable=pct_above_low is not None and not pd.isna(pct_above_low),
         indicator_id="above_low",
         lookback_days=lookback_days,
+    )
+
+
+def make_chain_low_exempt_criterion(snapshot, *, index_code=None, threshold_pct=None):
+    """买入链内相对新低涨幅展示门（display_only；链内短路逻辑见 chain_buy_exempt_unconstrained_active）。"""
+    code = index_code
+    if code is None and isinstance(snapshot, dict):
+        code = snapshot.get("code")
+    if not valuation_post_buy_low_exempt_eligible(code):
+        return None
+    limit = near_low_ma200_waive_limit(threshold_pct)
+    pct = exempt_pct_post_buy_chain(snapshot)
+    on_chain = pct is not None
+    passed = on_chain and near_low_ma200_waive(pct, threshold_pct)
+    if on_chain:
+        detail = f"{pct * 100:.1f}%（需≤{_format_pct_threshold(limit)}）"
+    else:
+        detail = f"—（需≤{_format_pct_threshold(limit)}；未在买入链）"
+    return make_criterion(
+        None,
+        passed,
+        detail,
+        applicable=True,
+        display_only=True,
+        indicator_id="chain_low_exempt",
     )
 
 

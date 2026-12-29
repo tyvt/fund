@@ -17,14 +17,14 @@ function metricRow(name, passed, detail, metric) {
 function sampleSeries() {
   const rows = [
     [
-      metricRow('PE分位', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }),
+      metricRow('PE分位(日频)', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }),
       metricRow('回撤加码', false, '当前 0 倍'),
     ],
     [
-      metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
+      metricRow('PE分位(日频)', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
     ],
     [
-      metricRow('PE分位', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }),
+      metricRow('PE分位(日频)', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }),
       metricRow('卖出判据', false, '触发：PE>90%，本卖点走路径A'),
     ],
   ];
@@ -45,9 +45,27 @@ test('默认参数零失配', () => {
   assert.equal(E.baselineMismatch(sampleSeries()), 0);
 });
 
+test('display_only 硬门与 buy_meta 默认零失配', () => {
+  const rowPb = metricRow('自身PB分位(日频)', true, '9%（需≤10%）', { k: 'compare', v: 9, t: 10, o: '≤', u: '%' });
+  rowPb.hard_gate = true;
+  const rowPe = metricRow('PE分位(日频)', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' });
+  const s = {
+    dates: ['2024-06-01'],
+    closes: [100],
+    buys: [true],
+    sells: [false],
+    cond_by_date: { '2024-06-01': [rowPe, rowPb] },
+    buy_meta_by_date: { '2024-06-01': { is_buy: true, score: 4, total: 5 } },
+  };
+  assert.equal(E.baselineMismatch(s), 0);
+  const r = E.recomputeBuys(s, {});
+  assert.equal(r.mismatch, false);
+  assert.deepEqual(r.buys, [true]);
+});
+
 test('关闭开关视为该门通过，产生新增买点', () => {
   const s = sampleSeries();
-  const r = E.recomputeBuys(s, { 'PE分位': { enabled: false } });
+  const r = E.recomputeBuys(s, { 'PE分位(日频)': { enabled: false } });
   assert.deepEqual(r.buys, [true, true, true]);
   assert.deepEqual(r.added.map((p) => p[0]), ['2024-01-03']);
   assert.deepEqual(r.removed, []);
@@ -56,7 +74,7 @@ test('关闭开关视为该门通过，产生新增买点', () => {
 
 test('收紧阈值产生减少买点，且基线不被修改', () => {
   const s = sampleSeries();
-  const r = E.recomputeBuys(s, { 'PE分位': { enabled: true, threshold: 10 } });
+  const r = E.recomputeBuys(s, { 'PE分位(日频)': { enabled: true, threshold: 10 } });
   assert.deepEqual(r.buys, [false, false, false]);
   assert.deepEqual(r.removed.map((p) => p[0]), ['2024-01-02', '2024-01-04']);
   assert.deepEqual(s.buys, [true, false, true]);
@@ -88,32 +106,32 @@ test('三类派生指标与缺失读数', () => {
 test('collectIndicatorDefs 跳过信息行与卖出判据行', () => {
   const s = sampleSeries();
   const defs = E.collectIndicatorDefs(s);
-  assert.deepEqual(Object.keys(defs), ['PE分位']);
-  assert.equal(defs['PE分位'].threshold, 80);
-  assert.equal(defs['PE分位'].unit, '%');
+  assert.deepEqual(Object.keys(defs), ['PE分位(日频)']);
+  assert.equal(defs['PE分位(日频)'].threshold, 80);
+  assert.equal(defs['PE分位(日频)'].unit, '%');
 });
 
 test('collectIndicatorDefs 优先显式当日清单：保序并保留只读项', () => {
   const s = sampleSeries();
   s.indicators = [
     {
-      name: '自身PE分位', role: 'gate', threshold: 32, op: '≤', unit: '%',
+      name: '自身PE分位(日频)', role: 'gate', threshold: 32, op: '≤', unit: '%',
       kind: 'compare', hint: '需≤32%', detail: '5.8%（需≤32%）', tip: 'pe tip',
     },
     { name: '回撤加码', role: 'info', detail: '当前回撤 38.5%；规则；当前 3倍', tip: 'addon tip' },
-    { name: '绝对PE', role: 'info', detail: '暂不可用', degraded: true },
-    { name: '自身PB分位', role: 'gate', threshold: 20, op: '≤', unit: '%', hint: '需≤20%' },
+    { name: '绝对PE(日频)', role: 'info', detail: '暂不可用', degraded: true },
+    { name: '自身PB分位(周频)', role: 'gate', threshold: 20, op: '≤', unit: '%', hint: '需≤20%' },
   ];
   const defs = E.collectIndicatorDefs(s);
-  assert.deepEqual(Object.keys(defs), ['自身PE分位', '回撤加码', '绝对PE', '自身PB分位']);
-  assert.deepEqual(defs['自身PE分位'], {
+  assert.deepEqual(Object.keys(defs), ['自身PE分位(日频)', '回撤加码', '绝对PE(日频)', '自身PB分位(周频)']);
+  assert.deepEqual(defs['自身PE分位(日频)'], {
     threshold: 32, op: '≤', unit: '%', kind: 'compare', hint: '需≤32%', role: 'gate',
     detail: '5.8%（需≤32%）', tip: 'pe tip', degraded: false,
   });
   assert.equal(defs['回撤加码'].role, 'info');
   assert.equal(defs['回撤加码'].threshold, null);
   assert.equal(defs['回撤加码'].detail, '当前回撤 38.5%；规则；当前 3倍');
-  assert.equal(defs['绝对PE'].degraded, true);
+  assert.equal(defs['绝对PE(日频)'].degraded, true);
 });
 
 test('collectIndicatorDefs 显式空清单不回退历史并集', () => {
@@ -248,44 +266,93 @@ test('SelfChart.setOption 保留增减买点标记与多指数曲线', () => {
   assert.equal(ctx._stack.length, 0); // 标记和旋转标签的 Canvas 状态均已恢复
 });
 
-test('较前低涨幅豁免行参与默认零失配，并随阈值联动重算', () => {
-  const exemptRow = (passed, v) => ({
-    name: '较前低涨幅≤10%豁免', exempt: true, passed,
-    detail: `较前低 +${v}%（需≤10%，豁免全部买入条件）`,
-    metric: { k: 'compare', v, t: 10, o: '≤', u: '%' },
+test('链内低点涨幅 override 短路买点', () => {
+  const chainRow = metricRow('买入链内低点涨幅', true, '5%（需≤10%）', {
+    k: 'chain_exempt', v: 5, t: 10, o: '≤', u: '%',
+  });
+  const peFail = metricRow('PE分位(日频)', false, '90%（需≤80%）', {
+    k: 'compare', v: 90, t: 80, o: '≤', u: '%',
   });
   const s = {
-    dates: ['2024-01-02', '2024-01-03', '2024-01-04'],
-    closes: [100, 98, 95],
-    buys: [true, false, false],
-    sells: [false, false, false],
+    dates: ['2024-06-01', '2024-06-02'],
+    closes: [100, 105],
+    buys: [true, false],
+    sells: [false, false],
     cond_by_date: {
-      '2024-01-02': [
-        metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
-        exemptRow(true, 5.28),
-      ],
-      '2024-01-03': [
-        metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
-        exemptRow(false, 15.0),
-      ],
-      '2024-01-04': [
-        metricRow('PE分位', false, '90%（需≤80%）', { k: 'compare', v: 90, t: 80, o: '≤', u: '%' }),
-      ],
+      '2024-06-01': [metricRow('PE分位', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' }), chainRow],
+      '2024-06-02': [peFail, chainRow],
     },
+    since_buy_pct_by_date: { '2024-06-01': 0, '2024-06-02': 0.05 },
   };
-  assert.equal(E.baselineMismatch(s), 0);
-  const def = E.recomputeBuys(s, {});
-  assert.deepEqual(def.buys, [true, false, false]);
-  assert.equal(def.mismatch, false);
-  assert.deepEqual(def.removed, []);
-  assert.deepEqual(def.added, []);
-  const tight = E.recomputeBuys(s, { '较前低涨幅≤10%豁免': { enabled: true, threshold: 2 } });
-  assert.deepEqual(tight.buys, [false, false, false]);
-  assert.deepEqual(tight.removed.map((p) => p[0]), ['2024-01-02']);
-  const loose = E.recomputeBuys(s, { '较前低涨幅≤10%豁免': { enabled: true, threshold: 20 } });
-  assert.deepEqual(loose.buys, [true, true, false]);
-  const disabled = E.recomputeBuys(s, { '较前低涨幅≤10%豁免': { enabled: false } });
-  assert.deepEqual(disabled.buys, [false, false, false]);
-  s.sells[0] = true;
-  assert.deepEqual(E.recomputeBuys(s, {}).buys, [false, false, false]);
+  const r = E.recomputeBuys(s, { '买入链内低点涨幅': { enabled: true, threshold: 10 } });
+  assert.deepEqual(r.buys, [true, true]);
+});
+
+test('放宽链内涨幅上限后重放链并新增买点', () => {
+  const peOk = metricRow('PE分位', true, '20%（需≤80%）', {
+    k: 'compare', v: 20, t: 80, o: '≤', u: '%',
+  });
+  const peFail = metricRow('PE分位', false, '90%（需≤80%）', {
+    k: 'compare', v: 90, t: 80, o: '≤', u: '%',
+  });
+  const chainRow = metricRow('买入链内低点涨幅', false, '12%（需≤10%）', {
+    k: 'chain_exempt', v: 12, t: 10, o: '≤', u: '%',
+  });
+  const s = {
+    dates: ['2024-06-01', '2024-06-02'],
+    closes: [100, 112],
+    buys: [true, false],
+    sells: [false, false],
+    cond_by_date: {
+      '2024-06-01': [peOk, chainRow],
+      '2024-06-02': [peFail, chainRow],
+    },
+    since_buy_pct_by_date: { '2024-06-01': 0, '2024-06-02': null },
+  };
+  const strict = E.recomputeBuys(s, {});
+  assert.deepEqual(strict.buys, [true, false]);
+  const loose = E.recomputeBuys(s, { '买入链内低点涨幅': { enabled: true, threshold: 15 } });
+  assert.deepEqual(loose.buys, [true, true]);
+});
+
+test('链豁免仅适用于配置白名单内的 A 股宽基/创业板，红利/美股不走链短路', () => {
+  globalThis.__ADVICE_INLINE__ = {
+    config: { chain_exempt_codes: ['000688', '000852', '399006', '399330'] },
+  };
+  const peRow = (passed, v) => metricRow('PE分位(日频)', passed, v + '%（需≤80%）', {
+    k: 'compare', v, t: 80, o: '≤', u: '%',
+  });
+  const chainRow = metricRow('买入链内低点涨幅', false, '5%（需≤10%）', {
+    k: 'chain_exempt', v: 5, t: 10, o: '≤', u: '%',
+  });
+  const makeSeries = (code) => ({
+    code,
+    dates: ['2024-06-01', '2024-06-02'],
+    closes: [100, 105],
+    buys: [true, false],
+    sells: [false, false],
+    cond_by_date: {
+      '2024-06-01': [peRow(true, 20), chainRow],
+      '2024-06-02': [peRow(false, 90), chainRow],
+    },
+    since_buy_pct_by_date: { '2024-06-01': 0, '2024-06-02': 0.05 },
+  });
+  const ov = { '买入链内低点涨幅': { enabled: true, threshold: 10 } };
+  for (const code of ['H30269', 'NDX', 'SPX']) {
+    const s = makeSeries(code);
+    assert.equal(E.baselineMismatch(s), 0);
+    assert.deepEqual(E.recomputeBuys(s, ov).buys, [true, false], code + ' 不得短路');
+    assert.deepEqual(
+      E.recomputeBuys(s, { 'PE分位(日频)': { enabled: true, threshold: 95 } }).buys,
+      [true, true], code + ' 调整 PE 门应新增买点',
+    );
+  }
+  const eligible = makeSeries('399006');
+  assert.equal(E.baselineMismatch(eligible), 0);
+  assert.deepEqual(E.recomputeBuys(eligible, ov).buys, [true, true], 'A 股创业板保留链短路');
+
+  // 有 code 但配置缺失时拒绝链短路，绝不默认允许
+  delete globalThis.__ADVICE_INLINE__;
+  assert.deepEqual(E.recomputeBuys(makeSeries('000852'), ov).buys, [true, false]);
+  delete globalThis.__ADVICE_INLINE__;
 });

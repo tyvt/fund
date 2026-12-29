@@ -506,6 +506,30 @@ def _to_float(text):
         return None
 
 
+def _parse_reading_prefix(prefix: str):
+    """仅解析「需≤/≥」之前单一、无关系表达的读数，返回 (数值, 单位)。
+
+    标签中的窗口数（如「近60日MA斜率」）先剥离；含多个数值或关系符号时拒绝猜测，
+    返回 (None, "")，避免把「连续 3 个交易日≥90%（需≥3 日）」误读为读数。
+    """
+    import re
+
+    p = str(prefix or "").strip().rstrip("（([；;，, ").strip()
+    if re.search(r"[≤≥<>=需]", p):
+        return None, ""
+    p = re.sub(
+        r"(?:近|过去)?\s*" + _NUM_NC + r"\s*(?:个?交易日|日|周|月|年|根|期)",
+        "",
+        p,
+    )
+    if len(re.findall(r"[+-]?" + _NUM_NC, p)) != 1:
+        return None, ""
+    m = re.search(r"([+-]?" + _NUM_NC + r")\s*(%|倍)?\s*$", p)
+    if not m:
+        return None, ""
+    return _to_float(m.group(1)), (m.group(2) or "")
+
+
 def _parse_indicator_metric(name: str, detail: str) -> dict | None:
     """把逐日 cond_json 的 detail 解析为前端可调阈值结构（紧凑键名以控制 HTML 体积）。
 
@@ -521,18 +545,6 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
         return None
     if not re.search(r"需≤|需≥|买入需≤|收盘≤此价|需<|需>", detail):
         return None
-
-    # 较前低涨幅豁免行：v=较上次新低涨幅读数(%)，t=豁免上限(%)，JS 随阈值联动重算
-    if name == "较前低涨幅≤10%豁免":
-        m_ex = re.match(
-            r"(?:较前低|较上次新低)\s*([+-]?[0-9]+(?:\.[0-9]+)?)%\s*（需≤\s*([0-9.]+)\s*%",
-            detail,
-        )
-        if m_ex:
-            value = _to_float(m_ex.group(1))
-            th = _to_float(m_ex.group(2))
-            if value is not None and th is not None:
-                return {"k": "compare", "v": value, "t": th, "o": "≤", "u": "%", "l": None, "h": None, "c": None}
 
     close = None
     mc = re.search(r"收盘\s*" + _NUM, detail)
@@ -573,11 +585,24 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
 
     # 读数（需≤/≥阈值），如 17.3%（需≥30%）、90.7倍（需≤44倍）、3.78（需≤1.7，增速 16.6%）
     m_gate = re.search(r"需\s*(≤|≥|<|>)\s*" + _NUM + r"\s*(%|倍)?", detail)
+    if name == "买入链内低点涨幅" and m_gate:
+        value, _value_unit = _parse_reading_prefix(detail[:m_gate.start()])
+        th = _to_float(m_gate.group(2))
+        if th is not None:
+            return {
+                "k": "chain_exempt",
+                "v": value,
+                "t": th,
+                "o": "≤",
+                "u": "%",
+                "l": None,
+                "h": None,
+                "c": None,
+            }
     if not m_gate:
         return None
-    reading = re.match(r"\s*(" + _NUM_NC + r")\s*(%|倍)?", detail)
-    value = _to_float(reading.group(1)) if reading else None
-    unit = m_gate.group(3) or (reading.group(2) if reading else "") or ""
+    value, value_unit = _parse_reading_prefix(detail[:m_gate.start()])
+    unit = m_gate.group(3) or value_unit or ""
     th = _to_float(m_gate.group(2))
     if th is None:
         return None
@@ -684,6 +709,8 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "valuation_closes": [],
             "ma200": [],
             "cond_by_date": {},
+            "buy_meta_by_date": {},
+            "since_buy_pct_by_date": {},
         }
 
     import json
@@ -698,6 +725,8 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     buy_amounts = []
     valuation_closes = []
     cond_by_date = {}
+    buy_meta_by_date = {}
+    since_buy_pct_by_date = {}
     for _, row in table.iterrows():
         d = str(row["date"])
         dates.append(d)
@@ -705,25 +734,30 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             raw = row.get("cond_json")
             if raw:
                 try:
-                    cond_rows = json.loads(raw)
-                    if isinstance(cond_rows, list):
+                    from backtest_buy_signals import _unpack_cond_by_date_entry
+
+                    parsed = json.loads(raw)
+                    rows_part, buy_meta = _unpack_cond_by_date_entry(parsed)
+                    if isinstance(rows_part, list):
                         enriched = []
-                        for cr in cond_rows:
+                        for cr in rows_part:
                             if isinstance(cr, dict):
                                 cr = dict(cr)
-                                if cr.get("name") == "较前低涨幅≤10%豁免":
-                                    cr["exempt"] = True
                                 metric = _parse_indicator_metric(cr.get("name"), cr.get("detail"))
                                 if metric:
                                     cr["metric"] = metric
                             enriched.append(cr)
                         cond_by_date[d] = enriched
-                    else:
-                        cond_by_date[d] = cond_rows
+                        if buy_meta is not None:
+                            buy_meta_by_date[d] = buy_meta
                 except (TypeError, ValueError):
                     pass
         close_val = row.get("close")
         closes.append(float(close_val) if pd.notna(close_val) else None)
+        if has_cond or "pct_above_low_since_buy" in table.columns:
+            sb = row.get("pct_above_low_since_buy")
+            if sb is not None and pd.notna(sb):
+                since_buy_pct_by_date[d] = float(sb)
         if has_valuation:
             val = row.get("valuation_close")
             valuation_closes.append(float(val) if pd.notna(val) else None)
@@ -750,6 +784,8 @@ def _table_to_series(table: pd.DataFrame) -> dict:
         "valuation_closes": valuation_closes,
         "ma200": ma200,
         "cond_by_date": cond_by_date,
+        "buy_meta_by_date": buy_meta_by_date,
+        "since_buy_pct_by_date": since_buy_pct_by_date,
     }
 
 
@@ -1598,6 +1634,7 @@ def render_backtest_html(
         maxDrawdownPct: null, calmar: null, ulcerIndex: null,
         avgCost: null, avgCostDiscountPct: null,
         navMultiple: null, capitalUtilPct: null, maxFloatLoss: null,
+        buyAmountTotal: null, totalProfit: null,
         marginalReturn6m: null, marginalReturn12m: null, marginalValidCount: 0,
         drawdownDays: null, drawdownUnrecovered: false, drawdownDaysToEnd: 0,
       }};
@@ -1614,8 +1651,10 @@ def render_backtest_html(
       result.maxFloatLoss = maxFloatLoss;
 
       const tradingDays = navs.length;
+      if (totalBought > 0) result.buyAmountTotal = totalBought;
       if (lastClose != null && totalBought > 0) {{
         const terminal = cash + units * lastClose;
+        result.totalProfit = terminal - totalBought;
         result.returnPct = (terminal - totalBought) / totalBought * 100;
         if (tradingDays > 0) {{
           const mult = 1 + result.returnPct / 100;
@@ -1785,8 +1824,14 @@ def render_backtest_html(
         : (stats.drawdownDays != null ? stats.drawdownDays + '交易日' : '—');
       const maxLossVal = stats.maxFloatLoss != null && Number.isFinite(stats.maxFloatLoss)
         ? '-' + Math.round(stats.maxFloatLoss).toLocaleString('zh-CN') + ' 元' : '—';
+      const buyAmtVal = stats.buyAmountTotal != null && Number.isFinite(stats.buyAmountTotal)
+        ? Math.round(stats.buyAmountTotal).toLocaleString('zh-CN') + ' 元' : '—';
+      const profitVal = stats.totalProfit != null && Number.isFinite(stats.totalProfit)
+        ? formatSignedMoney(stats.totalProfit) : '—';
       const segs = [
         statMetricHtml('XIRR', formatPct(stats.xirrPct)),
+        statMetricHtml('买入金额', buyAmtVal),
+        statMetricHtml('总收益', profitVal),
         statMetricHtml('持仓成本均价', avgCostVal),
         statMetricHtml('持仓成本折价率', formatPct(stats.avgCostDiscountPct)),
         statMetricHtml('最大回撤', formatPct(stats.maxDrawdownPct)),
