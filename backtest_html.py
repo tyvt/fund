@@ -1334,6 +1334,11 @@ def render_backtest_html(
       }}
       // 买入门槛控制面板不展示「回撤加码」；建议条件卡与倍投逻辑不受影响。
       delete defs['回撤加码'];
+      // 两个美股的只读「买入上限」不进入本面板；趋势熔断联动、建议卡片与原始数据不受影响。
+      if ((code === 'NDX' || code === 'SPX')
+          && defs['买入上限'] && defs['买入上限'].role === 'info') {{
+        delete defs['买入上限'];
+      }}
       const ov = getOverrideMap(code);
       indicatorPanel.innerHTML = '<span class="ind-head">买入门槛控制 · '
         + escapeHtml(series.name || code) + '</span>';

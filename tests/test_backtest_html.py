@@ -1140,6 +1140,111 @@ def test_indicator_panel_excludes_addon_even_when_basis_includes_it():
     assert "c.name === '回撤加码'" in html
 
 
+def _run_indicator_panel_harness(tmp_path, html, inline_basis, codes):
+    """在 Node 中执行页面生成的 buildIndicatorControls，返回各指数实际渲染的控件。"""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    panel_start = html.index("function buildIndicatorControls()")
+    panel_end = html.index("function syncIndexCards()", panel_start)
+    fn_path = tmp_path / "panel_fn.js"
+    fn_path.write_text(html[panel_start:panel_end], encoding="utf-8")
+    payload_path = tmp_path / "panel_payload.json"
+    payload_path.write_text(
+        json.dumps({"basis": inline_basis, "codes": codes}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    harness = tmp_path / "panel_harness.cjs"
+    harness.write_text(
+        "var fs=require('fs');\n"
+        "var payload=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));\n"
+        "var Engine=require(process.argv[3]);\n"
+        "var window={__ADVICE_INLINE__:{basis:payload.basis},IndicatorEngine:Engine};\n"
+        "var IndicatorEngine=Engine;\n"
+        "function makeEl(){return {className:'',title:'',innerHTML:'',\n"
+        "  classList:{toggle:function(){}},addEventListener:function(){},\n"
+        "  appendChild:function(){},querySelector:function(){return {checked:false,value:'',\n"
+        "  addEventListener:function(){},classList:{toggle:function(){}},\n"
+        "  checkValidity:function(){return true;}};}};}\n"
+        "var children=[];\n"
+        "var indicatorPanel={_html:'',get innerHTML(){return this._html;},\n"
+        "  set innerHTML(v){this._html=v;},appendChild:function(c){children.push(c);}};\n"
+        "var ALL_DATA={}; payload.codes.forEach(function(c){ALL_DATA[c]={name:c};});\n"
+        "var indexSelect={value:payload.codes[0]};\n"
+        "var escapeHtml=function(s){return String(s);};\n"
+        "var getOverrideMap=function(){return {};};\n"
+        "var document={createElement:function(){return makeEl();}};\n"
+        "var render=function(){};\n"
+        "eval(fs.readFileSync(process.argv[4],'utf8'));\n"
+        "var out={};\n"
+        "payload.codes.forEach(function(code){\n"
+        "  indexSelect.value=code; children.length=0; indicatorPanel._html='';\n"
+        "  buildIndicatorControls();\n"
+        "  out[code]=children.map(function(c){\n"
+        "    var m=/class=\"ind-name\">([^<]*)</.exec(c.innerHTML);\n"
+        "    return {name:m?m[1]:'',cls:c.className};\n"
+        "  });\n"
+        "});\n"
+        "console.log(JSON.stringify(out));\n",
+        encoding="utf-8",
+    )
+    node_env = dict(os.environ)
+    node_env.pop("NODE_OPTIONS", None)
+    proc = subprocess.run(
+        [
+            "node", str(harness), str(payload_path),
+            str(root / "web" / "indicator_engine.js"), str(fn_path),
+        ],
+        capture_output=True, text=True, encoding="utf-8", check=True, env=node_env,
+    )
+    return json.loads(proc.stdout)
+
+
+def test_indicator_panel_hides_us_buy_ceiling_only(tmp_path):
+    """两个美股的买入门槛面板不渲染只读「买入上限」，趋势熔断、开关与其它指数保持不变。"""
+    us_panel = [
+        {"name": "趋势熔断", "role": "gate", "kind": "compare", "op": "≥",
+         "threshold": 5, "unit": "%", "hint": "需≥5%"},
+        {"name": "买入上限", "role": "info", "detail": "27,477.54（收盘≤此价方可定投）",
+         "tip": "由近252日高点与熔断阈值换算"},
+        {"name": "上次连续买入最高点", "role": "toggle", "kind": "chain_high",
+         "op": "<", "unit": "点", "hint": "低于上次连续买入最高点"},
+    ]
+    cn_panel = [
+        {"name": "近30日低点涨幅", "role": "gate", "kind": "low_pct", "op": "≤",
+         "threshold": 14, "unit": "%", "hint": "需≤14%"},
+        {"name": "买入上限", "role": "info", "detail": "对照项",
+         "tip": "仅用于验证隐藏范围不越过两个美股"},
+        {"name": "上次连续买入最高点", "role": "toggle", "kind": "chain_high",
+         "op": "<", "unit": "点", "hint": "低于上次连续买入最高点"},
+    ]
+    inline_basis = {
+        "NDX": {"panelIndicators": us_panel},
+        "SPX": {"panelIndicators": us_panel},
+        "399006": {"panelIndicators": cn_panel},
+    }
+    html = render_backtest_html(
+        title="测试",
+        daily_tables=[
+            {"code": code, "name": name,
+             "table": _daily_frame([100.0, 95.0, 90.0, 96.0, 110.0])}
+            for code, name in (
+                ("NDX", "纳斯达克100"),
+                ("SPX", "标普500"),
+                ("399006", "创业板指"),
+            )
+        ],
+        inline_by_code=inline_basis,
+    )
+    out = _run_indicator_panel_harness(
+        tmp_path, html, inline_basis, ["NDX", "SPX", "399006"]
+    )
+    for code in ("NDX", "SPX"):
+        assert [x["name"] for x in out[code]] == ["趋势熔断", "上次连续买入最高点"]
+        assert all(x["cls"].startswith("ind-item") for x in out[code])
+    assert [x["name"] for x in out["399006"]] == [
+        "近30日低点涨幅", "买入上限", "上次连续买入最高点",
+    ]
+
+
 def test_save_backtest_html_rebuilds_stale_advice_basis(monkeypatch, tmp_path):
     """旧建议区块 basis 与图表代码不一致时重建内联基准，避免切换指数卡片回退。"""
     import json as _json
