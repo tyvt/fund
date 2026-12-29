@@ -231,8 +231,9 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_max_above_low_pct=None,
         buy_max_year_range_pct=None,
         # 2026-12-28 用户要求：自身 PE 分位≤15%；PB 分位≤20%（由 15% 再放宽）
+        # 2026-12-29 用户要求：自身 PB 分位由 20% 收回 15%（与 PE 上限一致）
         buy_pe_percentile_max=15.0,
-        buy_pb_percentile_max=20.0,
+        buy_pb_percentile_max=15.0,
         # 消融：PE 主门下利差/近低利差放松冗余，不再参与判定
         buy_spread_percentile_min=0,
         buy_require_spread=False,
