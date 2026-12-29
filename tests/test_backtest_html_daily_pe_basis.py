@@ -19,19 +19,12 @@ def _block(basis):
     )
 
 
-def test_000688_only_weekly_pb_required_in_basis():
-    """000688 仅周频 PB 闸门启用时，basis 只需含 PB分位(周频) 与日频自身PE分位。"""
-    basis = {
-        "000688": {
-            "conditions": [
-                {"name": "自身PE分位"},
-                {"name": "PB分位(周频)"},
-            ]
-        }
-    }
+def test_000688_weekly_valuation_not_required_in_basis():
+    """000688 周频/日频估值分位闸均关闭时，basis 无需含 PE/PB 分位判据。"""
+    basis = {"000688": {"conditions": [{"name": "绝对PE"}]}}
     assert backtest_html._advice_block_is_fresh(_block(basis), {"000688"}) is True
-    basis["000688"]["conditions"] = [{"name": "自身PE分位"}]
-    assert backtest_html._advice_block_is_fresh(_block(basis), {"000688"}) is False
+    basis["000688"]["conditions"] = [{"name": "PB分位(周频)"}]
+    assert backtest_html._advice_block_is_fresh(_block(basis), {"000688"}) is True
 
 
 def test_399006_weekly_pb_gate_still_required():

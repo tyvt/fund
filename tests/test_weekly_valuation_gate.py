@@ -24,17 +24,20 @@ def test_weekly_gate_disabled_when_limit_non_positive():
     assert weekly_valuation_ok(_snap(99.0, 99.0), 0.0, 0.0) is True
 
 
-def test_weekly_gate_both_missing_treated_as_uncovered():
+def test_weekly_gate_both_missing_fails_closed():
     gate = weekly_valuation_gate(_snap(None, None), "weekly_pe_pct", 20.0, "PE分位(周频)")
-    assert gate["applicable"] is False
-    assert gate["passed"] is True
-    assert weekly_valuation_ok(_snap(None, None), 20.0, 10.0) is True
+    assert gate["applicable"] is True
+    assert gate["passed"] is False
+    assert "分位未算出" in gate["detail"]
+    assert "需≤" in gate["detail"]
+    assert weekly_valuation_ok(_snap(None, None), 20.0, 10.0) is False
 
 
 def test_weekly_gate_single_side_missing_fails_closed():
     gate = weekly_valuation_gate(_snap(5.0, None), "weekly_pb_pct", 10.0, "PB分位(周频)")
     assert gate["applicable"] is True
     assert gate["passed"] is False
+    assert "需≤" in gate["detail"]
     assert weekly_valuation_ok(_snap(5.0, None), 20.0, 10.0) is False
 
 
@@ -45,11 +48,11 @@ def test_weekly_gate_nan_and_threshold_boundary():
     assert weekly_valuation_ok(_snap(10.0, 10.1), 20.0, 10.0) is False
 
 
-def test_000688_daily_pe_and_weekly_pb_thresholds_scoped():
+def test_000688_valuation_percentile_gates_disabled():
     cfg_688 = get_cn_broad_signal_config("000688")
     assert cfg_688["buy_weekly_pe_pct_max"] == 0.0
-    assert cfg_688["buy_pe_percentile_max"] == 40.0
-    assert cfg_688["buy_weekly_pb_pct_max"] == 15.0
+    assert cfg_688["buy_pe_percentile_max"] == 0.0
+    assert cfg_688["buy_weekly_pb_pct_max"] == 0.0
     for code in ("399330",):
         cfg = get_cn_broad_signal_config(code)
         assert cfg["buy_weekly_pe_pct_max"] == 0.0

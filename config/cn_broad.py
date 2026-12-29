@@ -11,7 +11,7 @@ from config.price_position import (
 )
 
 # --- A 股宽基（各指数独立阈值，不回退 CN_BROAD_* 全局默认）---
-# 买入：股债利差分位 + 价格位置（多数指标 favorable）；卖出：仅移动止盈。
+# 买入：股债利差/自身 PE 等估值主闸 + 价格位置/MA 硬门槛 AND（无评分多数表决）；卖出：仅移动止盈。
 # 覆盖方式：CN_BROAD_{代码}_*
 _CN_BROAD_CFG_SUFFIX = {
     "buy_spread_percentile_min": "BUY_SPREAD_PERCENTILE_MIN",
@@ -110,8 +110,8 @@ def _cn_broad_index_defaults(**overrides):
         "buy_pb_abs_max": 0.0,
         "buy_volume_ratio_max": 0.0,
         "buy_volume_ma_days": 60,
-        "buy_min_applicable_criteria": 2,
-        "buy_min_pass_score_floor": 3,
+        "buy_min_applicable_criteria": 1,
+        "buy_min_pass_score_floor": 1,
         "percentile_window": 2520,
         "percentile_min_days": 120,
         "buy_max_above_low_pct": 0.07,
@@ -170,16 +170,12 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     "000688": _cn_broad_index_defaults(
         # 大盘 PE 分位闸门 37→33：2015 年以来回测买次 286→256（约 −10.5%，2026-12-24）；仅本指数覆盖
         # 2026-12-24 移除大盘PE分位，改蛋卷周频自身 PE/PB 分位双闸门；
-        # 2026-12-28 只保留有真实日频源的 PE 闸门：周频 PE 闸关闭，
-        # 改用中证 perf 日频 rolling_pe 派生的自身 PE 分位（pe_percentile）≤40；
-        # PB 上游无真实日频源，继续用蛋卷周频 PB≤15。
-        # 消融 output/ablation/daily_pe_gate.md（2015 起、官方买卖口径、涨跌缩放金额）：
-        # 日频 PE≤40 + 周频 PB≤15 → 买 448、卖 1、收益 +135.91%、XIRR 28.53%、
-        # 夏普 0.60、MDD -45.19%，与原周频 PE≤60 + 周频 PB≤15 基线完全一致（ΔXIRR 0.00pp）。
+        # 2026-12-29 用户要求：关闭自身 PE 分位（日频）与 PB 分位（周频）买入限制（实测对买点无影响）。
+        # 周频 PE 闸此前已关；绝对 PE≤30、距低点等其余硬门不变。
         percentile_min_days=250,
-        buy_pe_percentile_max=40.0,
+        buy_pe_percentile_max=0.0,
         buy_weekly_pe_pct_max=0.0,
-        buy_weekly_pb_pct_max=15.0,
+        buy_weekly_pb_pct_max=0.0,
         # 2026-12-25 指标库消融（output/ablation/indicator_library_ablation_non_us.md）：绝对 PE≤44 硬门，
         # 买次 420→370（-11.9%）、XIRR 26.58%→29.63%、MDD -60.1%→-45.2%。仅本指数覆盖。
         # 2026-12-26 绝对 PE 硬门 44→40；2026-12-28 按用户要求收紧至 ≤30 倍。
@@ -226,11 +222,12 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # （Δ+0.2616pp；近120日低点单闸影响 <0.3pp，0.48 放宽无绑定，yr≤0.35 存在收益断崖）
         # 2026-12-24 用户要求增买次且 |ΔXIRR|≤1pp：细网格消融后 PE≤32、近1年区间≤55%
         # → 买次 409→489、卖 2、收益 +61.62%、XIRR 10.01%（Δ+0.07pp）、夏普 0.041。
+        # 2026-12-28 用户要求移除近1年价格区间买入限制（与 000688/000852 一致，None 关闸）。
         buy_max_above_low_pct=None,
-        buy_max_year_range_pct=0.55,
-        buy_pe_percentile_max=32.0,
-        # 2026-12-28 用户要求：自身 PB 分位买入上限 20→10（仅展示硬门 display_only）
-        buy_pb_percentile_max=10.0,
+        buy_max_year_range_pct=None,
+        # 2026-12-28 用户要求：自身 PE 分位≤15%；PB 分位≤20%（由 15% 再放宽）
+        buy_pe_percentile_max=15.0,
+        buy_pb_percentile_max=20.0,
         # 消融：PE 主门下利差/近低利差放松冗余，不再参与判定
         buy_spread_percentile_min=0,
         buy_require_spread=False,
