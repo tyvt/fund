@@ -1413,9 +1413,7 @@ def test_parse_indicator_metric_variants():
         "k": "compare", "v": -0.13, "t": 0.0, "o": "≤", "u": "%", "l": None, "h": None, "c": None,
     }
     assert _parse_indicator_metric("MA200斜率", "近60日MA斜率 +0.05%（需≤0%）")["v"] == 0.05
-    assert _parse_indicator_metric("买入链内低点涨幅", "+3.2%（需≤10%）") == {
-        "k": "chain_exempt", "v": 3.2, "t": 10.0, "o": "≤", "u": "%", "l": None, "h": None, "c": None,
-    }
+    assert _parse_indicator_metric("买入链内低点涨幅", "+3.2%（需≤10%）")["k"] == "compare"
     assert _parse_indicator_metric("PE高位连续确认", "连续 3 个交易日≥90%（需≥3 日）") == {
         "k": "compare", "v": None, "t": 3.0, "o": "≥", "u": "", "l": None, "h": None, "c": None,
     }
@@ -1562,7 +1560,7 @@ def test_panel_indicators_info_sell_degrade_and_bad_input(capsys):
     assert _panel_indicators_from_basis({"conditions": "bad"}) == []
 
 
-def test_panel_indicators_chain_low_exempt_gate():
+def test_panel_indicators_no_chain_low_exempt_gate():
     from backtest_html import _panel_indicators_from_basis
 
     items = _panel_indicators_from_basis({
@@ -1571,10 +1569,8 @@ def test_panel_indicators_chain_low_exempt_gate():
         ],
     })
     assert len(items) == 1
-    assert items[0]["id"] == "chain_low_exempt"
-    assert items[0]["role"] == "gate"
-    assert items[0]["kind"] == "chain_exempt"
-    assert items[0]["threshold"] == 10.0
+    assert items[0]["id"] is None
+    assert items[0]["role"] == "info"
 
 
 def test_build_inline_payload_attaches_panel_indicators(monkeypatch):

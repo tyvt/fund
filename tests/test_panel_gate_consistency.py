@@ -3,7 +3,6 @@
 import json
 import pathlib
 import re
-import sys
 
 import pandas as pd
 import pytest
@@ -113,83 +112,24 @@ def test_threshold_fragment_strips_live_reading():
     assert _threshold_fragment("95.6%（需≤60%）") == "需≤60%"
 
 
-CHAIN_EXEMPT_FIXTURE = "tests/fixtures/chain_exempt_advice_consistency.json"
-
-
-def _chain_exempt_fixture_payload():
-    """按与生产同一链路重建悬停逐日条件与左上角 basis 条件。"""
-    import config
-    from backtest_html import build_advice_by_date
-    from export_advice_sqlite import _condition_payload
-    from price_position import make_chain_low_exempt_criterion
-
-    date = "2026-12-29"
-    pe = {
-        "name": "PE分位(日频)", "passed": True, "detail": "20.0%（需≤80%）",
-        "indicator_id": "pe_percentile",
-    }
-    specs = [
-        ("on_chain_pass", "399006", 2194.403, {"pct_above_low_since_buy": 0.002, "lookback_low_price": 2183.584}, 0.1),
-        ("on_chain_fail", "000688", 1151.28, {"pct_above_low_since_buy": 0.155, "lookback_low_price": 1100.0}, 0.1),
-        ("off_chain", "000852", 1151.28, {"lookback_low_price": 1100.0}, 0.1),
-        ("custom_threshold", "399330", 2194.403, {"pct_above_low_since_buy": 0.102, "lookback_low_price": 2183.584}, 0.105),
-    ]
-    cases = []
-    for label, code, close, extra, limit in specs:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", limit)
-            mp.setattr(sys.modules["config"], "BUY_LOW_DROP_EXEMPT_MAX_PCT", limit)
-            snap = {"code": code, "close": close, "low_lookback_days": 90, **extra}
-            chain = make_chain_low_exempt_criterion(snap, index_code=code)
-            conds = [pe, chain]
-            section = {"code": code, "snapshot": snap}
-            basis = {
-                "code": code, "name": code, "baseClose": close,
-                "conditions": [_condition_payload(section, c) for c in conds],
-                "buyConditions": [],
-            }
-            chart = {code: {
-                "dates": [date], "closes": [close], "buys": [False], "sells": [False],
-                "cond_by_date": {date: conds},
-            }}
-            hover = build_advice_by_date(chart, basis)[code][date]["conditions"]
-            cases.append({
-                "label": label, "code": code, "date": date, "close": close,
-                "thresholdPct": limit * 100, "basis": basis, "hoverRows": hover,
-            })
-    return {"config": _config_payload(), "cases": cases}
-
-
-def test_chain_exempt_hover_and_card_rows_strictly_consistent():
-    """悬停弹窗逐日条件与左上角卡片重算基准严格一致（上链/未上链/自定义阈值）。"""
-    fixture = json.loads(pathlib.Path(CHAIN_EXEMPT_FIXTURE).read_text(encoding="utf-8"))
-    generated = _chain_exempt_fixture_payload()
-    assert generated["cases"] == fixture["cases"]
-    for case in fixture["cases"]:
-        cond = case["basis"]["conditions"][-1]
-        assert cond["indicator_id"] == "chain_low_exempt"
-        rc = cond["recompute"]
-        assert rc["kind"] == "chain_exempt"
-        assert rc["threshold"] == case["thresholdPct"]
-        assert rc["on_chain"] is (case["label"] != "off_chain")
-        # 未上链时不得下发滚动低点，避免前端重算伪造「近N日低」读数
-        if not rc["on_chain"]:
-            assert rc["low"] is None
-        assert case["hoverRows"][-1]["detail"] in ("0.2%（需≤10%）", "15.5%（需≤10%）", "—（需≤10%；未在买入链）", "10.2%（需≤10.5%）")
-
-
-def test_chain_exempt_recompute_meta_by_display_name_without_id():
-    """旧条目缺 indicator_id 时按展示名仍分流为 chain_exempt，不被滚动低点分支吞掉。"""
+def test_inline_payload_has_no_chain_low_exempt():
+    """买入链内低点涨幅豁免已全指数移除；上次连续买入最高点豁免保留。"""
+    from export_advice_sqlite import build_inline_payload
     from export_advice_sqlite import _recompute_meta
-    from indicator_registry import display_name
 
-    meta = _recompute_meta(
+    payload = build_inline_payload()
+    assert "BUY_LOW_DROP_EXEMPT_MAX_PCT" not in payload["config"]
+    assert "chain_exempt_codes" not in payload["config"]
+    for card in payload["basis"].values():
+        panel = card.get("panelIndicators") or []
+        assert all(p.get("id") != "chain_low_exempt" for p in panel)
+        assert any(p.get("id") == "chain_high_exempt" for p in panel)
+    old_meta = _recompute_meta(
         {"snapshot": {"close": 1000.0, "lookback_low_price": 900.0}},
-        {"name": display_name("chain_low_exempt")},
+        {"name": "买入链内低点涨幅"},
     )
-    assert meta["kind"] == "chain_exempt"
-    assert meta["on_chain"] is False
-    assert meta["low"] is None
+    assert old_meta["kind"] != "chain_exempt"
+    assert old_meta.get("on_chain") is None
     assert _threshold_fragment("1.52（需≤1.7，增速 16.6%）") == "需≤1.7"
     assert _threshold_fragment(
         "收盘 1,312.46（近120日低 1,151.28，买入需≤1,312.46，=低点×1.14，较该低点涨幅≤14%）"

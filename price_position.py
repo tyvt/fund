@@ -158,7 +158,7 @@ def attach_since_buy_low_column(
 
     提供 ``buy_fn`` 时按日回放买入链：每次买入开启/延续链，链内维护最低价；
     ``sell_fn`` 返回真时结束链；链内相对新低涨幅达到
-    ``BUY_LOW_DROP_EXEMPT_MAX_PCT``（默认 10%）当日也结束豁免段（直至下次按全门买入
+    ``BUY_LOW_DROP_EXEMPT_MAX_PCT``（默认 10%）当日也结束本轮跟踪段（直至下次按全门买入
     再开链）。无 ``buy_fn`` 时退化为全样本 ``cummin``（红利等场景）。
     """
     if panel is None or panel.empty or close_col not in panel.columns:
@@ -268,7 +268,7 @@ class PostBuyChainHighTracker:
 
 
 class PostBuyLowTracker:
-    """买入链内：记录自链起（含买入日）的最低收盘；未在链上时豁免读数为 NaN。"""
+    """买入链内：记录自链起（含买入日）的最低收盘；未在链上时读数为 NaN。"""
 
     def __init__(self, close_col="close"):
         self.close_col = close_col
@@ -303,40 +303,6 @@ class PostBuyLowTracker:
         return out
 
 
-def chain_exempt_index_codes() -> frozenset:
-    """允许「买入链内新低≤10%」全门槛豁免的指数代码集合（A 股宽基 + 创业板）。"""
-    from config.indices import CN_BROAD_INDICES, CYB_INDEX
-
-    allowed = {str(item["code"]) for item in CN_BROAD_INDICES}
-    allowed.add(str(CYB_INDEX["code"]))
-    return frozenset(allowed)
-
-
-def valuation_post_buy_low_exempt_eligible(index_code) -> bool:
-    """仅 A 股宽基/创业板可对估值门做「买入后新低≤10%」豁免；红利/美股返回 False。
-
-    空 code 兼容合成快照调用；有 code 时按 config/indices.py 白名单判定。
-    """
-    if not index_code:
-        return True
-    return str(index_code) in chain_exempt_index_codes()
-
-
-def post_buy_low_valuation_exempt_active(snapshot, *, index_code=None) -> bool:
-    """链上且相对链内新低涨幅 ≤ BUY_LOW_DROP_EXEMPT_MAX_PCT。"""
-    return chain_buy_exempt_unconstrained_active(snapshot, index_code=index_code)
-
-
-def chain_buy_exempt_unconstrained_active(snapshot, *, index_code=None) -> bool:
-    """买入链上且距链内新低涨幅 < BUY_LOW_DROP_EXEMPT_MAX_PCT（默认 10%）：连续买入不受其它买门约束。"""
-    code = index_code
-    if code is None and isinstance(snapshot, dict):
-        code = snapshot.get("code")
-    if not valuation_post_buy_low_exempt_eligible(code):
-        return False
-    return near_low_ma200_waive(exempt_pct_post_buy_chain(snapshot), threshold_pct=None)
-
-
 def chain_high_exempt_active(snapshot, *, index_code=None) -> bool:
     """所有指数通用：当前收盘严格小于本轮未清仓连续买入链最高买点时豁免买入。"""
     if not isinstance(snapshot, dict):
@@ -344,56 +310,6 @@ def chain_high_exempt_active(snapshot, *, index_code=None) -> bool:
     close = _positive_float(snapshot.get("close"))
     high = _positive_float(snapshot.get(LAST_BUY_CHAIN_HIGH_FIELD))
     return close is not None and high is not None and close < high - 1e-9
-
-
-def exempt_pct_post_buy_chain(snapshot):
-    """仅读取买入链内新低涨幅；无链时返回 None（不回退滚动低点）。"""
-    if not isinstance(snapshot, dict):
-        return None
-    return _finite_float(snapshot.get(SINCE_BUY_LOW_PCT_FIELD))
-
-
-def exempt_pct_above_low(snapshot):
-    """豁免判定读数：优先链内新低涨幅 ``pct_above_low_since_buy``，缺失回退 ``pct_above_low``。"""
-    if not isinstance(snapshot, dict):
-        return None
-    since = _finite_float(snapshot.get(SINCE_BUY_LOW_PCT_FIELD))
-    return (
-        since
-        if since is not None
-        else _finite_float(snapshot.get("pct_above_low"))
-    )
-
-
-def near_low_ma200_waive_limit(threshold_pct=None):
-    """前置买入门均已满足时，较前低涨幅 ≤ 该上限可豁免 MA200 斜率硬门（默认配置 +10%）。"""
-    from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
-
-    return BUY_LOW_DROP_EXEMPT_MAX_PCT if threshold_pct is None else float(threshold_pct)
-
-
-def near_low_ma200_waive(pct_reading, threshold_pct=None):
-    """读数 ≤ 阈值时允许豁免 MA200；缺失/NaN 不豁免。"""
-    limit = near_low_ma200_waive_limit(threshold_pct)
-    try:
-        if pct_reading is None or pd.isna(pct_reading):
-            return False
-        return float(pct_reading) <= limit + 1e-9
-    except (TypeError, ValueError):
-        return False
-
-
-def near_low_ma200_waive_mask(series, threshold_pct=None):
-    limit = near_low_ma200_waive_limit(threshold_pct)
-    s = pd.to_numeric(series, errors="coerce")
-    return s.notna() & (s <= limit + 1e-9)
-
-
-def ma200_slope_ok_with_near_low_waive(ma_slope_pct, snapshot, threshold_pct=None):
-    """MA200 硬门；当前低涨幅读数满足 near_low 阈值时豁免（须由调用方保证前置门已通过）。"""
-    if ma200_slope_ok(ma_slope_pct):
-        return True
-    return near_low_ma200_waive(exempt_pct_above_low(snapshot), threshold_pct)
 
 
 def attach_pct_below_high(panel, lookback_days=252, close_col="close"):
@@ -811,31 +727,6 @@ def make_price_position_criterion(
         applicable=pct_above_low is not None and not pd.isna(pct_above_low),
         indicator_id="above_low",
         lookback_days=lookback_days,
-    )
-
-
-def make_chain_low_exempt_criterion(snapshot, *, index_code=None, threshold_pct=None):
-    """买入链内相对新低涨幅展示门（display_only；链内短路逻辑见 chain_buy_exempt_unconstrained_active）。"""
-    code = index_code
-    if code is None and isinstance(snapshot, dict):
-        code = snapshot.get("code")
-    if not valuation_post_buy_low_exempt_eligible(code):
-        return None
-    limit = near_low_ma200_waive_limit(threshold_pct)
-    pct = exempt_pct_post_buy_chain(snapshot)
-    on_chain = pct is not None
-    passed = on_chain and near_low_ma200_waive(pct, threshold_pct)
-    if on_chain:
-        detail = f"{pct * 100:.1f}%（需≤{_format_pct_threshold(limit)}）"
-    else:
-        detail = f"—（需≤{_format_pct_threshold(limit)}；未在买入链）"
-    return make_criterion(
-        None,
-        passed,
-        detail,
-        applicable=True,
-        display_only=True,
-        indicator_id="chain_low_exempt",
     )
 
 

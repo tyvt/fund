@@ -21,16 +21,11 @@ from drop_to_buy import (
 from price_position import (
     build_buy_price_ceilings,
     effective_max_above_low_pct,
-    exempt_pct_above_low,
-    make_chain_low_exempt_criterion,
     make_ma200_slope_criterion,
     make_price_position_criterion,
     ma200_slope_ok,
-    near_low_ma200_waive,
     price_position_ok,
-    chain_buy_exempt_unconstrained_active,
     chain_high_exempt_active,
-    post_buy_low_valuation_exempt_active,
 )
 from sell_trailing import (
     rebuy_allowed_after_take_profit,
@@ -116,7 +111,6 @@ def evaluate_cyb_signal(snapshot):
         snapshot, "weekly_pb_pct", CYB_BUY_WEEKLY_PB_PCT_MAX, indicator_id="weekly_pb"
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
-    pb_low_val_exempt = post_buy_low_valuation_exempt_active(snapshot)
 
     buy_criteria = []
     price_criterion = make_price_position_criterion(
@@ -157,29 +151,19 @@ def evaluate_cyb_signal(snapshot):
         )
     gates_before_ma200 = price_position_ok(
         snapshot.get("pct_above_low"), max_above_low
-    ) and (weekly_ok or pb_low_val_exempt)
-    chain_buy_free = chain_buy_exempt_unconstrained_active(snapshot)
+    ) and weekly_ok
     chain_high_free = chain_high_exempt_active(snapshot)
     ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    ma_waive = gates_before_ma200 and near_low_ma200_waive(
-        exempt_pct_above_low(snapshot)
-    )
     is_buy = bool(
-        chain_buy_free
-        or chain_high_free
-        or (gates_before_ma200 and (ma200_ok or ma_waive))
+        chain_high_free
+        or (gates_before_ma200 and ma200_ok)
     )
     criteria.append(
         make_ma200_slope_criterion(
             snapshot.get("ma_slope_pct"),
-            passed_override=bool(ma200_ok or ma_waive),
+            passed_override=bool(ma200_ok),
         )
     )
-    chain_exempt_row = make_chain_low_exempt_criterion(
-        snapshot, index_code=snapshot.get("code") or "399006"
-    )
-    if chain_exempt_row is not None:
-        criteria.append(chain_exempt_row)
 
     if is_buy and not rebuy_allowed_after_take_profit(
         close=snapshot.get("close"),

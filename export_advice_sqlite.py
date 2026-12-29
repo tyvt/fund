@@ -79,7 +79,6 @@ def _config_payload() -> dict:
         BUY_AMOUNT_CHANGE_MIN_MULT,
         BUY_AMOUNT_CHANGE_SENSITIVITY,
         BUY_AMOUNT_DEFAULT,
-        BUY_LOW_DROP_EXEMPT_MAX_PCT,
         US_TREND_STOP_NEAR_HIGH_PCT,
         get_addon_ladder,
         get_cn_broad_signal_config,
@@ -87,16 +86,13 @@ def _config_payload() -> dict:
     )
     from config import describe_dividend_b_gate
     from config.indices import CN_BROAD_INDICES
-    from price_position import chain_exempt_index_codes
 
     cfg = {
         "BUY_AMOUNT_DEFAULT": BUY_AMOUNT_DEFAULT,
-        "BUY_LOW_DROP_EXEMPT_MAX_PCT": _num(BUY_LOW_DROP_EXEMPT_MAX_PCT),
         "BUY_AMOUNT_CHANGE_SENSITIVITY": BUY_AMOUNT_CHANGE_SENSITIVITY,
         "BUY_AMOUNT_CHANGE_MIN_MULT": BUY_AMOUNT_CHANGE_MIN_MULT,
         "BUY_AMOUNT_CHANGE_MAX_MULT": BUY_AMOUNT_CHANGE_MAX_MULT,
         "US_TREND_STOP_NEAR_HIGH_PCT": US_TREND_STOP_NEAR_HIGH_PCT,
-        "chain_exempt_codes": sorted(chain_exempt_index_codes()),
         "dividend": {},
         "cn_broad": {},
     }
@@ -154,18 +150,10 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
     name = condition.get("name") or ""
     sn = section.get("snapshot") or {}
     cfg_meta = None
-    # 「买入链内低点涨幅」与「近N日低点涨幅」口径不同（链内新低涨幅 vs 滚动低点），
-    # 必须在 name.endswith("低点涨幅") 之前分流，否则前端会把滚动低点误当链内低点。
     try:
         from indicator_registry import display_name as _display_name
-        from price_position import (
-            SINCE_BUY_LOW_PCT_FIELD,
-            near_low_ma200_waive_limit,
-        )
     except ImportError:
         _display_name = lambda key: ""  # noqa: E731 - 依赖缺失时仅按 indicator_id 匹配
-        SINCE_BUY_LOW_PCT_FIELD = "pct_above_low_since_buy"
-        near_low_ma200_waive_limit = None
     if condition.get("indicator_id") == "chain_high_exempt" or (
         name and name == _display_name("chain_high_exempt")
     ):
@@ -173,24 +161,6 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
             "kind": "chain_high",
             "threshold": None,
             "high": _num(sn.get("last_buy_chain_high")),
-        }
-    elif (
-        condition.get("indicator_id") == "chain_low_exempt"
-        or (name and name == _display_name("chain_low_exempt"))
-    ):
-        limit_pct = _num(near_low_ma200_waive_limit() * 100) if near_low_ma200_waive_limit else None
-        pct = _num(sn.get(SINCE_BUY_LOW_PCT_FIELD))
-        base_close = _num(sn.get("close"))
-        chain_low = (
-            _num(base_close / (1 + pct))
-            if pct is not None and base_close is not None and base_close > 0 and 1 + pct > 0
-            else None
-        )
-        cfg_meta = {
-            "kind": "chain_exempt",
-            "threshold": limit_pct,
-            "on_chain": pct is not None,
-            "low": chain_low,
         }
     if cfg_meta is None and (name.endswith("低点涨幅") or name.endswith("日低点")):
         # 条件名「近N日低点涨幅」/ 旧「近N日低点」；快照字段可能缺失不得乱兜底。
@@ -268,50 +238,6 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
     elif cfg_meta is None and (name.endswith("高点回撤") or name in ("近252日高点", "近1年高点回撤")):
         cfg_meta = {"kind": "trend_aux"}
     return cfg_meta
-
-
-def _ensure_chain_low_exempt_on_card(card: dict) -> None:
-    """eligible 指数在 panelIndicators 中保证有「买入链内低点涨幅」可调门（含未在链上时的占位）。"""
-    if not isinstance(card, dict):
-        return
-    from price_position import valuation_post_buy_low_exempt_eligible
-    from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
-    from indicator_registry import display_name, tip_for
-
-    code = str(card.get("code") or "")
-    if not valuation_post_buy_low_exempt_eligible(code):
-        return
-    name = display_name("chain_low_exempt")
-    panel = card.get("panelIndicators")
-    if not isinstance(panel, list):
-        panel = []
-        card["panelIndicators"] = panel
-    if any(
-        isinstance(p, dict)
-        and (p.get("id") == "chain_low_exempt" or p.get("name") == name)
-        for p in panel
-    ):
-        return
-    th = float(BUY_LOW_DROP_EXEMPT_MAX_PCT) * 100.0
-    detail = f"—（需≤{th:g}%；未在买入链）"
-    for cond in (card.get("conditions") or []) + (card.get("buyConditions") or []):
-        if not isinstance(cond, dict):
-            continue
-        if cond.get("name") == name or cond.get("indicator_id") == "chain_low_exempt":
-            detail = str(cond.get("detail") or detail)
-            break
-    panel.append({
-        "id": "chain_low_exempt",
-        "name": name,
-        "role": "gate",
-        "kind": "chain_exempt",
-        "op": "≤",
-        "threshold": th,
-        "unit": "%",
-        "hint": f"需≤{th:g}%",
-        "detail": detail,
-        "tip": tip_for("chain_low_exempt") or "",
-    })
 
 
 def _ensure_chain_high_on_card(card: dict) -> None:
@@ -446,7 +372,6 @@ def build_inline_payload(sections=None) -> dict:
     for card in basis.values():
         if isinstance(card, dict):
             card["panelIndicators"] = _panel_indicators_from_basis(card)
-            _ensure_chain_low_exempt_on_card(card)
             _ensure_chain_high_on_card(card)
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

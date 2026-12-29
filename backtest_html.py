@@ -585,20 +585,6 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
 
     # 读数（需≤/≥阈值），如 17.3%（需≥30%）、90.7倍（需≤44倍）、3.78（需≤1.7，增速 16.6%）
     m_gate = re.search(r"需\s*(≤|≥|<|>)\s*" + _NUM + r"\s*(%|倍)?", detail)
-    if name == "买入链内低点涨幅" and m_gate:
-        value, _value_unit = _parse_reading_prefix(detail[:m_gate.start()])
-        th = _to_float(m_gate.group(2))
-        if th is not None:
-            return {
-                "k": "chain_exempt",
-                "v": value,
-                "t": th,
-                "o": "≤",
-                "u": "%",
-                "l": None,
-                "h": None,
-                "c": None,
-            }
     if not m_gate:
         return None
     value, value_unit = _parse_reading_prefix(detail[:m_gate.start()])
@@ -724,7 +710,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "ma200": [],
             "cond_by_date": {},
             "buy_meta_by_date": {},
-            "since_buy_pct_by_date": {},
             "chain_high_by_date": {},
         }
 
@@ -742,7 +727,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     valuation_closes = []
     cond_by_date = {}
     buy_meta_by_date = {}
-    since_buy_pct_by_date = {}
     chain_high_by_date = {}
     for _, row in table.iterrows():
         d = str(row["date"])
@@ -771,10 +755,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
                     pass
         close_val = row.get("close")
         closes.append(float(close_val) if pd.notna(close_val) else None)
-        if has_cond or "pct_above_low_since_buy" in table.columns:
-            sb = row.get("pct_above_low_since_buy")
-            if sb is not None and pd.notna(sb):
-                since_buy_pct_by_date[d] = float(sb)
         if has_chain_high:
             ch = row.get("last_buy_chain_high")
             if ch is not None and pd.notna(ch):
@@ -806,7 +786,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
         "ma200": ma200,
         "cond_by_date": cond_by_date,
         "buy_meta_by_date": buy_meta_by_date,
-        "since_buy_pct_by_date": since_buy_pct_by_date,
         "chain_high_by_date": chain_high_by_date,
     }
 

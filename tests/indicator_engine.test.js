@@ -266,7 +266,7 @@ test('SelfChart.setOption 保留增减买点标记与多指数曲线', () => {
   assert.equal(ctx._stack.length, 0); // 标记和旋转标签的 Canvas 状态均已恢复
 });
 
-test('链内低点涨幅 override 短路买点', () => {
+test('买入链内低点涨幅不再短路买点', () => {
   const chainRow = metricRow('买入链内低点涨幅', true, '5%（需≤10%）', {
     k: 'chain_exempt', v: 5, t: 10, o: '≤', u: '%',
   });
@@ -285,18 +285,15 @@ test('链内低点涨幅 override 短路买点', () => {
     since_buy_pct_by_date: { '2024-06-01': 0, '2024-06-02': 0.05 },
   };
   const r = E.recomputeBuys(s, { '买入链内低点涨幅': { enabled: true, threshold: 10 } });
-  assert.deepEqual(r.buys, [true, true]);
+  assert.deepEqual(r.buys, [true, false]);
 });
 
-test('放宽链内涨幅上限后重放链并新增买点', () => {
+test('调整 PE 门可重放买点，链内涨幅上限不再影响买点', () => {
   const peOk = metricRow('PE分位', true, '20%（需≤80%）', {
     k: 'compare', v: 20, t: 80, o: '≤', u: '%',
   });
   const peFail = metricRow('PE分位', false, '90%（需≤80%）', {
     k: 'compare', v: 90, t: 80, o: '≤', u: '%',
-  });
-  const chainRow = metricRow('买入链内低点涨幅', false, '12%（需≤10%）', {
-    k: 'chain_exempt', v: 12, t: 10, o: '≤', u: '%',
   });
   const s = {
     dates: ['2024-06-01', '2024-06-02'],
@@ -304,25 +301,25 @@ test('放宽链内涨幅上限后重放链并新增买点', () => {
     buys: [true, false],
     sells: [false, false],
     cond_by_date: {
-      '2024-06-01': [peOk, chainRow],
-      '2024-06-02': [peFail, chainRow],
+      '2024-06-01': [peOk],
+      '2024-06-02': [peFail],
     },
     since_buy_pct_by_date: { '2024-06-01': 0, '2024-06-02': null },
   };
   const strict = E.recomputeBuys(s, {});
   assert.deepEqual(strict.buys, [true, false]);
   const loose = E.recomputeBuys(s, { '买入链内低点涨幅': { enabled: true, threshold: 15 } });
-  assert.deepEqual(loose.buys, [true, true]);
+  assert.deepEqual(loose.buys, [true, false]);
+  const peLoose = E.recomputeBuys(s, { 'PE分位': { enabled: true, threshold: 95 } });
+  assert.deepEqual(peLoose.buys, [true, true]);
 });
 
-test('链豁免仅适用于配置白名单内的 A 股宽基/创业板，红利/美股不走链短路', () => {
-  globalThis.__ADVICE_INLINE__ = {
-    config: { chain_exempt_codes: ['000688', '000852', '399006', '399330'] },
-  };
+test('所有指数均不走买入链内低点涨幅短路', () => {
+  delete globalThis.__ADVICE_INLINE__;
   const peRow = (passed, v) => metricRow('PE分位(日频)', passed, v + '%（需≤80%）', {
     k: 'compare', v, t: 80, o: '≤', u: '%',
   });
-  const chainRow = metricRow('买入链内低点涨幅', false, '5%（需≤10%）', {
+  const chainRow = metricRow('买入链内低点涨幅', true, '5%（需≤10%）', {
     k: 'chain_exempt', v: 5, t: 10, o: '≤', u: '%',
   });
   const makeSeries = (code) => ({
@@ -338,7 +335,7 @@ test('链豁免仅适用于配置白名单内的 A 股宽基/创业板，红利/
     since_buy_pct_by_date: { '2024-06-01': 0, '2024-06-02': 0.05 },
   });
   const ov = { '买入链内低点涨幅': { enabled: true, threshold: 10 } };
-  for (const code of ['H30269', 'NDX', 'SPX']) {
+  for (const code of ['H30269', 'NDX', 'SPX', '399006', '000852']) {
     const s = makeSeries(code);
     assert.equal(E.baselineMismatch(s), 0);
     assert.deepEqual(E.recomputeBuys(s, ov).buys, [true, false], code + ' 不得短路');
@@ -347,12 +344,5 @@ test('链豁免仅适用于配置白名单内的 A 股宽基/创业板，红利/
       [true, true], code + ' 调整 PE 门应新增买点',
     );
   }
-  const eligible = makeSeries('399006');
-  assert.equal(E.baselineMismatch(eligible), 0);
-  assert.deepEqual(E.recomputeBuys(eligible, ov).buys, [true, true], 'A 股创业板保留链短路');
-
-  // 有 code 但配置缺失时拒绝链短路，绝不默认允许
-  delete globalThis.__ADVICE_INLINE__;
-  assert.deepEqual(E.recomputeBuys(makeSeries('000852'), ov).buys, [true, false]);
   delete globalThis.__ADVICE_INLINE__;
 });

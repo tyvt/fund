@@ -25,22 +25,15 @@ from price_position import (
     drawdown_from_high_ok,
     effective_drawdown_threshold,
     effective_max_above_low_pct,
-    exempt_pct_above_low,
     is_near_year_low,
     make_drawdown_from_high_criterion,
     make_ma200_slope_criterion,
-    make_chain_low_exempt_criterion,
     make_price_position_criterion,
     make_year_range_criterion,
     ma200_slope_mask,
     ma200_slope_ok,
-    near_low_ma200_waive,
-    near_low_ma200_waive_mask,
     price_position_ok,
-    chain_buy_exempt_unconstrained_active,
     chain_high_exempt_active,
-    post_buy_low_valuation_exempt_active,
-    valuation_post_buy_low_exempt_eligible,
     year_range_ok,
 )
 from sell_trailing import pe_clear_sell_hit
@@ -507,9 +500,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         snapshot, "weekly_pb_pct", weekly_pb_limit, indicator_id="weekly_pb"
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
-    pb_low_val_exempt = post_buy_low_valuation_exempt_active(
-        snapshot, index_code=index_code
-    )
 
     spread_gate_active = pe_mode or cfg["buy_require_spread"] or spread_min > 0
 
@@ -579,12 +569,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
 
     applicable = [c for c in criteria if c["applicable"]]
     score = sum(1 for c in applicable if c["passed"])
-    if pb_low_val_exempt and (weekly_pe_limit > 0 or weekly_pb_limit > 0):
-        for c in criteria:
-            iid = c.get("indicator_id")
-            if iid in ("weekly_pe", "weekly_pb") and c.get("applicable"):
-                if not c.get("passed"):
-                    score += 1
     total = len(applicable)
     # 回撤加码仅展示，不参与评分/买入判定；有阶梯的指数 >20% 起每多跌 10% 加 1 倍。
     # 插在 total 计算之后，避免改变 need/base_buy/is_buy。
@@ -613,8 +597,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         valuation_gate = valuation_gate and pb_ok
     if market_pe_mode:
         valuation_gate = valuation_gate and market_pe_ok
-    if pb_low_val_exempt:
-        valuation_gate = True
     # 宽基买入不再使用「多数指标 favorable」评分门；估值主闸通过即可进入价格/MA 硬门链。
     base_buy = valuation_gate
     # 绝对 PE/PB 硬门与成交额缩量比硬门（<=0 关闸；不参与评分，仅作 AND 硬门）
@@ -647,24 +629,17 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and price_position_ok(snapshot.get("pct_above_low"), max_above_low)
         and drawdown_from_high_ok(snapshot.get("pct_below_high"), min_drawdown)
         and year_range_ok(year_range, cfg.get("buy_max_year_range_pct"))
-        and (weekly_ok or pb_low_val_exempt)
+        and weekly_ok
         and pe_abs_ok
         and pb_abs_ok
         and vr_ok
     ) or _cn_broad_rescue_buy(snapshot, cfg)
-    chain_buy_free = chain_buy_exempt_unconstrained_active(
-        snapshot, index_code=index_code
-    )
     chain_high_free = chain_high_exempt_active(snapshot)
     ma200_enabled = cfg.get("buy_ma200_slope_enabled", True)
     ma200_ok = (not ma200_enabled) or ma200_slope_ok(snapshot.get("ma_slope_pct"))
-    ma_waive = gates_before_ma200 and near_low_ma200_waive(
-        exempt_pct_above_low(snapshot)
-    )
     is_buy = bool(
-        chain_buy_free
-        or chain_high_free
-        or (gates_before_ma200 and (ma200_ok or ma_waive))
+        chain_high_free
+        or (gates_before_ma200 and ma200_ok)
     )
 
     if is_buy and not buy_only:
@@ -812,14 +787,9 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             *display_criteria,
             make_ma200_slope_criterion(
                 snapshot.get("ma_slope_pct"),
-                passed_override=bool(ma200_ok or ma_waive),
+                passed_override=bool(ma200_ok),
             ),
         ]
-    chain_exempt_row = make_chain_low_exempt_criterion(
-        snapshot, index_code=index_code
-    )
-    if chain_exempt_row is not None:
-        display_criteria.append(chain_exempt_row)
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
     display_score = sum(1 for c in scored_criteria if c["passed"])
 
@@ -958,16 +928,6 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
             & (w_pb.to_numpy() <= weekly_pb_limit)
         )
         valuation_gate = valuation_gate & w_pe_ok & w_pb_ok
-    exempt_chain = pd.Series(False, index=panel.index)
-    if valuation_post_buy_low_exempt_eligible(index_code):
-        from config import BUY_LOW_DROP_EXEMPT_MAX_PCT
-
-        if "pct_above_low_since_buy" in panel.columns:
-            sb = _col("pct_above_low_since_buy")
-            exempt_chain = sb.notna() & (
-                sb.to_numpy() <= BUY_LOW_DROP_EXEMPT_MAX_PCT
-            )
-    valuation_gate = valuation_gate | exempt_chain
     base_buy = valuation_gate
     pe_abs_max = cfg.get("buy_pe_abs_max", 0.0)
     extra_hard = pd.Series(True, index=panel.index)
@@ -1011,18 +971,12 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         mask = mask | pd.Series(rescue, index=panel.index)
     full_gates = mask
     slope = panel["ma_slope_pct"] if "ma_slope_pct" in panel.columns else pd.Series(pd.NA, index=panel.index)
-    since_buy_low = (
-        _col("pct_above_low_since_buy")
-        if "pct_above_low_since_buy" in panel.columns
-        else pd.Series(np.nan, index=panel.index)
-    )
     ma_ok = (
         ma200_slope_mask(slope)
         if cfg.get("buy_ma200_slope_enabled", True)
         else pd.Series(True, index=panel.index)
     )
-    waive = near_low_ma200_waive_mask(since_buy_low)
-    mask = (full_gates & (ma_ok | waive)) | exempt_chain
+    mask = full_gates & ma_ok
     return mask
 
 

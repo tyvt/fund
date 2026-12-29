@@ -13,14 +13,6 @@ from price_position import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _disable_low_rise_exemption(monkeypatch):
-    """MA200 硬门单测隔离较前低涨幅≤10%全条件豁免，避免 fixtures（+1%）被豁免。"""
-    import config
-
-    monkeypatch.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", -1.0)
-
-
 def _cn_broad_snapshot(slope=-0.01, code="399330"):
     base = {
         "code": code,
@@ -77,7 +69,10 @@ def test_cn_broad_slope_up_or_missing_blocks_buy(code, slope):
     snap = _cn_broad_snapshot(slope=slope, code=code)
     ev = evaluate_cn_broad_buy(snap)
     assert ev["is_buy"] is False
-    assert "MA200斜率" in ev["summary"]
+    if slope is None or (isinstance(slope, float) and slope != slope):
+        assert "数据不足" in ev["summary"]
+    else:
+        assert "MA200斜率" in ev["summary"] or "斜率向上" in ev["summary"]
     gate = next(c for c in ev["criteria"] if c["name"] == "MA200斜率")
     assert gate["passed"] is False
     assert gate["display_only"] is True
@@ -181,9 +176,24 @@ def test_cyb_slope_non_positive_allows_buy(slope):
 def test_cyb_slope_up_or_missing_blocks_buy(slope):
     ev = evaluate_cyb_signal(_cyb_snapshot(slope))
     assert ev["is_buy"] is False
+    if slope is None or (isinstance(slope, float) and slope != slope):
+        assert "数据不足" in ev["summary"]
     gate = next(c for c in ev["criteria"] if c["name"] == "MA200斜率")
     assert gate["passed"] is False
     assert gate["display_only"] is True
+
+
+def test_cn_broad_near_low_no_longer_waives_ma200_after_gates_pass():
+    snap = {**_cn_broad_snapshot(slope=0.05), "pct_above_low_since_buy": 0.01}
+    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is False
+    ev = evaluate_cn_broad_buy(snap)
+    gate = next(c for c in ev["criteria"] if c.get("indicator_id") == "ma200_slope")
+    assert gate["passed"] is False
+
+
+def test_cyb_near_low_no_longer_waives_ma200_after_gates_pass():
+    snap = {**_cyb_snapshot(slope=0.05), "pct_above_low_since_buy": 0.01}
+    assert evaluate_cyb_signal(snap)["is_buy"] is False
 
 
 def test_ma200_slope_helper_and_env_threshold(monkeypatch):
@@ -193,6 +203,10 @@ def test_ma200_slope_helper_and_env_threshold(monkeypatch):
     assert ma200_slope_ok(0.0) is True
     assert ma200_slope_ok(0.001) is False
     assert ma200_slope_ok(None) is False
+    from price_position import ma200_buy_block_summary
+
+    assert "数据不足" in ma200_buy_block_summary(None)
+    assert "斜率向上" in ma200_buy_block_summary(0.02)
     assert list(ma200_slope_mask(pd.Series([-0.01, 0.0, 0.001, np.nan]))) == [
         True,
         True,

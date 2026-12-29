@@ -33,11 +33,13 @@ test('回测 HTML 所有可调买入门均具备买点敏感度', () => {
   const loaded = load();
   if (!loaded) return; // HTML 尚未生成，跳过
   const { data, advice } = loaded;
-  assert.deepEqual(advice.config.chain_exempt_codes, ['000688', '000852', '399006', '399330']);
-  for (const code of ['H30269', 'NDX', 'SPX']) {
+  assert.equal(advice.config.chain_exempt_codes, undefined);
+  for (const code of Object.keys(advice.basis)) {
     assert.equal(
-      (advice.basis[code].panelIndicators || []).filter(p => p.name === '买入链内低点涨幅').length,
-      0, code + ' 不应注入链豁免控件',
+      (advice.basis[code].panelIndicators || []).filter(
+        p => p.id === 'chain_low_exempt' || p.name === '买入链内低点涨幅'
+      ).length,
+      0, code + ' 不应注入链内低点涨幅豁免控件',
     );
   }
   for (const [code, s] of Object.entries(data)) {

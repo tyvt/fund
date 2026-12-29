@@ -23,5 +23,5 @@ BUY_TREND_DOWNTREND_MAX_RANGE_PCT = _env_float(
 )
 # 非红利 A 股买入硬门：MA200 60 日斜率 > 该阈值时禁止买入（0.0 即斜率向上禁买）
 BUY_MA200_SLOPE_MAX_PCT = _env_float("BUY_MA200_SLOPE_MAX_PCT", 0.0)
-# 全指数买入豁免：较滚动前低涨幅 <= 该阈值（默认 +10%）时跳过全部买入条件直接买入
+# 仅用于 pct_above_low_since_buy 列跟踪（达到阈值结束跟踪段），不参与买入判定
 BUY_LOW_DROP_EXEMPT_MAX_PCT = _env_float_or_default("BUY_LOW_DROP_EXEMPT_MAX_PCT", 0.10)

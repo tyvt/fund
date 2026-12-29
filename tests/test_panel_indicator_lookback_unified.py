@@ -10,13 +10,6 @@ from backtest_html import _panel_indicators_from_basis
 from indicator_registry import lookback_days_from_dynamic_display_name
 
 
-@pytest.fixture(autouse=True)
-def _disable_low_rise_exemption(monkeypatch):
-    import config
-
-    monkeypatch.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", -1.0)
-
-
 @pytest.mark.parametrize("name,expected_lb", [
     ("近120日低点涨幅", 120),
     ("近252日低点涨幅", 252),

@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const FIXTURE = path.join(__dirname, 'fixtures', 'chain_exempt_advice_consistency.json');
 const ENGINE = path.join(__dirname, '..', 'web', 'advice_engine.js');
 
 function loadEngine(inline) {
@@ -41,60 +40,36 @@ function hoverLines(hoverRows) {
   return tipLines(hoverRows);
 }
 
-test('建议卡实时重算与悬停弹窗指标严格一致（上链/未上链/自定义阈值）', () => {
-  const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
-  for (const c of fixture.cases) {
-    const inline = { basis: { [c.code]: c.basis }, config: fixture.config };
-    const engine = loadEngine(inline);
-    const card = engine.computeCard(c.code, { price: c.close, pct: 0 }, {});
-    assert.ok(card, c.label);
-    assert.deepEqual(
-      tipLines(card.conditions),
-      hoverLines(c.hoverRows),
-      `${c.label}: 左上角指标必须与悬停弹窗逐行一致`
-    );
+test('建议卡不再包含买入链内低点涨幅豁免，且保留上次连续买入最高点豁免', () => {
+  const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
+  if (!fs.existsSync(htmlPath)) return;
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const inline = JSON.parse(html.match(/window\.__ADVICE_INLINE__=(\{.*?\});<\/script>/s)[1]);
+  assert.equal(inline.config.BUY_LOW_DROP_EXEMPT_MAX_PCT, undefined);
+  for (const [code, basis] of Object.entries(inline.basis)) {
+    const panel = basis.panelIndicators || [];
+    assert.ok(!panel.some((p) => p.id === 'chain_low_exempt' || (p.recompute || {}).kind === 'chain_exempt'), code);
+    assert.ok(panel.some((p) => p.id === 'chain_high_exempt'), code);
   }
+  const engine = loadEngine(inline);
+  const card = engine.computeCard('399006', { price: inline.basis['399006'].baseClose, pct: 0 }, {});
+  assert.ok(card.conditions.length > 0);
 });
 
-test('买入链内低点涨幅随实时价重算且不使用滚动低点', () => {
-  const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
-  const onChain = fixture.cases.find((c) => c.label === 'on_chain_pass');
-  const engine = loadEngine({ basis: { [onChain.code]: onChain.basis }, config: fixture.config });
-  const rc = onChain.basis.conditions[1].recompute;
-  const low = rc.low;
-  // 实时价上涨至 +12%（相对链内低点）时应翻为 ✗，且阈值仍为 10%
-  const highCard = engine.computeCard(onChain.code, { price: low * 1.12, pct: 0 }, {});
-  const highRow = highCard.conditions[1];
-  assert.equal(highRow.name, '买入链内低点涨幅');
-  assert.equal(highRow.passed, false);
-  assert.equal(highRow.detail, '12.0%（需≤10%）');
-  assert.ok(!highRow.detail.includes('近90日低'));
-
-  // 手工放宽阈值到 15% 时同价通过，且不伪造「买入需≤—」
-  const ovCard = engine.computeCard(onChain.code, { price: low * 1.12, pct: 0 }, {
-    '买入链内低点涨幅': { enabled: true, threshold: 15 },
-  });
-  assert.equal(ovCard.conditions[1].passed, true);
-  assert.equal(ovCard.conditions[1].detail, '12.0%（需≤15%）');
-
-  // 未上链时价格变化不伪造读数
-  const offChain = fixture.cases.find((c) => c.label === 'off_chain');
-  const offEngine = loadEngine({ basis: { [offChain.code]: offChain.basis }, config: fixture.config });
-  const offCard = offEngine.computeCard(offChain.code, { price: offChain.close * 0.95, pct: 0 }, {});
-  assert.equal(offCard.conditions[1].passed, false);
-  assert.equal(offCard.conditions[1].detail, '—（需≤10%；未在买入链）');
-});
-
-test('chain_exempt 阈值缺失时取 config.BUY_LOW_DROP_EXEMPT_MAX_PCT', () => {
-  const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
-  const base = JSON.parse(JSON.stringify(fixture.cases[0].basis));
-  base.conditions[1].recompute = { kind: 'chain_exempt', on_chain: false, low: null };
-  const engine = loadEngine({
-    basis: { [base.code]: base },
-    config: { BUY_LOW_DROP_EXEMPT_MAX_PCT: 0.155, BUY_AMOUNT_DEFAULT: 50 },
-  });
-  const card = engine.computeCard(base.code, { price: base.baseClose, pct: 0 }, {});
-  assert.equal(card.conditions[1].detail, '—（需≤15.5%；未在买入链）');
+test('旧 chain_exempt 重算退化为静态读数，不再按实时价重算豁免', () => {
+  const basis = {
+    code: '399006',
+    baseClose: 2200,
+    conditions: [{
+      name: '买入链内低点涨幅', passed: true, detail: '5%（需≤10%）',
+      recompute: { kind: 'chain_exempt', on_chain: true, low: 2000, threshold: 10 },
+    }],
+    buyConditions: [],
+    panelIndicators: [],
+  };
+  const engine = loadEngine({ basis: { '399006': basis }, config: { BUY_AMOUNT_DEFAULT: 50 } });
+  const card = engine.computeCard('399006', { price: 2300, pct: 0 }, {});
+  assert.equal(card.conditions[0].detail, '5%（需≤10%）');
 });
 
 test('趋势熔断小数精度与 Python signal_format.pct_text 一致（含 half 边界）', () => {

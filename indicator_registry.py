@@ -203,17 +203,6 @@ _reg(
 )
 _reg(
     _Spec(
-        "chain_low_exempt",
-        "买入链内低点涨幅",
-        "core",
-        (),
-        ("pct_above_low_since_buy",),
-        tip="自按完整买门开仓起维护买入链；链内相对新低涨幅≤该上限时可连续买入（不受其它买门约束）；"
-        "超上限当日结束豁免段。红利指数不适用。",
-    )
-)
-_reg(
-    _Spec(
         "chain_high_exempt",
         "上次连续买入最高点",
         "core",

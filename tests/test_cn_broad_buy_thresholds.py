@@ -7,14 +7,6 @@ from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
 from price_position import effective_max_above_low_pct
 
 
-@pytest.fixture(autouse=True)
-def _disable_low_rise_exemption(monkeypatch):
-    """阈值边界单测隔离较前低涨幅≤10%全条件豁免，避免 fixtures（+1%）被豁免。"""
-    import config
-
-    monkeypatch.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", -1.0)
-
-
 def _snapshot(
     pe_percentile=11.0,
     pb_percentile=5.0,
@@ -230,13 +222,13 @@ def test_000688_absolute_pe_gate_boundary():
 
     ok = evaluate_cn_broad_buy(_snap(30.0))
     assert ok["is_buy"] is True
-    gate = next(c for c in ok["criteria"] if c["name"] == "绝对PE")
+    gate = next(c for c in ok["criteria"] if c["name"] == "绝对PE(日频)")
     assert gate["passed"] is True
     assert "需≤30倍" in gate["detail"]
 
     blocked = evaluate_cn_broad_buy(_snap(30.1))
     assert blocked["is_buy"] is False
-    gate_b = next(c for c in blocked["criteria"] if c["name"] == "绝对PE")
+    gate_b = next(c for c in blocked["criteria"] if c["name"] == "绝对PE(日频)")
     assert gate_b["passed"] is False
 
     missing = evaluate_cn_broad_buy(_snap(None))
@@ -466,7 +458,7 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
     live_ev = evaluate_cn_broad_buy(live)
     hard = [
         c for c in live_ev["criteria"]
-        if c["name"] in ("绝对PE", "绝对PB", "成交额缩量比")
+        if c["name"] in ("绝对PE(日频)", "绝对PB(周频)", "成交额缩量比")
     ]
     assert len(hard) == 3
     assert all(c["passed"] for c in hard)

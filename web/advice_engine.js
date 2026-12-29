@@ -104,32 +104,6 @@
     if (!isFinite(threshold) || threshold <= 0) threshold = 0.05;
     var lookback = Number(rc.lookback) || 252;
 
-    if (kind === 'chain_exempt') {
-      // 与 price_position.make_chain_low_exempt_criterion 同口径：
-      // 买入链内新低涨幅（非滚动低点）；阈值取自 config.BUY_LOW_DROP_EXEMPT_MAX_PCT。
-      var chainDefault = Number((state.config || {}).BUY_LOW_DROP_EXEMPT_MAX_PCT);
-      var chainLimit = ovThreshold != null ? ovThreshold
-        : (rc.threshold != null && isFinite(Number(rc.threshold)) ? Number(rc.threshold)
-          : (isFinite(chainDefault) ? chainDefault * 100 : 10));
-      if (!isFinite(chainLimit) || chainLimit < 0) chainLimit = 10;
-      var chainOn = rc.on_chain === true || rc.on_chain === 1;
-      var chainPct = null;
-      if (chainOn && isFinite(low) && low > 0 && isFinite(live) && live > 0) {
-        chainPct = (live / low - 1) * 100;
-      } else if (chainOn && rc.pct != null && isFinite(Number(rc.pct))) {
-        chainPct = Number(rc.pct);
-      }
-      out.passed = chainOn && chainPct != null && chainPct <= chainLimit + 1e-7;
-      out.detail = chainPct != null
-        ? chainPct.toFixed(1) + '%（需≤' + gatePctText(chainLimit) + '）'
-        : '—（需≤' + gatePctText(chainLimit) + '；未在买入链）';
-      if (ov && ov.enabled === false) {
-        out.passed = true;
-        out.detail += '（已停用）';
-      }
-      return out;
-    }
-
     if (kind === 'chain_high') {
       var prevHigh = Number(rc.high);
       out.passed = isFinite(prevHigh) && prevHigh > 0 && isFinite(live) && live < prevHigh - 1e-9;
