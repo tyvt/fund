@@ -470,3 +470,29 @@ def match_dynamic_display_name(name: str) -> str | None:
     if "价格区间" in n:
         return "yr_range"
     return None
+
+
+def lookback_days_from_dynamic_display_name(name: str) -> int | None:
+    """从条件展示名解析滚动窗口天数（与 detail 内「近N日低/高」一致）。"""
+    import re
+
+    n = str(name or "").strip()
+    if n in ("近1年价格区间", "近1年高点回撤"):
+        return 252
+    m = re.fullmatch(r"近(\d+)日低点涨幅", n)
+    if m:
+        return int(m.group(1))
+    m = re.fullmatch(r"近(\d+)日低点", n)
+    if m:
+        return int(m.group(1))
+    m = re.fullmatch(r"近(\d+)日高点回撤", n)
+    if m:
+        return int(m.group(1))
+    m = re.fullmatch(r"近(\d+)日高点", n)
+    if m:
+        return int(m.group(1))
+    if n.startswith("近") and "价格区间" in n:
+        m = re.match(r"近(\d+)日", n)
+        if m:
+            return int(m.group(1))
+    return None

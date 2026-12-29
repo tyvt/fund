@@ -603,8 +603,10 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
         return []
     from indicator_registry import (
         get_spec,
+        display_name as registry_display_name,
         match_dynamic_display_name,
         resolve_indicator_id,
+        lookback_days_from_dynamic_display_name,
     )
 
     out: list[dict] = []
@@ -619,6 +621,11 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
         detail = str(cond.get("detail") or "")
         tip = cond.get("tip") or ""
         iid = resolve_indicator_id(name) or match_dynamic_display_name(name)
+        if iid:
+            lb = lookback_days_from_dynamic_display_name(name)
+            show_name = registry_display_name(iid, lookback_days=lb)
+        else:
+            show_name = name
         spec = None
         if iid:
             try:
@@ -626,13 +633,13 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
             except Exception:  # noqa: BLE001 - 口径表异常不得中断 HTML 生成
                 spec = None
         if spec is None:
-            out.append({"id": iid, "name": name, "role": "info", "detail": detail, "tip": tip})
+            out.append({"id": iid, "name": show_name, "role": "info", "detail": detail, "tip": tip})
             continue
         if spec.tier == "sell_only":
             continue
         if spec.tier != "core":
             out.append({
-                "id": iid, "name": name, "role": "info", "detail": detail,
+                "id": iid, "name": show_name, "role": "info", "detail": detail,
                 "tip": tip or spec.tip or "",
             })
             continue
@@ -644,7 +651,7 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
         if metric is None or th is None:
             print(f"[warn] 指标清单降级为只读：{name}")
             out.append({
-                "id": iid, "name": name, "role": "info", "detail": detail,
+                "id": iid, "name": show_name, "role": "info", "detail": detail,
                 "tip": tip or spec.tip or "", "degraded": True,
             })
             continue
@@ -652,7 +659,7 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
         unit = metric.get("u") or ""
         out.append({
             "id": iid,
-            "name": name,
+            "name": show_name,
             "role": "gate",
             "kind": metric.get("k") or "compare",
             "op": op,
