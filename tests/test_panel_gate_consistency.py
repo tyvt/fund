@@ -1,6 +1,8 @@
 """面板/导出 cfg 与 describe_* 闸门单一真源一致。"""
 
 import json
+import pathlib
+import sys
 
 import pandas as pd
 import pytest
@@ -51,8 +53,8 @@ def test_cn_broad_configs_export_numeric():
 def test_markdown_threshold_snapshot_uses_live_criteria():
     """报告阈值表直接取回测 criteria，不含旧字段的过时阈值。"""
     conds = [
-        {"name": "股债利差分位", "detail": "20.5%（需≥30%）"},
-        {"name": "PE分位", "detail": "95.6%（需≤60%）"},
+        {"name": "股债利差分位(日频)", "detail": "20.5%（需≥30%）"},
+        {"name": "PE分位(日频)", "detail": "95.6%（需≤60%）"},
         {"name": "近252日回撤", "detail": "2.1%（需≥10%）"},
     ]
     table = pd.DataFrame({
@@ -87,7 +89,7 @@ def test_panel_and_daily_b_criteria_share_single_source(code):
     daily_criteria = _dividend_daily_criteria(None, code, snap)
     assert _criteria_to_rows(panel_criteria) == _criteria_to_rows(daily_criteria)
     assert [r["name"] for r in _criteria_to_rows(daily_criteria)] == [
-        "股债利差分位", "PE分位", "PB分位", "近252日回撤",
+        "股债利差分位(日频)", "PE分位(日频)", "PB分位(日频)", "近252日回撤",
     ]
     gate = describe_dividend_b_gate(code)
     assert format_dividend_gate_pct(gate["pct_below_high_floor"]) in _criteria_to_rows(daily_criteria)[-1]["detail"]
@@ -108,6 +110,85 @@ def test_drawdown_gate_pct_label_not_rounded_to_integer(monkeypatch):
 
 def test_threshold_fragment_strips_live_reading():
     assert _threshold_fragment("95.6%（需≤60%）") == "需≤60%"
+
+
+CHAIN_EXEMPT_FIXTURE = "tests/fixtures/chain_exempt_advice_consistency.json"
+
+
+def _chain_exempt_fixture_payload():
+    """按与生产同一链路重建悬停逐日条件与左上角 basis 条件。"""
+    import config
+    from backtest_html import build_advice_by_date
+    from export_advice_sqlite import _condition_payload
+    from price_position import make_chain_low_exempt_criterion
+
+    date = "2026-12-29"
+    pe = {
+        "name": "PE分位(日频)", "passed": True, "detail": "20.0%（需≤80%）",
+        "indicator_id": "pe_percentile",
+    }
+    specs = [
+        ("on_chain_pass", "399006", 2194.403, {"pct_above_low_since_buy": 0.002, "lookback_low_price": 2183.584}, 0.1),
+        ("on_chain_fail", "000688", 1151.28, {"pct_above_low_since_buy": 0.155, "lookback_low_price": 1100.0}, 0.1),
+        ("off_chain", "000852", 1151.28, {"lookback_low_price": 1100.0}, 0.1),
+        ("custom_threshold", "399330", 2194.403, {"pct_above_low_since_buy": 0.102, "lookback_low_price": 2183.584}, 0.105),
+    ]
+    cases = []
+    for label, code, close, extra, limit in specs:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(config, "BUY_LOW_DROP_EXEMPT_MAX_PCT", limit)
+            mp.setattr(sys.modules["config"], "BUY_LOW_DROP_EXEMPT_MAX_PCT", limit)
+            snap = {"code": code, "close": close, "low_lookback_days": 90, **extra}
+            chain = make_chain_low_exempt_criterion(snap, index_code=code)
+            conds = [pe, chain]
+            section = {"code": code, "snapshot": snap}
+            basis = {
+                "code": code, "name": code, "baseClose": close,
+                "conditions": [_condition_payload(section, c) for c in conds],
+                "buyConditions": [],
+            }
+            chart = {code: {
+                "dates": [date], "closes": [close], "buys": [False], "sells": [False],
+                "cond_by_date": {date: conds},
+            }}
+            hover = build_advice_by_date(chart, basis)[code][date]["conditions"]
+            cases.append({
+                "label": label, "code": code, "date": date, "close": close,
+                "thresholdPct": limit * 100, "basis": basis, "hoverRows": hover,
+            })
+    return {"config": _config_payload(), "cases": cases}
+
+
+def test_chain_exempt_hover_and_card_rows_strictly_consistent():
+    """悬停弹窗逐日条件与左上角卡片重算基准严格一致（上链/未上链/自定义阈值）。"""
+    fixture = json.loads(pathlib.Path(CHAIN_EXEMPT_FIXTURE).read_text(encoding="utf-8"))
+    generated = _chain_exempt_fixture_payload()
+    assert generated["cases"] == fixture["cases"]
+    for case in fixture["cases"]:
+        cond = case["basis"]["conditions"][-1]
+        assert cond["indicator_id"] == "chain_low_exempt"
+        rc = cond["recompute"]
+        assert rc["kind"] == "chain_exempt"
+        assert rc["threshold"] == case["thresholdPct"]
+        assert rc["on_chain"] is (case["label"] != "off_chain")
+        # 未上链时不得下发滚动低点，避免前端重算伪造「近N日低」读数
+        if not rc["on_chain"]:
+            assert rc["low"] is None
+        assert case["hoverRows"][-1]["detail"] in ("0.2%（需≤10%）", "15.5%（需≤10%）", "—（需≤10%；未在买入链）", "10.2%（需≤10.5%）")
+
+
+def test_chain_exempt_recompute_meta_by_display_name_without_id():
+    """旧条目缺 indicator_id 时按展示名仍分流为 chain_exempt，不被滚动低点分支吞掉。"""
+    from export_advice_sqlite import _recompute_meta
+    from indicator_registry import display_name
+
+    meta = _recompute_meta(
+        {"snapshot": {"close": 1000.0, "lookback_low_price": 900.0}},
+        {"name": display_name("chain_low_exempt")},
+    )
+    assert meta["kind"] == "chain_exempt"
+    assert meta["on_chain"] is False
+    assert meta["low"] is None
     assert _threshold_fragment("1.52（需≤1.7，增速 16.6%）") == "需≤1.7"
     assert _threshold_fragment(
         "收盘 1,312.46（近120日低 1,151.28，买入需≤1,312.46，=低点×1.14，较该低点涨幅≤14%）"

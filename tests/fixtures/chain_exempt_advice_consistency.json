@@ -1,0 +1,196 @@
+{
+  "config": {
+    "BUY_LOW_DROP_EXEMPT_MAX_PCT": 0.1,
+    "BUY_AMOUNT_DEFAULT": 50
+  },
+  "cases": [
+    {
+      "label": "on_chain_pass",
+      "code": "399006",
+      "date": "2026-12-29",
+      "close": 2194.403,
+      "thresholdPct": 10.0,
+      "basis": {
+        "code": "399006",
+        "name": "399006",
+        "baseClose": 2194.403,
+        "conditions": [
+          {
+            "name": "PE分位(日频)",
+            "passed": true,
+            "detail": "20.0%（需≤80%）",
+            "tip": null,
+            "indicator_id": "pe_percentile"
+          },
+          {
+            "name": "买入链内低点涨幅",
+            "passed": true,
+            "detail": "0.2%（需≤10%）",
+            "tip": "自按完整买门开仓起维护买入链；链内相对新低涨幅≤该上限时可连续买入（不受其它买门约束）；超上限当日结束豁免段。红利指数不适用。",
+            "indicator_id": "chain_low_exempt",
+            "recompute": {
+              "kind": "chain_exempt",
+              "threshold": 10.0,
+              "on_chain": true,
+              "low": 2190.0229540918162
+            }
+          }
+        ],
+        "buyConditions": []
+      },
+      "hoverRows": [
+        {
+          "name": "PE分位(日频)",
+          "passed": true,
+          "detail": "20.0%（需≤80%）"
+        },
+        {
+          "name": "买入链内低点涨幅",
+          "passed": true,
+          "detail": "0.2%（需≤10%）"
+        }
+      ]
+    },
+    {
+      "label": "on_chain_fail",
+      "code": "000688",
+      "date": "2026-12-29",
+      "close": 1151.28,
+      "thresholdPct": 10.0,
+      "basis": {
+        "code": "000688",
+        "name": "000688",
+        "baseClose": 1151.28,
+        "conditions": [
+          {
+            "name": "PE分位(日频)",
+            "passed": true,
+            "detail": "20.0%（需≤80%）",
+            "tip": null,
+            "indicator_id": "pe_percentile"
+          },
+          {
+            "name": "买入链内低点涨幅",
+            "passed": false,
+            "detail": "15.5%（需≤10%）",
+            "tip": "自按完整买门开仓起维护买入链；链内相对新低涨幅≤该上限时可连续买入（不受其它买门约束）；超上限当日结束豁免段。红利指数不适用。",
+            "indicator_id": "chain_low_exempt",
+            "recompute": {
+              "kind": "chain_exempt",
+              "threshold": 10.0,
+              "on_chain": true,
+              "low": 996.7792207792207
+            }
+          }
+        ],
+        "buyConditions": []
+      },
+      "hoverRows": [
+        {
+          "name": "PE分位(日频)",
+          "passed": true,
+          "detail": "20.0%（需≤80%）"
+        },
+        {
+          "name": "买入链内低点涨幅",
+          "passed": false,
+          "detail": "15.5%（需≤10%）"
+        }
+      ]
+    },
+    {
+      "label": "off_chain",
+      "code": "000852",
+      "date": "2026-12-29",
+      "close": 1151.28,
+      "thresholdPct": 10.0,
+      "basis": {
+        "code": "000852",
+        "name": "000852",
+        "baseClose": 1151.28,
+        "conditions": [
+          {
+            "name": "PE分位(日频)",
+            "passed": true,
+            "detail": "20.0%（需≤80%）",
+            "tip": null,
+            "indicator_id": "pe_percentile"
+          },
+          {
+            "name": "买入链内低点涨幅",
+            "passed": false,
+            "detail": "—（需≤10%；未在买入链）",
+            "tip": "自按完整买门开仓起维护买入链；链内相对新低涨幅≤该上限时可连续买入（不受其它买门约束）；超上限当日结束豁免段。红利指数不适用。",
+            "indicator_id": "chain_low_exempt",
+            "recompute": {
+              "kind": "chain_exempt",
+              "threshold": 10.0,
+              "on_chain": false,
+              "low": null
+            }
+          }
+        ],
+        "buyConditions": []
+      },
+      "hoverRows": [
+        {
+          "name": "PE分位(日频)",
+          "passed": true,
+          "detail": "20.0%（需≤80%）"
+        },
+        {
+          "name": "买入链内低点涨幅",
+          "passed": false,
+          "detail": "—（需≤10%；未在买入链）"
+        }
+      ]
+    },
+    {
+      "label": "custom_threshold",
+      "code": "399330",
+      "date": "2026-12-29",
+      "close": 2194.403,
+      "thresholdPct": 10.5,
+      "basis": {
+        "code": "399330",
+        "name": "399330",
+        "baseClose": 2194.403,
+        "conditions": [
+          {
+            "name": "PE分位(日频)",
+            "passed": true,
+            "detail": "20.0%（需≤80%）",
+            "tip": null,
+            "indicator_id": "pe_percentile"
+          },
+          {
+            "name": "买入链内低点涨幅",
+            "passed": true,
+            "detail": "10.2%（需≤10.5%）",
+            "tip": "自按完整买门开仓起维护买入链；链内相对新低涨幅≤该上限时可连续买入（不受其它买门约束）；超上限当日结束豁免段。红利指数不适用。",
+            "indicator_id": "chain_low_exempt",
+            "recompute": {
+              "kind": "chain_exempt",
+              "threshold": 10.5,
+              "on_chain": true,
+              "low": 1991.2912885662429
+            }
+          }
+        ],
+        "buyConditions": []
+      },
+      "hoverRows": [
+        {
+          "name": "PE分位(日频)",
+          "passed": true,
+          "detail": "20.0%（需≤80%）"
+        },
+        {
+          "name": "买入链内低点涨幅",
+          "passed": true,
+          "detail": "10.2%（需≤10.5%）"
+        }
+      ]
+    }
+  ]
+}
