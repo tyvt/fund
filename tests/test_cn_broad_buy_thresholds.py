@@ -41,30 +41,36 @@ def test_csi_breadth_000852_registered_with_pb_gate_off():
     cfg852 = get_cn_broad_signal_config("000852")
     assert cfg852["buy_pe_percentile_max"] == 0.0
     assert cfg852["buy_pb_percentile_max"] == 0.0
-    assert cfg852["buy_pe_abs_max"] == 25.0
+    assert cfg852["buy_pe_abs_max"] == 0.0
     assert cfg852["buy_pb_abs_max"] == 2.0
-    assert cfg852["buy_volume_ratio_max"] == 1.4
+    assert cfg852["buy_volume_ratio_max"] == 0.0
+    assert cfg852["buy_ma200_slope_enabled"] is False
 
 
 def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
+    """000852 已关闭绝对PE、成交额缩量比与 MA200 斜率三项（2026-12-29）：仅绝对PB 硬门继续拦截。"""
     import pandas as pd
 
     panel = pd.DataFrame(
         {
-            "pe": [24.0, 25.0, 25.01, 24.0, 24.0, None],
+            "pe": [24.0, 25.01, 999.0, 24.0, 24.0, None],
             "pb": [1.7, 1.7, 1.7, 2.5, 1.7, 1.7],
-            "volume_ratio": [1.4, 0.9, 0.9, 0.9, 1.41, 0.9],
+            "volume_ratio": [1.4, 1.41, 5.0, 0.9, 1.41, 0.9],
             "spread_percentile": [60.0] * 6,
             "year_range_position": [0.20] * 6,
-            "ma_slope_pct": [-0.01] * 6,
+            "ma_slope_pct": [-0.01, 0.03, 0.05, -0.01, 0.03, -0.01],
         }
     )
     m852 = vectorized_cn_broad_buy_mask(panel, "000852")
-    expected = [True, True, False, False, False, False]
+    expected = [True, True, True, False, True, True]
     assert [bool(x) for x in m852] == expected
     for i, want in enumerate(expected):
         snap = {**panel.iloc[i].to_dict(), "code": "000852"}
-        assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is want
+        ev = evaluate_cn_broad_buy(snap)
+        assert ev["is_buy"] is want
+        names = {c["name"] for c in ev["criteria"]}
+        assert not {"绝对PE(日频)", "成交额缩量比", "MA200斜率"} & names
+        assert "绝对PB(周频)" in names
 
 
 def test_399330_pe_max_override_only_this_index():
@@ -458,7 +464,6 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
     live_ev = evaluate_cn_broad_buy(live)
     hard = [
         c for c in live_ev["criteria"]
-        if c["name"] in ("绝对PE(日频)", "绝对PB(周频)", "成交额缩量比")
+        if c["name"] in ("绝对PE(日频)", "绝对PB(周频)", "成交额缩量比", "MA200斜率")
     ]
-    assert len(hard) == 3
-    assert all(c["passed"] for c in hard)
+    assert [c["name"] for c in hard] == ["绝对PB(周频)"]
