@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import re
 import sys
 
 import pandas as pd
@@ -193,3 +194,24 @@ def test_chain_exempt_recompute_meta_by_display_name_without_id():
     assert _threshold_fragment(
         "收盘 1,312.46（近120日低 1,151.28，买入需≤1,312.46，=低点×1.14，较该低点涨幅≤14%）"
     ) == "买入需≤1,312.46，=低点×1.14，较该低点涨幅≤14%"
+
+
+def test_generated_html_hover_matches_basis_all_indices():
+    """回测 HTML 中 7 指数末日悬停条件与左上角 basis 严格一致。"""
+    html = pathlib.Path("output/backtest/trade_inception_present.html")
+    if not html.exists():
+        pytest.skip("回测 HTML 未生成")
+    text = html.read_text(encoding="utf-8")
+    inline = json.loads(re.search(r"window\.__ADVICE_INLINE__=(\{.*?\});</script>", text, re.S).group(1))
+    by_date = json.loads(re.search(r"const ADVICE_BY_DATE = (\{.*?\});\s*\n", text, re.S).group(1))
+    assert set(by_date) == set(inline["basis"])
+
+    def as_line(c):
+        return ("✓" if c["passed"] else "✗") + " " + c["name"] + "  " + str(c.get("detail") or "")
+
+    for code, dates in by_date.items():
+        last_date = sorted(dates)[-1]
+        basis = inline["basis"][code].get("conditions") or []
+        basis_names = {c["name"] for c in basis}
+        hover = [as_line(c) for c in (dates[last_date].get("conditions") or []) if c["name"] in basis_names]
+        assert hover == [as_line(c) for c in basis], f"{code} {last_date} 悬停与建议卡必须逐行严格一致"

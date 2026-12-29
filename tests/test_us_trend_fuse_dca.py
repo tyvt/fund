@@ -14,11 +14,12 @@ def _snapshot(below_high, **overrides):
         "code": "NDX",
         "name": "纳斯达克100",
         "pct_below_high": below_high,
-        "close": 20000.0,
         "lookback_high_price": 21000.0,
         "data_date": "2026-12-05",
         "daily_history_days": 250,
     }
+    # close 须与 pct_below_high 自洽，否则买入上限通过态与趋势熔断不一致
+    snap.setdefault("close", 21000.0 * (1 - below_high) if isinstance(below_high, (int, float)) else 20000.0)
     snap.update(overrides)
     return snap
 
@@ -77,6 +78,24 @@ def test_display_rows_render_as_multiple_card_conditions():
     assert "收盘≤此价方可定投" in conds[1]["detail"]
     assert "19,950.00" in conds[1]["detail"]
     assert all("收盘" != c["name"] and "定投状态" != c["name"] for c in conds)
+
+
+def test_buy_ceil_display_row_passed_matches_close():
+    high = 7818.9302
+    above_ceil = _snapshot(
+        0.0496, code="SPX", close=7430.93, lookback_high_price=high,
+    )
+    res = evaluate_signal("spx", above_ceil)
+    assert res["is_buy"] is False
+    assert res["criteria"][0]["display_rows"][0][1] == "4.96%（需≥5%）"
+    assert res["criteria"][0]["display_rows"][1][2] is False
+
+    below_ceil = _snapshot(
+        1 - 7400.0 / high, code="SPX", close=7400.0, lookback_high_price=high,
+    )
+    res2 = evaluate_signal("spx", below_ceil)
+    assert res2["is_buy"] is True
+    assert res2["criteria"][0]["display_rows"][1][2] is True
 
 
 def test_format_section_fixed_amount_and_no_old_gates():

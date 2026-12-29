@@ -14,7 +14,15 @@ function loadEngine(inline) {
       __ADVICE_INLINE__: inline,
       getIndicatorOverrides: () => ({}),
     },
-    document: { readyState: 'complete', getElementById: () => null },
+    document: {
+      readyState: 'complete',
+      getElementById: () => null,
+      createElement: () => ({}),
+      body: { appendChild: () => {}, removeChild: () => {} },
+      addEventListener: () => {},
+    },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
     console,
   };
   sandbox.globalThis = sandbox;
@@ -87,4 +95,57 @@ test('chain_exempt 阈值缺失时取 config.BUY_LOW_DROP_EXEMPT_MAX_PCT', () =>
   });
   const card = engine.computeCard(base.code, { price: base.baseClose, pct: 0 }, {});
   assert.equal(card.conditions[1].detail, '—（需≤15.5%；未在买入链）');
+});
+
+test('趋势熔断小数精度与 Python signal_format.pct_text 一致（含 half 边界）', () => {
+  const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
+  if (!fs.existsSync(htmlPath)) return;
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const inline = JSON.parse(html.match(/window\.__ADVICE_INLINE__=(\{.*?\});<\/script>/s)[1]);
+  const engine = loadEngine(inline);
+  const high = inline.basis.SPX.conditions[0].recompute.high;
+  // 期望值来自 Python pct_text((1 - high*(1-v/100)/high)*100) 对同一 IEEE double 的输出
+  const cases = [
+    [4.96, '4.96%'],
+    [4.95, '4.9%'],
+    [9.95, '9.95%'],
+    [10.3, '10.3%'],
+    [50.0, '50.0%'],
+    [-4.96, '-4.96%'],
+  ];
+  for (const [v, expected] of cases) {
+    const card = engine.computeCard('SPX', { price: high * (1 - v / 100), pct: 0 }, {});
+    assert.equal(card.conditions[0].detail, `${expected}（需≥5%）`, `pctText(${v})`);
+  }
+});
+
+test('7 指数基准收盘下卡片与悬停弹窗逐行严格一致', () => {
+  const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
+  if (!fs.existsSync(htmlPath)) return;
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const inline = JSON.parse(html.match(/window\.__ADVICE_INLINE__=(\{.*?\});<\/script>/s)[1]);
+  const adviceByDate = JSON.parse(html.match(/const ADVICE_BY_DATE = (\{.*?\});\s*\n/s)[1]);
+  const engine = loadEngine(inline);
+  for (const code of Object.keys(adviceByDate)) {
+    const byDate = adviceByDate[code] || {};
+    const lastDate = Object.keys(byDate).sort().at(-1);
+    const card = engine.computeCard(code, { price: inline.basis[code].baseClose, pct: 0 }, {});
+    const basisNames = new Set(card.conditions.map((c) => c.name));
+    const hoverRows = (byDate[lastDate].conditions || []).filter((c) => basisNames.has(c.name));
+    assert.equal(hoverRows.length, basisNames.size, `${code} ${lastDate} 悬停缺少基础指标`);
+    assert.deepEqual(tipLines(card.conditions), hoverLines(hoverRows), `${code} ${lastDate} 卡片/悬停必须严格一致`);
+  }
+});
+
+test('近30日低点涨幅保留收盘前缀并随实时价更新', () => {
+  const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
+  if (!fs.existsSync(htmlPath)) return;
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const inline = JSON.parse(html.match(/window\.__ADVICE_INLINE__=(\{.*?\});<\/script>/s)[1]);
+  const engine = loadEngine(inline);
+  const base = inline.basis['399006'];
+  const card = engine.computeCard('399006', { price: base.baseClose, pct: 0 }, {});
+  assert.equal(card.conditions[0].detail, base.conditions[0].detail);
+  const moved = engine.computeCard('399006', { price: 2200.123, pct: 0 }, {});
+  assert.ok(moved.conditions[0].detail.startsWith('收盘 2,200.12（近30日低 '));
 });

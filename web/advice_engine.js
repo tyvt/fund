@@ -12,7 +12,12 @@
   }
   function pctText(v) {
     if (v == null || !isFinite(v)) return '—';
-    return v.toFixed(1) + '%';
+    // 与 Python signal_format.pct_text 同口径：贴近整数边界（如 4.96%）多留一位防误判
+    var one = Number(v.toFixed(1));
+    if (Math.abs(v - one) >= 0.005 && Math.abs(one - Math.round(one)) < 1e-9) {
+      return v.toFixed(2) + '%';
+    }
+    return one.toFixed(1) + '%';
   }
   // 与 Python format_dividend_gate_pct 同口径：整数不带 .0，非整数保留一位小数
   function gatePctText(v) {
@@ -128,20 +133,25 @@
     if (kind === 'low') {
       if (!isFinite(low) || low <= 0) return out;
       var above = live / low - 1;
+      // 仅「近N日低点涨幅」(price_position.make_price_position_criterion) 的静态明细带
+      // 「收盘 X（」前缀；旧「近N日低点」沿用无前缀格式，避免改变既有重算口径。
+      var closePrefix = /^近\d+日低点涨幅$/.test(out.name || '') && hasClosePrefix(entry.detail)
+        ? '收盘 ' + fmtPrice(live) + '（' : '';
+      var sepBeforeCeil = closePrefix ? '，' : '（';
       if (ovThreshold != null) {
         var lowFactor = 1 + ovThreshold / 100;
         var lowCeil = low * lowFactor;
         out.passed = live <= lowCeil;
-        out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
-          '（买入需≤' + fmtPrice(lowCeil) + '，=低点×' + trimNum(lowFactor) +
+        out.detail = closePrefix + '近' + lookback + '日低 ' + fmtPrice(low) +
+          sepBeforeCeil + '买入需≤' + fmtPrice(lowCeil) + '，=低点×' + trimNum(lowFactor) +
           '，较该低点涨幅≤' + trimNum(ovThreshold) + '%）';
       } else {
         // 买入上限口径：近N日低点 × (1 + 动态放宽)。导出端已把上限写入 detail 的解析中，
         // 这里用 detail 中「买入需≤X」的数值，保证与 Python 口径一致。
         var ceil = extractCeil(entry.detail);
         out.passed = ceil != null ? live <= ceil : above <= 0.07;
-        out.detail = '近' + lookback + '日低 ' + fmtPrice(low) +
-          '（买入需≤' + fmtPrice(ceil) + extractDerivation(entry.detail) + '）';
+        out.detail = closePrefix + '近' + lookback + '日低 ' + fmtPrice(low) +
+          sepBeforeCeil + '买入需≤' + fmtPrice(ceil) + extractDerivation(entry.detail) + '）';
       }
     } else if (kind === 'high') {
       if (!isFinite(high) || high <= 0) return out;
@@ -220,6 +230,9 @@
 
   // 保留 Python 端拼好的推导后缀（如「，=低点×1.10，较该低点涨幅≤10%」），
   // 避免实时价重算把关系说明抹掉；旧 detail 无后缀时返回空串，兼容历史数据。
+  function hasClosePrefix(detail) {
+    return /^收盘\s*[\d,\.]+（/.test(String(detail || ''));
+  }
   function extractDerivation(detail) {
     if (!detail) return '';
     var s = String(detail);

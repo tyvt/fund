@@ -118,7 +118,8 @@ def evaluate_signal(key: str, snapshot):
                 (
                     ceil,
                     f"{format_index_price(recover_price)}（收盘≤此价方可定投）",
-                    True,
+                    # 与前端 trend_ceil 同口径：close<=high*(1-threshold)（本分支等价于 is_buy）
+                    bool(close is not None and close <= recover_price),
                 )
             )
         criterion["display_rows"] = rows
