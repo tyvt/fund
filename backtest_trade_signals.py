@@ -311,27 +311,9 @@ def _cached_signal_pair(eval_pair_fn):
 
 
 def _cn_broad_row_snapshot(row, index_code):
-    from sell_trailing import row_field
+    from backtest_buy_signals import cn_broad_row_snapshot
 
-    return {
-        "code": index_code,
-        "pe": row_field(row, "pe"),
-        "pb": row_field(row, "pb"),
-        "volume_ratio": row_field(row, "volume_ratio"),
-        "pe_percentile": row_field(row, "pe_percentile"),
-        "pb_percentile": row_field(row, "pb_percentile"),
-        "dividend_percentile": row_field(row, "dividend_percentile"),
-        "spread_percentile": row_field(row, "spread_percentile"),
-        "market_pe_percentile": row_field(row, "market_pe_percentile"),
-        "dividend_yield": row_field(row, "dividend_yield"),
-        "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
-        "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
-        "pct_above_low": row_field(row, "pct_above_low"),
-        "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
-        "pct_below_high": row_field(row, "pct_below_high"),
-        "year_range_position": row_field(row, "year_range_position"),
-        "ma_slope_pct": row_field(row, "ma_slope_pct"),
-    }
+    return cn_broad_row_snapshot(row, index_code)
 
 
 def _cn_broad_signals(row, index_code):
@@ -1028,20 +1010,41 @@ def collect_trade_chart_tables(
             chain_high_by_date.get(ds) for ds in date_strs
         ] if len(date_strs) == len(panel_aug) else None
 
-        def _buy_with_chain_high(r, bf=base_buy_fn, highs=chain_high_by_date, dcol=date_col):
-            try:
-                if bf(r):
-                    return True
-            except Exception:  # noqa: BLE001 - 单行判据异常按非买处理
-                pass
+        def _buy_with_chain_high(
+            r,
+            bf=base_buy_fn,
+            highs=chain_high_by_date,
+            dcol=date_col,
+            ck=cond_kind,
+            ic=code,
+        ):
+            from sell_trailing import row_field
+
             d = r[dcol] if hasattr(r, "__getitem__") else None
             ds = str(d)[:10] if d is not None else ""
-            return chain_high_exempt_active(
-                {
-                    "close": row_field(r, "close"),
-                    LAST_BUY_CHAIN_HIGH_FIELD: highs.get(ds),
-                }
-            )
+            extra = {
+                "close": row_field(r, "close"),
+                LAST_BUY_CHAIN_HIGH_FIELD: highs.get(ds),
+                "ma_trend": row_field(r, "ma_trend"),
+            }
+            try:
+                if ck == "cn_broad":
+                    from backtest_buy_signals import cn_broad_row_snapshot
+
+                    snap = cn_broad_row_snapshot(r, ic)
+                    snap.update(extra)
+                    return bool(evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"])
+                if ck == "cyb":
+                    from backtest_buy_signals import _cyb_row_snapshot
+
+                    snap = dict(_cyb_row_snapshot(r))
+                    snap.update(extra)
+                    return bool(evaluate_cyb_signal(snap)["is_buy"])
+                if chain_high_exempt_active(extra):
+                    return True
+                return bool(bf(r))
+            except Exception:  # noqa: BLE001
+                return False
 
         panel = panel_aug
         buy_fn = _buy_with_chain_high

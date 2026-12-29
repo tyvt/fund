@@ -535,28 +535,39 @@ def _count_buy_days(
     }
 
 
-def _cn_broad_buy_snapshot(row, index_code):
+def cn_broad_row_snapshot(row, index_code):
+    """宽基 panel 行 → evaluate_cn_broad_buy snapshot（图表/回测共用）。"""
+    from price_position import LAST_BUY_CHAIN_HIGH_FIELD
     from sell_trailing import row_field
 
-    return evaluate_cn_broad_buy(
-        {
-            "code": index_code,
-            "pe": row_field(row, "pe"),
-            "pb": row_field(row, "pb"),
-            "volume_ratio": row_field(row, "volume_ratio"),
-            "pe_percentile": row_field(row, "pe_percentile"),
-            "pb_percentile": row_field(row, "pb_percentile"),
-            "dividend_percentile": row_field(row, "dividend_percentile"),
-            "spread_percentile": row_field(row, "spread_percentile"),
-            "dividend_yield": row_field(row, "dividend_yield"),
-            "pct_above_low": row_field(row, "pct_above_low"),
-            "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
-            "pct_below_high": row_field(row, "pct_below_high"),
-            "year_range_position": row_field(row, "year_range_position"),
-            "ma_slope_pct": row_field(row, "ma_slope_pct"),
-        },
-        buy_only=True,
-    )["is_buy"]
+    return {
+        "code": index_code,
+        "pe": row_field(row, "pe"),
+        "pb": row_field(row, "pb"),
+        "volume_ratio": row_field(row, "volume_ratio"),
+        "pe_percentile": row_field(row, "pe_percentile"),
+        "pb_percentile": row_field(row, "pb_percentile"),
+        "dividend_percentile": row_field(row, "dividend_percentile"),
+        "spread_percentile": row_field(row, "spread_percentile"),
+        "market_pe_percentile": row_field(row, "market_pe_percentile"),
+        "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
+        "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
+        "dividend_yield": row_field(row, "dividend_yield"),
+        "pct_above_low": row_field(row, "pct_above_low"),
+        "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
+        "pct_below_high": row_field(row, "pct_below_high"),
+        "year_range_position": row_field(row, "year_range_position"),
+        "ma_slope_pct": row_field(row, "ma_slope_pct"),
+        "ma_trend": row_field(row, "ma_trend"),
+        "close": row_field(row, "close"),
+        LAST_BUY_CHAIN_HIGH_FIELD: row_field(row, LAST_BUY_CHAIN_HIGH_FIELD),
+    }
+
+
+def _cn_broad_buy_snapshot(row, index_code):
+    return evaluate_cn_broad_buy(cn_broad_row_snapshot(row, index_code), buy_only=True)[
+        "is_buy"
+    ]
 
 
 def _cn_broad_chain_sell_row(row, index_code):
@@ -614,6 +625,7 @@ def _daily_criteria_snapshot(row, code, kind):
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
         "ma_slope_pct": _f("ma_slope_pct"),
+        "ma_trend": _f("ma_trend") if "ma_trend" in row else None,
         "close": _f("close"),
         "lookback_low_price": _f("lookback_low_price"),
         "lookback_high_price": _f("lookback_high_price"),
@@ -665,45 +677,16 @@ def _criteria_to_rows(criteria):
 
 def _dividend_daily_criteria(row, code, snap):
     """红利 evaluator 仅 bool：逐条件 passed/detail 与面板共用 B 闸构造源。"""
-    from dividend_data import (
-        build_dividend_b_criteria,
-        describe_dividend_b_gate,
-        get_dividend_signal_config,
+    from dividend_data import build_dividend_b_criteria, describe_dividend_b_gate
+
+    if describe_dividend_b_gate(code)["mode"] != "B":
+        return []
+    return build_dividend_b_criteria(
+        code,
+        snap.get("pb_percentile"),
+        snap.get("pct_below_high"),
+        include_fail_reason=False,
     )
-    sp = snap.get("spread_percentile")
-    pe_pct = snap.get("pe_percentile")
-
-    def _valid(v):
-        return v is not None and not pd.isna(v)
-
-    gate = describe_dividend_b_gate(code)
-    if gate["mode"] == "B":
-        criteria = build_dividend_b_criteria(
-            code,
-            sp,
-            pe_pct,
-            snap.get("pb_percentile"),
-            snap.get("pct_below_high"),
-            include_fail_reason=False,
-        )
-        return criteria
-    cfg = get_dividend_signal_config(code)
-    sp_min = cfg["buy_spread_percentile_min"]
-    pe_max = cfg["buy_pe_percentile_max"]
-    return [
-        make_criterion(
-            None,
-            _valid(sp) and float(sp) >= sp_min,
-            f"{float(sp):.1f}%（需≥{sp_min:g}%）" if _valid(sp) else "—",
-            indicator_id="spread_pct",
-        ),
-        make_criterion(
-            None,
-            _valid(pe_pct) and float(pe_pct) <= pe_max,
-            f"{float(pe_pct):.1f}%（需≤{pe_max:g}%）" if _valid(pe_pct) else "—",
-            indicator_id="pe_pct",
-        ),
-    ]
 
 
 def _daily_eval_result(kind, code, row, snap):
@@ -781,13 +764,52 @@ def _gate_row_python(row):
     return bool(_GATE_HINT_RE.search(detail) and "触发：" not in detail)
 
 
-def _evaluate_day_buy_python(rows, buy_meta=None):
+def _has_ma200_point_rows(rows):
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("indicator_id") == "ma200_point" or r.get("name") == "MA200点位":
+            return True
+    return False
+
+
+def _ma_trend_for_baseline(rows, ma_trend):
+    """滚动 MA200 缺日时（短测试样本）回退 cond metric.t。"""
+    if ma_trend is not None:
+        try:
+            f = float(ma_trend)
+            if f == f:
+                return f
+        except (TypeError, ValueError):
+            pass
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("indicator_id") != "ma200_point" and r.get("name") != "MA200点位":
+            continue
+        metric = r.get("metric") if isinstance(r.get("metric"), dict) else {}
+        t = metric.get("t")
+        if t is not None:
+            try:
+                return float(t)
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def _evaluate_day_buy_python(rows, buy_meta=None, *, close=None, ma_trend=None):
     """默认 overrides 下与 indicator_engine.evaluateDayBuy 一致。"""
-    if buy_meta is not None and isinstance(buy_meta.get("is_buy"), bool):
-        return bool(buy_meta["is_buy"])
+    from price_position import ma200_point_ok
+
+    ma_eff = _ma_trend_for_baseline(rows, ma_trend)
+    if _has_ma200_point_rows(rows):
+        if not ma200_point_ok(close, ma_eff):
+            return False
     if buy_meta is not None and buy_meta.get("chain_high_exempt"):
         return True
-    gates = [r for r in (rows or []) if _gate_row_python(r)]
+    if buy_meta is not None and isinstance(buy_meta.get("is_buy"), bool):
+        return bool(buy_meta["is_buy"])
+    gates = [r for r in (rows or []) if _gate_row_python(r) and r.get("indicator_id") != "ma200_point" and r.get("name") != "MA200点位"]
     if not gates:
         return False
     return all(bool(r.get("passed")) for r in gates)
@@ -802,13 +824,20 @@ def chart_series_baseline_mismatch(series: dict) -> int:
     dates = series["dates"]
     base_buys = series.get("buys") or []
     sells = series.get("sells") or []
+    # ma200 与图表 rolling(200) 同口径，用于 baseline 与 JS 逐日点位门对齐
+    closes = series.get("closes") or []
+    ma200s = series.get("ma200") or []
     bad = 0
     for i, d in enumerate(dates):
         if sells and i < len(sells) and sells[i]:
             continue
         day = str(d)
         rows = cbd.get(day) or []
-        now = _evaluate_day_buy_python(rows, meta_by.get(day))
+        close_i = closes[i] if i < len(closes) else None
+        ma_i = ma200s[i] if i < len(ma200s) else None
+        now = _evaluate_day_buy_python(
+            rows, meta_by.get(day), close=close_i, ma_trend=ma_i
+        )
         base = bool(base_buys[i]) if i < len(base_buys) else False
         if now != base:
             bad += 1
@@ -840,7 +869,7 @@ def daily_conditions_by_code(
                 criteria.append(high_row)
             high_exempt = bool(high_row and high_row.get("passed"))
             buy_meta = {
-                "is_buy": bool(ev.get("is_buy")) or high_exempt,
+                "is_buy": bool(ev.get("is_buy")),
                 "score": int(ev.get("score") or 0),
                 "total": int(ev.get("total") or 0),
                 "chain_high_exempt": high_exempt,

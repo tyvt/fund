@@ -189,27 +189,37 @@ def test_chain_high_exempt_still_active():
         **_cn_broad_fail_snapshot(0.25),
         "close": 90.0,
         "last_buy_chain_high": 100.0,
+        "ma_trend": 95.0,
     }
     assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is True
     cyb = {
         **_cyb_pass_gates_ma_up(pct_above_low=0.25),
         "close": 2000.0,
         "last_buy_chain_high": 2100.0,
+        "ma_trend": 2050.0,
     }
     assert evaluate_cyb_signal(cyb)["is_buy"] is True
+
+
+def test_chain_high_exempt_blocked_above_ma200_point():
+    snap = {
+        **_cn_broad_fail_snapshot(0.25),
+        "close": 4770.0,
+        "last_buy_chain_high": 4773.0,
+        "ma_trend": 4621.0,
+    }
+    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is False
 
 
 def test_dividend_and_us_no_longer_short_circuit_on_near_low():
     assert (
         is_buy_signal(
-            0.01, 10.0, 99.0, "H30269",
-            pct_above_low=0.10, pct_below_high=0.01, pb_percentile=99.0,
+            "H30269",
+            pct_below_high=0.01, pb_percentile=99.0,
         )
         is False
     )
     row = {
-        "spread_percentile": 10.0,
-        "pe_percentile": 99.0,
         "pb_percentile": 99.0,
         "pct_below_high": 0.01,
         "pct_above_low": 0.10,

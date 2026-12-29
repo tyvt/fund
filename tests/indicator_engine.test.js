@@ -347,6 +347,36 @@ test('所有指数均不走买入链内低点涨幅短路', () => {
   delete globalThis.__ADVICE_INLINE__;
 });
 
+test('MA200点位开关：收盘高于当日MA200时不买，关闭开关则移除买点', () => {
+  const maRow = metricRow('MA200点位', false, '收盘 110（MA200 100，需≤100点）', {
+    k: 'compare', v: 110, t: 100, o: '≤', u: '点', c: 110,
+  });
+  maRow.indicator_id = 'ma200_point';
+  maRow.hard_gate = true;
+  const pe = metricRow('PE分位(日频)', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' });
+  const s = {
+    dates: ['2024-06-01', '2024-06-02'],
+    closes: [110, 95],
+    ma200: [100, 100],
+    buys: [false, true],
+    sells: [false, false],
+    indicators: [{ name: 'MA200点位', role: 'toggle', kind: 'ma200_point', hint: '收盘≤当日MA200', op: '≤', unit: '点' }],
+    cond_by_date: {
+      '2024-06-01': [pe, maRow],
+      '2024-06-02': [pe, { ...maRow, passed: true, metric: { ...maRow.metric, v: 95 } }],
+    },
+    buy_meta_by_date: {
+      '2024-06-01': { is_buy: false },
+      '2024-06-02': { is_buy: true },
+    },
+  };
+  assert.equal(E.baselineMismatch(s), 0);
+  assert.deepEqual(E.recomputeBuys(s, {}).buys, [false, true]);
+  const off = E.recomputeBuys(s, { 'MA200点位': { enabled: false } });
+  assert.deepEqual(off.buys, [true, true]);
+  assert.deepEqual(off.added.map((p) => p[0]), ['2024-06-01']);
+});
+
 test('阈值覆盖移除建仓买入后，动态重放的链高豁免同步失效', () => {
   const peRow = (v, passed) => metricRow('绝对PE(日频)', passed, v + '倍（需≤25倍）', {
     k: 'compare', v, t: 25, o: '≤', u: '倍',
