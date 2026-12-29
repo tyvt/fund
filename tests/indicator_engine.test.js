@@ -346,3 +346,38 @@ test('所有指数均不走买入链内低点涨幅短路', () => {
   }
   delete globalThis.__ADVICE_INLINE__;
 });
+
+test('阈值覆盖移除建仓买入后，动态重放的链高豁免同步失效', () => {
+  const peRow = (v, passed) => metricRow('绝对PE(日频)', passed, v + '倍（需≤25倍）', {
+    k: 'compare', v, t: 25, o: '≤', u: '倍',
+  });
+  const chainRow = metricRow('上次连续买入最高点', true, '收盘 90（需<上次连续买入最高点 100）', {
+    k: 'chain_high', v: 90, t: 100,
+  });
+  const dates = ['2024-06-01', '2024-06-02', '2024-06-03'];
+  const s = {
+    dates,
+    closes: [100, 90, 88],
+    buys: [true, true, true],
+    sells: [false, false, false],
+    cond_by_date: {
+      '2024-06-01': [peRow(20, true), chainRow],
+      '2024-06-02': [peRow(30, false), chainRow],
+      '2024-06-03': [peRow(30, false), chainRow],
+    },
+    buy_meta_by_date: {
+      '2024-06-01': { is_buy: true, close: 100 },
+      '2024-06-02': { is_buy: true, close: 90 },
+      '2024-06-03': { is_buy: true, close: 88 },
+    },
+    chain_high_by_date: {
+      '2024-06-01': 100, '2024-06-02': 100, '2024-06-03': 100,
+    },
+  };
+  const strict = { '绝对PE(日频)': { enabled: true, threshold: 19 } };
+  assert.equal(E.baselineMismatch(s), 0);
+  assert.deepEqual(E.recomputeBuys(s, strict).buys, [false, false, false]);
+  // 区间筛选也必须从全序列首日重放买入链，不能继承基线静态链高
+  assert.deepEqual(E.recomputeBuys(s, strict, '2024-06-02').buys, [false, false]);
+  assert.deepEqual(E.recomputeBuys(s, {}, '2024-06-02').buys, [true, true]);
+});

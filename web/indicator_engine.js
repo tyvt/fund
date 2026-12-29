@@ -207,8 +207,7 @@
 
     for (var i = 0; i < dates.length; i++) {
       var d = String(dates[i]);
-      if (start && d < start) continue;
-      if (end && d > end) continue;
+      var inRange = (!start || d >= start) && (!end || d <= end);
       var isSell = !!(sells && sells[i]);
       var base = !!(baseBuys && baseBuys[i]);
       if (isSell) {
@@ -216,7 +215,9 @@
         chainHighVal = null;
       }
       var close = closes ? num(closes[i]) : null;
-      var chainHighNow = chainHighActive ? chainHighVal
+      // 有阈值覆盖时买入链状态必须从全序列首日按当前阈值重放，
+      // 不能沿用基线静态 chain_high_by_date（否则已移除的建仓买入会残留旧链高）。
+      var chainHighNow = hasOverrides ? (chainHighActive ? chainHighVal : null)
         : (chainHighBy[d] != null ? num(chainHighBy[d]) : null);
       var now = !isSell && evaluateDayBuy(cbd[d], ov, metaByDate[d], chainHighNow, close);
       if (hasOverrides && now && close != null) {
@@ -227,6 +228,7 @@
           chainHighVal = Math.max(chainHighVal, close);
         }
       }
+      if (!inRange) continue;
       out.dates.push(d);
       out.closes.push(closes ? closes[i] : null);
       out.buys.push(now);
