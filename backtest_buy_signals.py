@@ -168,11 +168,8 @@ class BacktestPanels:
                 bond_history=self.bond_history,
             )
             if panel is not None and not panel.empty:
-                from dividend_data import is_buy_signal_row
-
                 panel = attach_since_buy_low_column(
                     panel,
-                    lambda r, c=index_code: is_buy_signal_row(r, c),
                     index_code=index_code,
                 )
             self._dividend[index_code] = panel
@@ -206,6 +203,7 @@ class BacktestPanels:
                 panel,
                 lambda r, c=index_code: _cn_broad_buy_snapshot(r, c),
                 index_code=index_code,
+                sell_fn=lambda r, c=index_code: _cn_broad_chain_sell_row(r, c),
             )
             self._cn_broad[index_code] = panel
         return self._cn_broad[index_code]
@@ -262,6 +260,7 @@ class BacktestPanels:
                 self._cyb,
                 lambda r: evaluate_cyb_signal(_cyb_row_snapshot(r))["is_buy"],
                 index_code=CYB_INDEX["code"],
+                sell_fn=_cyb_chain_sell_row,
             )
         return self._cyb
 
@@ -560,6 +559,19 @@ def _cn_broad_buy_snapshot(row, index_code):
     )["is_buy"]
 
 
+def _cn_broad_chain_sell_row(row, index_code):
+    from cn_broad_signal import evaluate_cn_broad_sell
+
+    snap = _daily_criteria_snapshot(row, index_code, "cn_broad")
+    return bool(evaluate_cn_broad_sell(snap).get("is_sell"))
+
+
+def _cyb_chain_sell_row(row):
+    from cyb_signal import cyb_valuation_sell_decision
+
+    return cyb_valuation_sell_decision(_cyb_row_snapshot(row))[0]
+
+
 def _us_buy_snapshot(key, row):
     from sell_trailing import row_field
 
@@ -629,18 +641,22 @@ def _criteria_to_rows(criteria):
         display_rows = c.get("display_rows")
         if display_rows:
             for name, detail, passed in display_rows:
-                rows.append(
-                    {"name": name, "passed": bool(passed), "detail": detail or "—"}
-                )
+                row = {"name": name, "passed": bool(passed), "detail": detail or "—"}
+                if c.get("display_only"):
+                    row["hard_gate"] = True
+                rows.append(row)
         else:
             detail = c.get("detail")
-            rows.append(
-                {
-                    "name": c.get("name"),
-                    "passed": bool(c.get("passed")),
-                    "detail": detail if detail not in (None, "") else "—",
-                }
-            )
+            row = {
+                "name": c.get("name"),
+                "passed": bool(c.get("passed")),
+                "detail": detail if detail not in (None, "") else "—",
+            }
+            if c.get("display_only"):
+                row["hard_gate"] = True
+            if c.get("show_if_buy"):
+                row["aux"] = True
+            rows.append(row)
     return rows
 
 
@@ -651,12 +667,6 @@ def _dividend_daily_criteria(row, code, snap):
         describe_dividend_b_gate,
         get_dividend_signal_config,
     )
-    from price_position import (
-        buy_low_drop_exempt,
-        exempt_pct_above_low,
-        make_low_drop_exempt_criterion,
-    )
-
     sp = snap.get("spread_percentile")
     pe_pct = snap.get("pe_percentile")
 
@@ -673,9 +683,6 @@ def _dividend_daily_criteria(row, code, snap):
             snap.get("pct_below_high"),
             include_fail_reason=False,
         )
-        exempt_pct = exempt_pct_above_low(snap)
-        if buy_low_drop_exempt(exempt_pct):
-            criteria = [*criteria, make_low_drop_exempt_criterion(exempt_pct)]
         return criteria
     cfg = get_dividend_signal_config(code)
     sp_min = cfg["buy_spread_percentile_min"]
@@ -696,32 +703,131 @@ def _dividend_daily_criteria(row, code, snap):
     ]
 
 
+def _daily_eval_result(kind, code, row, snap):
+    """单日 evaluator 完整结果（含 is_buy/score/total），供 cond_json 与 buy_meta。"""
+    from us_index_signal import evaluate_signal
+
+    if kind == "cn_broad":
+        return evaluate_cn_broad_buy(snap, buy_only=False)
+    if kind == "cyb":
+        return evaluate_cyb_signal(snap)
+    if kind == "us":
+        return evaluate_signal(code, snap)
+    if kind == "dividend":
+        from dividend_data import is_buy_signal_row
+
+        is_buy = bool(is_buy_signal_row(row, code))
+        criteria = _dividend_daily_criteria(row, code, snap)
+        passed = sum(1 for c in criteria if c and c.get("passed"))
+        total = len(criteria)
+        return {
+            "criteria": criteria,
+            "is_buy": is_buy,
+            "score": passed if is_buy else 0,
+            "total": total,
+        }
+    return None
+
+
+def _cond_json_blob(rows, buy_meta=None):
+    """cond_json 序列化形态：{rows, buy_meta}；buy_meta 为 None 时省略键以省体积。"""
+    payload = {"rows": rows or []}
+    if buy_meta is not None:
+        payload["buy_meta"] = buy_meta
+    return payload
+
+
+def _unpack_cond_by_date_entry(entry):
+    """兼容旧版 list 与新版 {rows, buy_meta}。"""
+    if isinstance(entry, dict) and "rows" in entry:
+        return entry.get("rows") or [], entry.get("buy_meta")
+    if isinstance(entry, list):
+        return entry, None
+    return [], None
+
+
+_GATE_HINT_RE = None
+
+
+def _gate_row_python(row):
+    """与 web/indicator_engine.js isGateRow 同口径（用于无 buy_meta 时的买点重算）。"""
+    import re
+
+    global _GATE_HINT_RE
+    if _GATE_HINT_RE is None:
+        _GATE_HINT_RE = re.compile(r"需≤|需≥|买入需≤|收盘≤此价|需<|需>")
+    skip = {
+        "回撤加码", "转弱判定规则", "路径A·20日收益", "路径B·收盘vs MA20",
+        "路径B·60日回撤", "趋势转弱", "PE高位连续确认", "买入上限",
+    }
+    if not isinstance(row, dict) or row.get("aux"):
+        return False
+    name = str(row.get("name") or "")
+    detail = str(row.get("detail") or "")
+    if name in skip:
+        return False
+    if "触发：" in detail or "本卖点走" in detail or "已满足路径" in detail:
+        return False
+    if row.get("hard_gate") or row.get("hardGate"):
+        return True
+    return bool(_GATE_HINT_RE.search(detail) and "触发：" not in detail)
+
+
+def _evaluate_day_buy_python(rows, buy_meta=None):
+    """默认 overrides 下与 indicator_engine.evaluateDayBuy 一致。"""
+    if buy_meta is not None and isinstance(buy_meta.get("is_buy"), bool):
+        return bool(buy_meta["is_buy"])
+    gates = [r for r in (rows or []) if _gate_row_python(r)]
+    if not gates:
+        return False
+    return all(bool(r.get("passed")) for r in gates)
+
+
+def chart_series_baseline_mismatch(series: dict) -> int:
+    """嵌入 HTML 的 series 与 cond_json/buy_meta 在默认参数下买点失配天数。"""
+    if not series or not isinstance(series.get("dates"), list):
+        return 0
+    cbd = series.get("cond_by_date") or {}
+    meta_by = series.get("buy_meta_by_date") or {}
+    dates = series["dates"]
+    base_buys = series.get("buys") or []
+    sells = series.get("sells") or []
+    bad = 0
+    for i, d in enumerate(dates):
+        if sells and i < len(sells) and sells[i]:
+            continue
+        day = str(d)
+        rows = cbd.get(day) or []
+        now = _evaluate_day_buy_python(rows, meta_by.get(day))
+        base = bool(base_buys[i]) if i < len(base_buys) else False
+        if now != base:
+            bad += 1
+    return bad
+
+
 def daily_conditions_by_code(
     code, panel, kind, *, date_col="date"
 ):
-    """逐交易日重建 criteria 真实读数 {date_str: [{name,passed,detail}, ...]}。
+    """逐交易日重建 criteria 与买点元数据 {date_str: {rows, buy_meta}}。
 
-    kind ∈ {"cn_broad","cyb","us","dividend"}；evaluator 异常/列缺失时该日返回 []
+    kind ∈ {"cn_broad","cyb","us","dividend"}；evaluator 异常/列缺失时该日 rows=[]
     （交由上层回退 recompute），不硬失败。
     """
-    from us_index_signal import evaluate_signal
-
     if panel is None or getattr(panel, "empty", True):
         return {}
     out = {}
     for _, row in panel.iterrows():
         snap = _daily_criteria_snapshot(row, code, kind)
         try:
-            if kind == "cn_broad":
-                criteria = evaluate_cn_broad_buy(snap, buy_only=False)["criteria"]
-            elif kind == "cyb":
-                criteria = evaluate_cyb_signal(snap)["criteria"]
-            elif kind == "us":
-                criteria = evaluate_signal(code, snap)["criteria"]
-            elif kind == "dividend":
-                criteria = _dividend_daily_criteria(row, code, snap)
-            else:
+            ev = _daily_eval_result(kind, code, row, snap)
+            if ev is None:
                 continue
+            criteria = ev.get("criteria") or []
+            buy_meta = {
+                "is_buy": bool(ev.get("is_buy")),
+                "score": int(ev.get("score") or 0),
+                "total": int(ev.get("total") or 0),
+            }
         except Exception:
             continue
         d = row.get(date_col)
@@ -730,7 +836,7 @@ def daily_conditions_by_code(
         if d is None or (not isinstance(d, str) and pd.isna(d)):
             continue
         date_str = d[:10] if isinstance(d, str) else pd.to_datetime(d).strftime("%Y-%m-%d")
-        out[date_str] = _criteria_to_rows(criteria)
+        out[date_str] = _cond_json_blob(_criteria_to_rows(criteria), buy_meta)
     return out
 
 
@@ -1426,6 +1532,8 @@ def _cyb_row_snapshot(row):
         "pct_below_high": row.get("pct_below_high"),
         "year_range_position": row.get("year_range_position"),
         "ma_slope_pct": row.get("ma_slope_pct"),
+        "weekly_pe_pct": row.get("weekly_pe_pct"),
+        "weekly_pb_pct": row.get("weekly_pb_pct"),
         "close": row.get("close"),
         "recent_signal_buy_avg": row.get("recent_signal_buy_avg"),
         "peak_since_last_buy": row.get("peak_since_last_buy"),
@@ -1502,6 +1610,7 @@ def _iter_backtest_configs(panels):
             "buy_mask_fn": lambda p, c=code: vectorized_cn_broad_buy_mask(p, c),
             "date_col": "date",
             "price_col": "close",
+            "cond_kind": "cn_broad",
             "note": "日频，每交易日评估",
         }
 
@@ -1513,6 +1622,7 @@ def _iter_backtest_configs(panels):
         "buy_fn": lambda r: evaluate_cyb_signal(_cyb_row_snapshot(r))["is_buy"],
         "date_col": "date",
         "price_col": "close",
+        "cond_kind": "cyb",
         "note": "日频，每交易日评估",
     }
 
@@ -1526,6 +1636,7 @@ def _iter_backtest_configs(panels):
             "buy_fn": lambda r, k=key: _us_buy_snapshot(k, r),
             "date_col": "date",
             "price_col": "close",
+            "cond_kind": "us",
             "note": US_INDEX_NOTES[key],
         }
 
@@ -1608,7 +1719,10 @@ def build_daily_table_range(
         import json
 
         out["cond_json"] = [
-            json.dumps(cond_by_date.get(str(d), []), ensure_ascii=False)
+            json.dumps(
+                cond_by_date.get(str(d), _cond_json_blob([], None)),
+                ensure_ascii=False,
+            )
             for d in out["date"]
         ]
     return out
@@ -1637,6 +1751,15 @@ def collect_daily_tables(
             )
             if sim_amt == 0:
                 continue
+        cond_by_date = None
+        kind = cfg.get("cond_kind")
+        if kind:
+            cond_by_date = daily_conditions_by_code(
+                cfg["code"],
+                cfg["panel"],
+                kind,
+                date_col=cfg["date_col"],
+            )
         table = build_daily_table_range(
             cfg["panel"],
             date_range.start,
@@ -1647,6 +1770,7 @@ def collect_daily_tables(
             amount=sim_amt,
             buy_mask_fn=cfg.get("buy_mask_fn"),
             index_code=cfg["code"],
+            cond_by_date=cond_by_date,
         )
         if table.empty:
             continue
