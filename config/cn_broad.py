@@ -41,6 +41,7 @@ _CN_BROAD_CFG_SUFFIX = {
     "buy_range_lookback_days": "BUY_RANGE_LOOKBACK_DAYS",
     "buy_trend_ma_days": "BUY_TREND_MA_DAYS",
     "buy_trend_slope_lookback_days": "BUY_TREND_SLOPE_LOOKBACK_DAYS",
+    "buy_ma200_slope_enabled": "BUY_MA200_SLOPE_ENABLED",
     "buy_trend_min_ma_slope_pct": "BUY_TREND_MIN_MA_SLOPE_PCT",
     "buy_trend_downtrend_max_range_pct": "BUY_TREND_DOWNTREND_MAX_RANGE_PCT",
     "sell_trailing_drawdown_pct": "SELL_TRAILING_DRAWDOWN_PCT",
@@ -130,6 +131,8 @@ def _cn_broad_index_defaults(**overrides):
         "buy_range_lookback_days": 252,
         "buy_trend_ma_days": 200,
         "buy_trend_slope_lookback_days": 60,
+        # MA200 斜率禁买闸门开关：False 时关闸且不展示该指标（仅显式覆盖的指数生效）
+        "buy_ma200_slope_enabled": True,
         "buy_trend_min_ma_slope_pct": -0.02,
         "buy_trend_downtrend_max_range_pct": 0.10,
         "sell_trailing_drawdown_pct": None,
@@ -183,7 +186,9 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         buy_spread_percentile_min=0,
         buy_require_spread=False,
         # 2026-12-25 profit 最大化消融：距120日低点上限 0.12→0.20（370→456 买，profit +12,168 元）
-        buy_max_above_low_pct=0.20,
+        # 2026-12-29 用户要求：移除「近120日低点涨幅」与「MA200斜率」指标（连买入判定一并移除）
+        buy_max_above_low_pct=None,
+        buy_ma200_slope_enabled=False,
         buy_min_drawdown_from_high_pct=None,
         buy_max_year_range_pct=None,
         buy_mid_range_max_above_low_pct=0.05,
@@ -291,6 +296,7 @@ def get_cn_broad_signal_config(index_code):
             "sell_momentum_confirm_enabled",
             "pe_jump_freeze_enabled",
             "buy_rescue_enabled",
+            "buy_ma200_slope_enabled",
         ):
             raw = None
             for name in env_names:

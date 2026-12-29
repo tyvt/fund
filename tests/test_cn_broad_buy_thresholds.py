@@ -83,7 +83,9 @@ def test_399330_pe_max_override_only_this_index():
     assert get_cn_broad_signal_config("000688")["buy_pe_percentile_max"] == 0.0
     assert get_cn_broad_signal_config("000688")["buy_pb_percentile_max"] == 0.0
     assert get_cn_broad_signal_config("000688")["buy_weekly_pb_pct_max"] == 0.0
-    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.20
+    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] is None
+    assert get_cn_broad_signal_config("000688")["buy_ma200_slope_enabled"] is False
+    assert get_cn_broad_signal_config("399330")["buy_ma200_slope_enabled"] is True
 
 
 def test_399330_120d_low_gate_removed():
@@ -140,10 +142,8 @@ def test_399330_year_range_gate_removed():
     assert list(vectorized_cn_broad_buy_mask(panel, "399330")) == [True, True, True]
 
 
-def test_000688_above_low_boundary_and_relax():
-    """通用近低距低点机制在仍启用该闸的 000688 上保留覆盖。"""
-    cfg = get_cn_broad_signal_config("000688")
-    assert cfg["buy_max_above_low_pct"] == 0.20
+def test_000688_above_low_boundary_and_relax_when_enabled_by_env(monkeypatch):
+    """通用近低距低点机制在 env 显式开启该闸时仍保留覆盖。"""
     assert abs(effective_max_above_low_pct(0.20, 0.10, 0.20, 0.04, 0.45, 0.06) - 0.24) < 1e-9
     assert effective_max_above_low_pct(0.20, 0.50, 0.20, 0.04, 0.45, 0.06) == 0.06
 
@@ -163,15 +163,48 @@ def test_000688_above_low_boundary_and_relax():
             "ma_slope_pct": -0.01,
         }
 
-    ok = evaluate_cn_broad_buy(_688(0.20))
-    assert ok["is_buy"] is True
-    price = next(c for c in ok["criteria"] if "日低点" in c["name"])
-    assert "需≤20%" in price["detail"]
+    key = "CN_BROAD_000688_BUY_MAX_ABOVE_LOW_PCT"
+    monkeypatch.setenv(key, "0.20")
+    get_cn_broad_signal_config.cache_clear()
+    try:
+        ok = evaluate_cn_broad_buy(_688(0.20))
+        assert ok["is_buy"] is True
+        price = next(c for c in ok["criteria"] if "日低点" in c["name"])
+        assert "需≤20%" in price["detail"]
 
-    blocked = evaluate_cn_broad_buy(_688(0.201))
-    assert blocked["is_buy"] is False
-    price_b = next(c for c in blocked["criteria"] if "日低点" in c["name"])
-    assert price_b["passed"] is False
+        blocked = evaluate_cn_broad_buy(_688(0.201))
+        assert blocked["is_buy"] is False
+        price_b = next(c for c in blocked["criteria"] if "日低点" in c["name"])
+        assert price_b["passed"] is False
+    finally:
+        monkeypatch.delenv(key, raising=False)
+        get_cn_broad_signal_config.cache_clear()
+
+
+def test_000688_above_low_and_ma200_gates_removed():
+    """科创50 移除近120日低点涨幅与 MA200 斜率门：高涨幅、正斜率仍可买且不展示。"""
+    cfg = get_cn_broad_signal_config("000688")
+    assert cfg["buy_max_above_low_pct"] is None
+    assert cfg["buy_ma200_slope_enabled"] is False
+    snap = {
+        "code": "000688",
+        "pe": 30.0,
+        "weekly_pe_pct": 99.0,
+        "weekly_pb_pct": 5.0,
+        "pe_percentile": 10.0,
+        "pb_percentile": None,
+        "market_pe_percentile": 20.0,
+        "spread_percentile": 96.0,
+        "year_range_position": 0.30,
+        "pct_above_low": 0.50,
+        "pct_below_high": 0.30,
+        "ma_slope_pct": 0.05,
+    }
+    ev = evaluate_cn_broad_buy(snap)
+    assert ev["is_buy"] is True
+    assert all(c.get("indicator_id") not in ("above_low", "ma200_slope") for c in ev["criteria"])
+    assert "日低点" not in ev["summary"]
+    assert "MA200斜率" not in ev["summary"]
 
 
 def test_000688_absolute_pe_gate_boundary():
@@ -219,7 +252,7 @@ def test_000688_buy_max_above_low_env_override(monkeypatch):
     finally:
         monkeypatch.delenv(key, raising=False)
         get_cn_broad_signal_config.cache_clear()
-    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] == 0.20
+    assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] is None
 
 
 def test_399330_pe_boundary_normal_range():

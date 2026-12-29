@@ -71,7 +71,7 @@ def test_cn_broad_slope_non_positive_allows_buy(code, slope):
     assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is True
 
 
-@pytest.mark.parametrize("code", ["399330", "000688", "000852"])
+@pytest.mark.parametrize("code", ["399330", "000852"])
 @pytest.mark.parametrize("slope", [0.0001, 0.03, None, float("nan"), "abc"])
 def test_cn_broad_slope_up_or_missing_blocks_buy(code, slope):
     snap = _cn_broad_snapshot(slope=slope, code=code)
@@ -82,6 +82,30 @@ def test_cn_broad_slope_up_or_missing_blocks_buy(code, slope):
     assert gate["passed"] is False
     assert gate["display_only"] is True
     assert gate["applicable"] is True
+
+
+@pytest.mark.parametrize("slope", [0.0001, 0.03, None, float("nan"), "abc"])
+def test_000688_ma200_slope_gate_removed(slope):
+    """科创50 已关闭 MA200 斜率买入闸与指标展示（2026-12-29 用户要求）。"""
+    ev = evaluate_cn_broad_buy(_cn_broad_snapshot(slope=slope, code="000688"))
+    assert ev["is_buy"] is True
+    assert all(c.get("indicator_id") != "ma200_slope" for c in ev["criteria"])
+    assert "MA200斜率" not in ev["summary"]
+    assert "斜率向上" not in ev["summary"]
+    panel = pd.DataFrame(
+        {
+            "pe": [30.0, 30.0],
+            "weekly_pe_pct": [99.0, 99.0],
+            "weekly_pb_pct": [5.0, 5.0],
+            "pe_percentile": [10.0, 10.0],
+            "spread_percentile": [96.0, 96.0],
+            "year_range_position": [0.30, 0.30],
+            "pct_above_low": [0.50, 0.50],
+            "pct_below_high": [0.30, 0.30],
+            "ma_slope_pct": [slope, slope],
+        }
+    )
+    assert list(vectorized_cn_broad_buy_mask(panel, "000688")) == [True, True]
 
 
 def test_cn_broad_slope_criterion_not_in_scoring():

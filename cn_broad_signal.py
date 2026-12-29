@@ -646,7 +646,8 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and pb_abs_ok
         and vr_ok
     ) or _cn_broad_rescue_buy(snapshot, cfg)
-    ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
+    ma200_enabled = cfg.get("buy_ma200_slope_enabled", True)
+    ma200_ok = (not ma200_enabled) or ma200_slope_ok(snapshot.get("ma_slope_pct"))
     from price_position import exempt_pct_above_low
 
     low_drop_exempt = buy_low_drop_exempt(exempt_pct_above_low(snapshot))
@@ -786,10 +787,11 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 indicator_id="pe_freeze",
             ),
         ]
-    display_criteria = [
-        *display_criteria,
-        make_ma200_slope_criterion(snapshot.get("ma_slope_pct")),
-    ]
+    if ma200_enabled:
+        display_criteria = [
+            *display_criteria,
+            make_ma200_slope_criterion(snapshot.get("ma_slope_pct")),
+        ]
     if low_drop_exempt:
         display_criteria.append(make_low_drop_exempt_criterion(exempt_pct_above_low(snapshot)))
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
@@ -995,7 +997,8 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         )
         mask = mask | pd.Series(rescue, index=panel.index)
     slope = panel["ma_slope_pct"] if "ma_slope_pct" in panel.columns else pd.Series(pd.NA, index=panel.index)
-    mask = mask & ma200_slope_mask(slope)
+    if cfg.get("buy_ma200_slope_enabled", True):
+        mask = mask & ma200_slope_mask(slope)
     since_buy_low = (
         _col("pct_above_low_since_buy")
         if "pct_above_low_since_buy" in panel.columns
