@@ -1541,6 +1541,9 @@ def test_render_backtest_html_includes_stats_tips():
     assert "statsEl.innerHTML = statsHtml" in html
     assert "buildStatsHtml(stats)" in html
     assert "statsEl.textContent" not in html
+    # 实时卖点判据与卖点重算必须基于全量买入链 fullBuys，不能用区间截断的 rec.buys
+    assert "IndicatorEngine.recomputeSellCriteria(series, fullBuys, sellOv)" in html
+    assert "IndicatorEngine.recomputeSells(series, fullBuys, sellOv, start, end)" in html
 
 
 def test_parse_indicator_metric_variants():
@@ -1876,3 +1879,59 @@ def test_advice_engine_manual_overrides_update_card_text_and_signal(tmp_path):
     assert got["auto"]["detail"].startswith("近120日低 1,151.28（买入需≤1,381.54，=低点×1.2，")
     assert got["auto"]["passed"] is True
     assert got["auto"]["names"] == got["def"]["names"]
+
+
+def test_trailing_sell_fallback_rows_and_advice_projection():
+    from backtest_html import (
+        _trailing_sell_fallback_rows_by_date,
+        build_advice_by_date,
+    )
+
+    series = {
+        "dates": ["2024-01-01", "2024-01-02", "2024-01-03"],
+        "closes": [100.0, 120.0, 116.0],
+        "buys": [True, False, False],
+        "sells": [False, False, True],
+        "cond_by_date": {
+            "2024-01-03": [
+                {"name": "卖出触发", "passed": True, "detail": "图表当日标记为卖出信号"}
+            ]
+        },
+    }
+    basis = {
+        "000852": {
+            "panelSellIndicators": [
+                {"name": "自买入峰值回撤", "role": "gate", "cfgKey": "sell_trailing_drawdown_pct", "threshold": 3.0},
+                {"name": "浮盈", "role": "gate", "cfgKey": "sell_min_unrealized_gain_pct", "threshold": 10.0},
+                {"name": "持有天数", "role": "gate", "cfgKey": "sell_trailing_min_hold_days", "threshold": 1},
+            ]
+        }
+    }
+    rows = _trailing_sell_fallback_rows_by_date(series, basis["000852"])
+    assert [r["name"] for r in rows["2024-01-03"]] == [
+        "浮盈", "自买入峰值回撤", "持有天数"
+    ]
+    assert rows["2024-01-03"][0]["detail"] == "16.00%（触发：≥10%）"
+    assert rows["2024-01-03"][1]["detail"] == "-3.33%（触发：≤-3%）"
+    assert rows["2024-01-03"][2]["detail"] == "2日（触发：≥1日）"
+    advice = build_advice_by_date({"000852": series}, basis)
+    assert advice["000852"]["2024-01-03"]["sellMetrics"] == rows["2024-01-03"]
+
+    # 与 JS recomputeSellCriteria 同源：同一买入链/收盘序列下数值格式一致
+    import json
+    import subprocess
+    from pathlib import Path
+
+    script = (
+        "const E=require('./web/indicator_engine.js');"
+        "const s=" + json.dumps(
+            {**series, "sell_indicators": basis["000852"]["panelSellIndicators"]},
+            ensure_ascii=False,
+        )
+        + ";process.stdout.write(JSON.stringify(E.recomputeSellCriteria(s,s.buys,{})));"
+    )
+    proc = subprocess.run(
+        ["node", "-e", script], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    )
+    assert json.loads(proc.stdout)["2024-01-03"] == rows["2024-01-03"]

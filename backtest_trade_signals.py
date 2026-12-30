@@ -248,6 +248,7 @@ def _run_index_trades(
     valuation_sell_fn=None,
     date_col="date",
     valuation_price_col=None,
+    capture_state=False,
 ):
     if valuation_sell_fn is None and has_sell and trailing_cfg is not None:
         if code == CYB_INDEX["code"] and CYB_SELL_ENABLED:
@@ -271,6 +272,7 @@ def _run_index_trades(
             trailing_cfg=trailing_cfg,
             valuation_price_col=valuation_price_col,
             index_code=code,
+            capture_state=capture_state,
         )
     return simulate_trades(
         panel,
@@ -826,16 +828,17 @@ def resolve_chart_sell_dates(
     buy_fn,
     date_col="date",
     price_col="close",
+    capture_state=False,
 ):
     """按波段回测模拟结果返回图表用卖出日期。"""
     amt = get_chart_buy_amount(code, amounts)
     if amt <= 0:
-        return []
+        return ([], []) if capture_state else []
     sim_amt = _resolve_trade_amount(
         code, amt, amounts, panel, start_date, end_date, buy_fn, date_col
     )
     if sim_amt == 0:
-        return []
+        return ([], []) if capture_state else []
 
     if cn_broad_any_sell_enabled(code):
         trail_cfg = _cn_broad_trailing_cfg(code)
@@ -852,7 +855,13 @@ def resolve_chart_sell_dates(
                 trailing_cfg=trail_cfg,
                 date_col=date_col,
                 valuation_price_col=price_col,
+                capture_state=capture_state,
             )
+            if capture_state:
+                return (
+                    (stats.get("sell_dates", []), stats.get("sell_replay_state", []))
+                    if stats else ([], [])
+                )
             return stats.get("sell_dates", []) if stats else []
 
     # 创业板卖出日期：与回测同口径（单一粗移动止盈）
@@ -871,7 +880,13 @@ def resolve_chart_sell_dates(
                 trailing_cfg=trail_cfg,
                 date_col=date_col,
                 valuation_price_col=price_col,
+                capture_state=capture_state,
             )
+            if capture_state:
+                return (
+                    (stats.get("sell_dates", []), stats.get("sell_replay_state", []))
+                    if stats else ([], [])
+                )
             return stats.get("sell_dates", []) if stats else []
 
     for key, meta in US_INDEX_META.items():
@@ -891,10 +906,16 @@ def resolve_chart_sell_dates(
                 trailing_cfg=trail_cfg,
                 date_col=date_col,
                 valuation_price_col=price_col,
+                capture_state=capture_state,
             )
+            if capture_state:
+                return (
+                    (stats.get("sell_dates", []), stats.get("sell_replay_state", []))
+                    if stats else ([], [])
+                )
             return stats.get("sell_dates", []) if stats else []
 
-    return []
+    return ([], []) if capture_state else []
 
 
 def append_sell_dates_to_chart_table(
@@ -969,6 +990,7 @@ def collect_trade_chart_tables(
         price_col="close",
         cond_kind=None,
         valuation_col=None,
+        sell_replay_state_fn=None,
     ):
         from backtest_buy_signals import BacktestRange, _chart_simulate_amount
         from price_position import LAST_BUY_CHAIN_HIGH_FIELD, chain_high_exempt_active
@@ -1097,6 +1119,21 @@ def collect_trade_chart_tables(
                 buy_fn=buy_fn,
             )
         tables.append({"name": name, "code": code, "table": table})
+        if sell_replay_state_fn:
+            state = sell_replay_state_fn()
+            if state:
+                tables[-1]["sell_replay_state"] = state
+        if cond_kind == "cn_broad":
+            from backtest_html import _momentum_features_for_panel
+
+            feat = _momentum_features_for_panel(
+                panel,
+                code,
+                table["date"].astype(str).tolist(),
+                date_col=date_col,
+            )
+            if feat:
+                tables[-1]["momentum_features"] = feat
 
     # 红利低波底仓（如 H30269）：与 backtest_all 的 INDICES 分支保持一致，
     # 使其进入图表下拉；仅接受含估值列的面板，避免未来配置扩展引入非红利指数时绘图异常。
@@ -1129,12 +1166,20 @@ def collect_trade_chart_tables(
                 c, p, start_date, end_date, amounts, bf,
             )
 
+        def _cn_sell_state(c=code, p=panel, bf=buy_fn, enabled=sell_on):
+            if not enabled:
+                return []
+            return resolve_chart_sell_dates(
+                c, p, start_date, end_date, amounts, bf, capture_state=True,
+            )[1]
+
         _maybe_add(
             panel,
             code,
             item["name"],
             buy_fn,
             sell_dates_fn=_cn_sell_dates if sell_on else None,
+            sell_replay_state_fn=_cn_sell_state if sell_on else None,
             cond_kind="cn_broad",
         )
 
@@ -1144,12 +1189,18 @@ def collect_trade_chart_tables(
     def _cyb_sell_dates(c=CYB_INDEX["code"], p=cyb_panel, bf=cyb_buy):
         return resolve_chart_sell_dates(c, p, start_date, end_date, amounts, bf)
 
+    def _cyb_sell_state(c=CYB_INDEX["code"], p=cyb_panel, bf=cyb_buy):
+        return resolve_chart_sell_dates(
+            c, p, start_date, end_date, amounts, bf, capture_state=True,
+        )[1]
+
     _maybe_add(
         cyb_panel,
         CYB_INDEX["code"],
         CYB_INDEX["name"],
         cyb_buy,
         sell_dates_fn=_cyb_sell_dates,
+        sell_replay_state_fn=_cyb_sell_state,
         cond_kind="cyb",
     )
 
@@ -1163,12 +1214,20 @@ def collect_trade_chart_tables(
                 return []
             return resolve_chart_sell_dates(c, p, start_date, end_date, amounts, bf)
 
+        def _us_sell_state(c=meta["code"], p=daily, bf=us_buy, enabled=us_index_sell_enabled(key)):
+            if not enabled:
+                return []
+            return resolve_chart_sell_dates(
+                c, p, start_date, end_date, amounts, bf, capture_state=True,
+            )[1]
+
         _maybe_add(
             daily,
             meta["code"],
             meta["name"],
             us_buy,
             sell_dates_fn=_us_sell_dates if us_index_sell_enabled(key) else None,
+            sell_replay_state_fn=_us_sell_state if us_index_sell_enabled(key) else None,
             cond_kind="us",
         )
 

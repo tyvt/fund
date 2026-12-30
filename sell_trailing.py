@@ -170,6 +170,7 @@ def simulate_trades_trailing(
     trailing_cfg=None,
     valuation_price_col=None,
     index_code=None,
+    capture_state=False,
 ):
     """按日模拟买入；卖出支持移动止盈（优先）+ 可选估值卖点，触发即全部清仓。"""
     from backtest_trade_signals import (
@@ -214,6 +215,7 @@ def simulate_trades_trailing(
     sell_dates = []
     sell_details = []
     sold_since_buy = False
+    sell_replay_state = []
 
     trail = trailing_cfg or {}
     use_trailing = trail.get("trailing_drawdown_pct") is not None
@@ -298,6 +300,13 @@ def simulate_trades_trailing(
                 is_buy = False
 
         buy_amount = _resolve_buy_amount(amount, row) if is_buy else 0.0
+        if capture_state:
+            sell_replay_state.append([
+                round(avg_cost, 6) if can_sell and avg_cost is not None else None,
+                round(peak_since_buy, 6) if can_sell else None,
+                days_since if can_sell else None,
+                round(buy_amount, 6) if is_buy and buy_amount > 0 else 0.0,
+            ])
         if is_buy and buy_amount > 0:
             new_units = buy_amount / price
             fresh_position = units <= 0 or sold_since_buy
@@ -379,6 +388,7 @@ def simulate_trades_trailing(
         "buy_dates": buy_dates,
         "sell_dates": sell_dates,
         "sell_details": sell_details,
+        **({"sell_replay_state": sell_replay_state} if capture_state else {}),
         "trade_nav_daily": trade_capital.trade_nav_daily,
         "trade_nav_dates": trade_capital.trade_nav_dates,
         "cashflows": trade_capital.cashflows(),

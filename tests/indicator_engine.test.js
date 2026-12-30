@@ -496,3 +496,270 @@ test('recomputeSells pe_clear 调高清仓线可消除卖点', () => {
   assert.deepEqual(E.recomputeSells(s, s.buys, {}), [false, true]);
   assert.deepEqual(E.recomputeSells(s, s.buys, { '双PE清仓线': { threshold: 99 } }), [false, false]);
 });
+
+test('recomputeSellCriteria 给出卖出日三项指标实测值与触发阈值', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 120, 116, 130],
+    buys: [true, false, false, false],
+    sells: [false, false, false, false],
+    sell_indicators: [
+      { name: '自买入峰值回撤', role: 'gate', threshold: 3, unit: '%',
+        cfgKey: 'sell_trailing_drawdown_pct', sellMode: 'trailing' },
+      { name: '浮盈', role: 'gate', threshold: 10, unit: '%',
+        cfgKey: 'sell_min_unrealized_gain_pct', sellMode: 'trailing' },
+      { name: '持有天数', role: 'gate', threshold: 1, unit: '日',
+        cfgKey: 'sell_trailing_min_hold_days', sellMode: 'trailing' },
+    ],
+  };
+  const rows = E.recomputeSellCriteria(s, s.buys, {})['2024-01-03'];
+  assert.deepEqual(rows.map((r) => [r.name, r.passed, r.detail]), [
+    ['浮盈', true, '16.00%（触发：≥10%）'],
+    ['自买入峰值回撤', true, '-3.33%（触发：≤-3%）'],
+    ['持有天数', true, '2日（触发：≥1日）'],
+  ]);
+  const strict = E.recomputeSellCriteria(s, s.buys, { '自买入峰值回撤': { threshold: 5 } });
+  assert.deepEqual(strict, {});
+  const loose = E.recomputeSellCriteria(s, s.buys, { '自买入峰值回撤': { threshold: 2 } });
+  assert.equal(loose['2024-01-03'][1].detail, '-3.33%（触发：≤-2%）');
+});
+
+test('动量卖点按开关/阈值重放，并给出实测值与触发阈值', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 110, 105, 95],
+    buys: [true, false, false, false],
+    sells: [false, false, false, false],
+    sell_indicators: [
+      { name: '自身PE分位(日频)·估值高位线', role: 'gate', threshold: 90, unit: '%',
+        cfgKey: 'sell_momentum_trim_pe_pct', sellMode: 'momentum' },
+      { name: '自身PE分位(日频)·高档清仓线', role: 'gate', threshold: 95, unit: '%',
+        cfgKey: 'sell_momentum_clear_pe_pct', sellMode: 'momentum' },
+      { name: 'PE高位连续确认', role: 'gate', threshold: 3, unit: '日',
+        cfgKey: 'sell_momentum_confirm_days', sellMode: 'momentum' },
+      { name: '自买入峰值回撤', role: 'gate', threshold: 12.5, unit: '%',
+        cfgKey: 'sell_momentum_trail_drawdown_pct', sellMode: 'momentum' },
+      { name: '路径A·20日收益', role: 'gate', threshold: 0, unit: '%',
+        cfgKey: 'sell_momentum_weak_ret20_pct', sellMode: 'momentum' },
+      { name: '路径B·60日回撤', role: 'gate', threshold: -8, unit: '%',
+        cfgKey: 'sell_momentum_weak_dd60_pct', sellMode: 'momentum' },
+    ],
+    momentum_features: {
+      '2024-01-01': { pe_percentile: 50, ret20: 0.05, ma20: 100, dd60: -0.05 },
+      '2024-01-02': { pe_percentile: 95, ret20: 0.05, ma20: 100, dd60: -0.05 },
+      '2024-01-03': { pe_percentile: 96, ret20: -0.02, ma20: 108, dd60: -0.09 },
+      '2024-01-04': { pe_percentile: 97, ret20: -0.10, ma20: 110, dd60: -0.20 },
+    },
+  };
+  const active = { 'PE高位连续确认': { threshold: 3 } };
+  assert.deepEqual(E.recomputeSells(s, s.buys, active), [false, false, false, true]);
+  const criteria = E.recomputeSellCriteria(s, s.buys, active)['2024-01-04'];
+  assert.equal(criteria[0].detail, '97.0%（需≥95%，高档线）');
+  assert.equal(criteria[1].detail, '连续 3 个交易日≥90%（需≥3 日）');
+  assert.ok(criteria.some((r) => r.detail === '-10.00%（路径A 需<0.00%）'));
+  assert.ok(criteria.some((r) => r.detail === '-13.64%（触发：≤-12.5%）'));
+  assert.deepEqual(E.recomputeSells(s, s.buys, { 'PE高位连续确认': { threshold: 4 } }),
+    [false, false, false, false]);
+  assert.deepEqual(E.recomputeSells(s, s.buys, { '路径A·20日收益': { threshold: -20 } }),
+    [false, false, false, true]); // 仍走路径B
+  assert.deepEqual(E.recomputeSells(s, s.buys, {
+    '路径A·20日收益': { threshold: -20 }, '路径B·60日回撤': { threshold: -30 },
+  }), [false, false, false, false]);
+  assert.deepEqual(E.recomputeSells(s, s.buys, { '自身PE分位(日频)·估值高位线': { enabled: false } }),
+    [false, false, false, false]);
+});
+
+test('动量卖点持仓链不按252日截断，长持仓仍可触发并给出实测值', () => {
+  const n = 300;
+  const dates = Array.from({ length: n }, (_, i) => '2024-' + String(Math.floor(i / 30) + 1).padStart(2, '0') + '-' + String((i % 30) + 1).padStart(2, '0'));
+  const closes = Array(n).fill(100);
+  const buys = Array(n).fill(false);
+  buys[0] = true;
+  const sells = Array(n).fill(false);
+  const mf = {};
+  for (let i = 0; i < n; i++) {
+    mf[dates[i]] = { pe_percentile: i < n - 3 ? 50 : 96, ret20: 0.05, ma20: 105, dd60: -0.02 };
+  }
+  mf[dates[n - 1]] = { pe_percentile: 96, ret20: 0.05, ma20: 105, dd60: -0.10 };
+  const s = {
+    dates, closes, buys, sells, momentum_features: mf,
+    sell_indicators: [
+      { name: '自身PE分位(日频)·估值高位线', role: 'gate', threshold: 90, unit: '%',
+        cfgKey: 'sell_momentum_trim_pe_pct', sellMode: 'momentum' },
+      { name: 'PE高位连续确认', role: 'gate', threshold: 3, unit: '日',
+        cfgKey: 'sell_momentum_confirm_days', sellMode: 'momentum' },
+      { name: '路径B·60日回撤', role: 'gate', threshold: -8, unit: '%',
+        cfgKey: 'sell_momentum_weak_dd60_pct', sellMode: 'momentum' },
+    ],
+  };
+  const active = { 'PE高位连续确认': { threshold: 3 } };
+  const rec = E.recomputeSells(s, s.buys, active);
+  assert.equal(rec.filter(Boolean).length, 1);
+  assert.equal(rec[n - 1], true);
+  const rows = E.recomputeSellCriteria(s, s.buys, active)[dates[n - 1]];
+  assert.equal(rows[0].detail, '96.0%（需≥90%，估值高位线）');
+  assert.equal(rows[1].detail, '连续 3 个交易日≥90%（需≥3 日）');
+  assert.ok(rows.some((r) => r.detail === '-10.00%（路径B 需≤-8.00% 且同时收盘<MA20）'));
+});
+
+test('移动止盈每个门禁用视为不要求，阈值各自生效且判据行同步省略', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 150, 180, 160],
+    buys: [true, false, false, false],
+    sells: [false, false, false, true],
+    buy_amounts: [50, 0, 0, 0],
+    sell_indicators: [
+      { name: '自买入峰值回撤', role: 'gate', threshold: 10, unit: '%',
+        cfgKey: 'sell_trailing_drawdown_pct', sellMode: 'trailing' },
+      { name: '浮盈', role: 'gate', threshold: 50, unit: '%',
+        cfgKey: 'sell_min_unrealized_gain_pct', sellMode: 'trailing' },
+      { name: '持有天数', role: 'gate', threshold: 1, unit: '日',
+        cfgKey: 'sell_trailing_min_hold_days', sellMode: 'trailing' },
+    ],
+    sell_replay_state: [
+      [null, null, null, 50],
+      [100, 150, 1, 0],
+      [100, 180, 2, 0],
+      [100, 180, 3, 0],
+    ],
+  };
+  // 默认播种状态复现基线卖点（浮盈 60%、回撤 11.11%、持有 3 日）
+  assert.deepEqual(E.recomputeSells(s, s.buys, { '自买入峰值回撤': { threshold: 10 } }),
+    [false, false, false, true]);
+  const rows = E.recomputeSellCriteria(s, s.buys, { '自买入峰值回撤': { threshold: 10 } })['2024-01-04'];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].detail, '60.00%（触发：≥50%）');
+  // 关闭任一门都不得回退默认值，也不得清空卖点；判据行省略该门
+  for (const name of ['自买入峰值回撤', '浮盈', '持有天数']) {
+    const off = { [name]: { enabled: false } };
+    assert.equal(E.resolveTrailingSellThresholds(s, off)[
+      name === '自买入峰值回撤' ? 'ddPct' : name === '浮盈' ? 'minGain' : 'minHold'
+    ], null, name + ' 禁用应为 null');
+    assert.equal(E.recomputeSells(s, s.buys, off).filter(Boolean).length > 0, true,
+      name + ' 禁用不应清除卖点');
+    const allRows = Object.values(E.recomputeSellCriteria(s, s.buys, off)).flat();
+    assert.equal(allRows.some(r => r.name === name), false, name + ' 禁用应省略判据行');
+  }
+  // 每个门阈值收紧到实测值以上都可消除该卖点
+  for (const [name, threshold] of [['自买入峰值回撤', 20], ['浮盈', 70], ['持有天数', 5]]) {
+    assert.deepEqual(E.recomputeSells(s, s.buys, { [name]: { threshold } }),
+      [false, false, false, false], name + ' 收紧应消除卖点');
+  }
+});
+
+test('移动止盈仅在决策与基线分歧时按图表买点分叉，否则沿用基线持仓状态', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-06'],
+    closes: [100, 150, 180, 160, 170, 130],
+    buys: [true, false, false, true, false, false], // 第 4 日为图表额外买点，基线模拟未买
+    sells: [false, false, false, true, false, false],
+    buy_amounts: [50, 0, 0, 0, 0],
+    sell_indicators: [
+      { name: '自买入峰值回撤', role: 'gate', threshold: 10, unit: '%',
+        cfgKey: 'sell_trailing_drawdown_pct', sellMode: 'trailing' },
+      { name: '浮盈', role: 'gate', threshold: 50, unit: '%',
+        cfgKey: 'sell_min_unrealized_gain_pct', sellMode: 'trailing' },
+      { name: '持有天数', role: 'gate', threshold: 1, unit: '日',
+        cfgKey: 'sell_trailing_min_hold_days', sellMode: 'trailing' },
+    ],
+    sell_replay_state: [
+      [null, null, null, 50],
+      [100, 150, 1, 0],
+      [100, 180, 2, 0],
+      [100, 180, 3, 0],
+      [null, null, null, 0],
+      [null, null, null, 0],
+      [null, null, null, 0],
+    ],
+  };
+  // 基线卖点后沿用基线清仓状态，不被图表额外买点污染
+  assert.deepEqual(E.recomputeSells(s, s.buys, { '自买入峰值回撤': { threshold: 10 } }), s.sells);
+  // 回撤阈值收紧到 15% 时第 4 日（索引 3）与基线分歧，随后第 4 日图表买点重新建仓
+  const changed = E.recomputeSells(s, s.buys, {
+    '自买入峰值回撤': { threshold: 15 }, '浮盈': { enabled: false },
+  });
+  assert.equal(changed[3], false);
+  assert.equal(changed[5], true); // 新仓 160→130 触发回撤 18.75%
+});
+
+test('动量卖出六个门逐一开关或调阈值均改变卖点或判据', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04'],
+    closes: [100, 110, 95, 90],
+    buys: [true, false, false, false],
+    sells: [false, false, false, false],
+    sell_indicators: [
+      { name: '自身PE分位(日频)·估值高位线', role: 'gate', threshold: 90, unit: '%',
+        cfgKey: 'sell_momentum_trim_pe_pct', sellMode: 'momentum' },
+      { name: '自身PE分位(日频)·高档清仓线', role: 'gate', threshold: 95, unit: '%',
+        cfgKey: 'sell_momentum_clear_pe_pct', sellMode: 'momentum' },
+      { name: 'PE高位连续确认', role: 'gate', threshold: 3, unit: '日',
+        cfgKey: 'sell_momentum_confirm_days', sellMode: 'momentum' },
+      { name: '自买入峰值回撤', role: 'gate', threshold: 12.5, unit: '%',
+        cfgKey: 'sell_momentum_trail_drawdown_pct', sellMode: 'momentum' },
+      { name: '路径A·20日收益', role: 'gate', threshold: 0, unit: '%',
+        cfgKey: 'sell_momentum_weak_ret20_pct', sellMode: 'momentum' },
+      { name: '路径B·60日回撤', role: 'gate', threshold: -8, unit: '%',
+        cfgKey: 'sell_momentum_weak_dd60_pct', sellMode: 'momentum' },
+    ],
+    momentum_features: {
+      '2024-01-01': { pe_percentile: 50, ret20: 0.05, ma20: 100, dd60: -0.05 },
+      '2024-01-02': { pe_percentile: 95, ret20: 0.05, ma20: 100, dd60: -0.05 },
+      '2024-01-03': { pe_percentile: 96, ret20: -0.02, ma20: 108, dd60: -0.09 },
+      '2024-01-04': { pe_percentile: 97, ret20: -0.10, ma20: 110, dd60: -0.20 },
+    },
+  };
+  const active = { 'PE高位连续确认': { threshold: 3 } };
+  const baseSells = E.recomputeSells(s, s.buys, active);
+  const baseRows = E.recomputeSellCriteria(s, s.buys, active)['2024-01-04'].map(r => r.detail).join('|');
+  // 关闭确认或估值高位门均短路，提前触发卖点
+  assert.equal(E.recomputeSells(s, s.buys,
+    Object.assign({}, active, { 'PE高位连续确认': { enabled: false } }))[2], true);
+  assert.equal(E.recomputeSells(s, s.buys,
+    Object.assign({}, active, {
+      'PE高位连续确认': { enabled: false },
+      '自身PE分位(日频)·估值高位线': { enabled: false },
+    }))[2], true);
+  assert.equal((E.recomputeSellCriteria(s, s.buys,
+    Object.assign({}, active, { '自身PE分位(日频)·估值高位线': { enabled: false } }))['2024-01-04'] || [])
+    .some(r => r.name === '自身PE分位(日频)'), false);
+  // 其余各门关闭或阈值变化时，卖点或判据明细必须变化
+  for (const [name, ov] of [
+    ['自身PE分位(日频)·高档清仓线', { '自身PE分位(日频)·高档清仓线': { enabled: false } }],
+    ['自买入峰值回撤', { '自买入峰值回撤': { enabled: false } }],
+    ['路径A·20日收益', { '路径A·20日收益': { enabled: false } }],
+    ['路径B·60日回撤', { '路径B·60日回撤': { enabled: false } }],
+  ]) {
+    const sells = E.recomputeSells(s, s.buys, Object.assign({}, active, ov));
+    const rows = (E.recomputeSellCriteria(s, s.buys, Object.assign({}, active, ov))['2024-01-04'] || [])
+      .map(r => r.detail).join('|');
+    assert.ok(sells.join(',') !== baseSells.join(',') || rows !== baseRows,
+      name + ' 关闭后应改变卖点或判据');
+  }
+  assert.equal(E.recomputeSellCriteria(s, s.buys,
+    Object.assign({}, active, { '自买入峰值回撤': { threshold: 30 } }))['2024-01-04']
+    .some(r => r.detail === '-18.18%（触发：≤-30%）'), true);
+  assert.equal(E.recomputeSells(s, s.buys,
+    Object.assign({}, active, { '路径A·20日收益': { threshold: -20 },
+      '路径B·60日回撤': { threshold: -30 } })).filter(Boolean).length, 0);
+});
+
+test('双PE清仓卖出开关与清仓线均生效', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02'],
+    closes: [100, 100],
+    buys: [true, false],
+    sells: [false, true],
+    sell_indicators: [
+      { name: '双PE清仓', role: 'toggle', sellMode: 'pe_clear' },
+      { name: '双PE清仓线', role: 'gate', threshold: 90, op: '≥', unit: '%',
+        cfgKey: 'DUAL_PE_CLEAR_SELL_PCT', sellMode: 'pe_clear' },
+    ],
+    cond_by_date: {
+      '2024-01-02': [{ name: '自身PE分位(日频)', detail: '95.0%（触发：>90%）' }],
+    },
+  };
+  assert.deepEqual(E.recomputeSells(s, s.buys, {}), [false, true]);
+  assert.deepEqual(E.recomputeSells(s, s.buys, { '双PE清仓线': { threshold: 99 } }), [false, false]);
+});

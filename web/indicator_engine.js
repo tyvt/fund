@@ -133,6 +133,12 @@
     return isFinite(n) ? n : null;
   }
 
+  function dayDiffDays(a, b) {
+    var ta = Date.parse(String(a).slice(0, 10) + 'T00:00:00Z');
+    var tb = Date.parse(String(b).slice(0, 10) + 'T00:00:00Z');
+    return isFinite(ta) && isFinite(tb) ? Math.round((ta - tb) / 86400000) : null;
+  }
+
   /** 取某门当前通过态：默认阈值沿用基线 passed（避免展示四舍五入导致边界失配）；
    *  开关关闭视为通过；阈值改动后按结构化 metric 重算。 */
   function gatePassed(row, override) {
@@ -299,14 +305,343 @@
 
   function trailingSellHit(close, cost, peak, minGainPct, ddPct, minHold, daysHeld) {
     if (close == null || cost == null || cost <= 0 || peak == null || peak <= 0) return false;
-    if (minGainPct == null || ddPct == null) return false;
-    var gain = (close - cost) / cost;
-    if (gain < minGainPct / 100.0 - 1e-9) return false;
+    // 勾选关闭的门槛视为「不要求」，而非恢复默认值或拦截全部卖出
+    if (minGainPct != null && (close - cost) / cost < minGainPct / 100.0 - 1e-9) return false;
     if (minHold != null && daysHeld != null && daysHeld < minHold) return false;
-    return (peak - close) / peak >= ddPct / 100.0 - 1e-9;
+    if (ddPct != null && (peak - close) / peak < ddPct / 100.0 - 1e-9) return false;
+    return true;
   }
 
   /** 卖点重算（当前以移动止盈阈值为主；未调卖门时沿用基线 sells）。 */
+  function resolveTrailingSellThresholds(series, sellOverrides) {
+    var defs = collectSellIndicatorDefs(series);
+    if (sellModeFromDefs(defs) !== 'trailing') return null;
+    var sellOv = sellOverrides || {};
+    function resolveGate(names, cfgKey) {
+      var disabled = false;
+      var threshold = null;
+      for (var i = 0; i < names.length; i++) {
+        var o = sellOv[names[i]] || sellOv[cfgKey];
+        if (o && o.enabled === false) disabled = true;
+        if (o && o.threshold != null && Number(o.threshold) === Number(o.threshold)) {
+          threshold = num(o.threshold);
+        }
+        if (defs[names[i]] && defs[names[i]].threshold != null && threshold == null) {
+          threshold = num(defs[names[i]].threshold);
+        }
+      }
+      return disabled ? null : threshold;
+    }
+    var minGain = resolveGate(['浮盈', '最低浮盈'], 'sell_min_unrealized_gain_pct');
+    var ddPct = resolveGate(['自买入峰值回撤', '峰值回撤'], 'sell_trailing_drawdown_pct');
+    var minHold = resolveGate(['持有天数', '最短持有'], 'sell_trailing_min_hold_days');
+    return { minGain: minGain, ddPct: ddPct, minHold: minHold };
+  }
+
+  function trailingSellCriteriaRows(close, cost, peak, minGain, ddPct, minHold, daysHeld) {
+    var gainPct = (close - cost) / cost * 100;
+    var dd = peak > 0 ? (peak - close) / peak * 100 : 0;
+    var rows = [];
+    if (minGain != null) {
+      rows.push({
+        name: '浮盈',
+        passed: gainPct >= minGain - 1e-7,
+        detail: gainPct.toFixed(2) + '%（触发：≥' + minGain + '%）',
+      });
+    }
+    if (ddPct != null) {
+      rows.push({
+        name: '自买入峰值回撤',
+        passed: dd >= ddPct - 1e-7,
+        detail: '-' + dd.toFixed(2) + '%（触发：≤-' + ddPct + '%）',
+      });
+    }
+    if (minHold != null) {
+      rows.push({
+        name: '持有天数',
+        passed: daysHeld >= minHold,
+        detail: daysHeld + '日（触发：≥' + minHold + '日）',
+      });
+    }
+    return rows;
+  }
+
+  function replayTrailingSell(series, buys, th, start, end) {
+    var dates = series.dates;
+    var closes = series.closes || [];
+    var baseSells = series.sells || [];
+    var buyArr = buys || series.buys || [];
+    var state = Array.isArray(series.sell_replay_state) ? series.sell_replay_state : [];
+    var useSeed = state.length === dates.length;
+    var out = [];
+    var detailsByDate = {};
+    var cost = 0;
+    var units = 0;
+    var peak = 0;
+    var lastBuyDate = null;
+    var soldSince = true;
+    var diverged = !useSeed;
+    for (var i = 0; i < dates.length; i++) {
+      var d = String(dates[i]);
+      var inRange = (!start || d >= start) && (!end || d <= end);
+      var close = num(closes[i]);
+      var isBuy = !!buyArr[i];
+      var row = state[i] || [];
+      var avgCost = null;
+      var daysHeld = null;
+      if (!diverged) {
+        // 以 Python simulate_trades_trailing 的逐日持仓状态播种，
+        // 确保默认阈值下重放结果与 charts JSON 基线卖点完全一致。
+        if (row[0] != null && Number(row[0]) > 0) {
+          avgCost = Number(row[0]);
+          cost = 1;
+          units = 1 / avgCost;
+          peak = Number(row[1]) || close;
+          daysHeld = row[2] != null ? Number(row[2]) : null;
+          soldSince = false;
+        } else {
+          cost = 0;
+          units = 0;
+          peak = 0;
+          soldSince = true;
+        }
+      } else {
+        if (!soldSince && units > 0 && close != null) peak = Math.max(peak, close);
+        avgCost = units > 0 ? cost / units : null;
+        daysHeld = lastBuyDate != null ? dayDiffDays(d, lastBuyDate) : null;
+      }
+      var isSell = false;
+      if (!soldSince && close != null && avgCost != null && avgCost > 0 && peak > 0) {
+        isSell = trailingSellHit(close, avgCost, peak, th.minGain, th.ddPct, th.minHold, daysHeld);
+      }
+      if (isSell) {
+        if (avgCost != null && daysHeld != null) {
+          detailsByDate[d] = trailingSellCriteriaRows(
+            close, avgCost, peak, th.minGain, th.ddPct, th.minHold, daysHeld);
+        }
+        cost = 0;
+        units = 0;
+        peak = 0;
+        lastBuyDate = null;
+        soldSince = true;
+      }
+      if (isSell !== !!baseSells[i]) diverged = true;
+      if (diverged && !isSell && isBuy && close != null && close > 0) {
+        var fallbackAmt = series.buy_amount && series.buy_amount[i] != null
+          ? num(series.buy_amount[i]) : 50;
+        var amt = row[3] > 0 ? Number(row[3]) : (fallbackAmt || 50);
+        if (amt != null && amt > 0) {
+          var fresh = soldSince || units <= 0;
+          cost += amt;
+          units += amt / close;
+          peak = fresh ? close : Math.max(peak, close);
+          lastBuyDate = d;
+          soldSince = false;
+        }
+      }
+      out.push(inRange ? isSell : !!baseSells[i]);
+    }
+    return { sells: out, detailsByDate: detailsByDate };
+  }
+
+  function resolveMomentumSellThresholds(series, sellOverrides) {
+    var defs = collectSellIndicatorDefs(series);
+    if (sellModeFromDefs(defs) !== 'momentum') return null;
+    var sellOv = sellOverrides || {};
+    var trimName = '自身PE分位(日频)·估值高位线';
+    var clearName = '自身PE分位(日频)·高档清仓线';
+    var confirmName = 'PE高位连续确认';
+    var ddName = '自买入峰值回撤';
+    var retName = '路径A·20日收益';
+    var weakDdName = '路径B·60日回撤';
+    function ovOf(name, cfgKey) {
+      return sellOv[name] || (cfgKey && sellOv[cfgKey]) || {};
+    }
+    var trimOff = ovOf(trimName, 'sell_momentum_trim_pe_pct').enabled === false;
+    return {
+      trimEnabled: !trimOff,
+      trim: resolvedSellThreshold(sellOv, trimName, 'sell_momentum_trim_pe_pct',
+        (defs[trimName] || {}).threshold),
+      clear: resolvedSellThreshold(sellOv, clearName, 'sell_momentum_clear_pe_pct',
+        (defs[clearName] || {}).threshold),
+      confirm: resolvedSellThreshold(sellOv, confirmName, 'sell_momentum_confirm_days',
+        (defs[confirmName] || {}).threshold),
+      trailDd: resolvedSellThreshold(sellOv, ddName, 'sell_momentum_trail_drawdown_pct',
+        (defs[ddName] || {}).threshold),
+      weakRet: resolvedSellThreshold(sellOv, retName, 'sell_momentum_weak_ret20_pct',
+        (defs[retName] || {}).threshold),
+      weakDd: resolvedSellThreshold(sellOv, weakDdName, 'sell_momentum_weak_dd60_pct',
+        (defs[weakDdName] || {}).threshold),
+    };
+  }
+
+  function fmtPct(v, digits) {
+    return Number(v).toFixed(digits == null ? 2 : digits) + '%';
+  }
+
+  function fmtNum(v) {
+    return Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  /** 与 sell_criteria_display.momentum_sell_criteria_rows 同口径的实测值行。 */
+  function momentumSellCriteriaRows(close, peak, feat, streak, th, pathA, pathB) {
+    var pe = feat.pe, ret20 = feat.ret20, ma20 = feat.ma20, dd60 = feat.dd60;
+    var rows = [];
+    var isHigh = pe != null && th.clear != null && pe >= th.clear;
+    var needPe = isHigh ? th.clear : th.trim;
+    if (th.trimEnabled !== false && pe != null && needPe != null) {
+      rows.push({
+        name: '自身PE分位(日频)',
+        passed: pe >= needPe - 1e-9,
+        detail: fmtPct(pe, 1) + '（需≥' + Math.round(needPe) + '%，'
+          + (isHigh ? '高档线' : '估值高位线') + '）',
+        indicator_id: 'pe_pct_self',
+      });
+    }
+    if (streak != null && th.confirm != null) {
+      rows.push({
+        name: 'PE高位连续确认',
+        passed: streak >= th.confirm,
+        detail: '连续 ' + streak + ' 个交易日≥' + Math.round(th.trim)
+          + '%（需≥' + th.confirm + ' 日）',
+      });
+    }
+    var comboOk = !!(pathA || pathB);
+    var activePathB = !!(pathB && !pathA); // 与 sell_criteria_display._weak_quant_rows 一致：路径A优先
+    rows.push({
+      name: '转弱判定规则',
+      passed: comboOk,
+      detail: '转弱=路径A或路径B（满足其一即可，未走路径的子项不要求）',
+    });
+    if (ret20 != null && th.weakRet != null) {
+      var retHit = ret20 * 100 < th.weakRet;
+      rows.push({
+        name: '路径A·20日收益',
+        passed: activePathB ? true : retHit,
+        detail: fmtPct(ret20 * 100) + (activePathB
+          ? '（本卖点走路径B，不要求<' + th.weakRet.toFixed(2) + '%）'
+          : '（路径A 需<' + th.weakRet.toFixed(2) + '%）'),
+      });
+    }
+    if (close != null && ma20 != null) {
+      var belowMa = close < ma20;
+      rows.push({
+        name: '路径B·收盘vs MA20',
+        passed: pathA ? true : belowMa,
+        detail: '收盘 ' + fmtNum(close) + '，MA20 ' + fmtNum(ma20)
+          + (pathA ? '（本卖点走路径A，不要求收盘<MA20）' : '（路径B 需收盘<MA20）'),
+      });
+    }
+    if (dd60 != null && th.weakDd != null) {
+      var ddDeep = dd60 * 100 <= th.weakDd;
+      rows.push({
+        name: '路径B·60日回撤',
+        passed: pathA ? true : ddDeep,
+        detail: fmtPct(dd60 * 100) + (pathA
+          ? '（本卖点走路径A，不要求≤' + th.weakDd.toFixed(2) + '%）'
+          : '（路径B 需≤' + th.weakDd.toFixed(2) + '% 且同时收盘<MA20）'),
+      });
+    }
+    rows.push({
+      name: '趋势转弱',
+      passed: comboOk,
+      detail: pathA ? '已满足路径A（20日收益转弱）'
+        : pathB ? '已满足路径B（收盘<MA20 且 60日回撤达标）'
+          : '路径A、B 均未达阈值',
+    });
+    if (peak != null && peak > 0 && close != null && th.trailDd != null) {
+      var dd = close / peak - 1;
+      rows.push({
+        name: '自买入峰值回撤',
+        passed: dd <= -th.trailDd / 100.0,
+        detail: fmtPct(dd * 100) + '（触发：≤-' + th.trailDd + '%）',
+      });
+    }
+    return rows;
+  }
+
+  /** 动量卖点逐日重放：对齐 cn_broad_signal.CnBroadMomentumSellTracker。 */
+  function replayMomentumSell(series, buys, th, start, end) {
+    var dates = series.dates || [];
+    var closes = series.closes || [];
+    var baseSells = series.sells || [];
+    var buyArr = buys || series.buys || [];
+    var featByDate = series.momentum_features || {};
+    // 与 backtest_buy_signals._replay_chart_sell_reason 的持仓链一致：成本均价在卖出前持续累积，不按 252 日截断
+    var lookback = Infinity;
+    var out = [];
+    var detailsByDate = {};
+    var streak = 0;
+    var holding = false;
+    var sellLocked = false;
+    var peak = 0;
+    var recentBuys = [];
+    for (var i = 0; i < dates.length; i++) {
+      var d = String(dates[i]);
+      var inRange = (!start || d >= start) && (!end || d <= end);
+      var close = num(closes[i]);
+      var isBuy = !!buyArr[i];
+      if (isBuy && close != null) {
+        recentBuys.push([i, close]);
+        holding = true;
+        sellLocked = false;
+        peak = close;
+        streak = 0; // 买入快照无 pe_percentile，tracker 归零后重计
+      }
+      recentBuys = recentBuys.filter(function (p) { return i - p[0] < lookback; });
+      var avgCost = null;
+      if (recentBuys.length) {
+        var sum = 0;
+        for (var j = 0; j < recentBuys.length; j++) sum += recentBuys[j][1];
+        avgCost = sum / recentBuys.length;
+      }
+      if (holding && close != null) peak = Math.max(peak, close);
+      var canSell = holding && !sellLocked && avgCost != null && close != null
+        && close > 0 && avgCost > 0;
+      var f = featByDate[d] || {};
+      var feat = {
+        pe: f.pe_percentile != null ? num(f.pe_percentile) : null,
+        ret20: f.ret20 != null ? num(f.ret20) : null,
+        ma20: f.ma20 != null ? num(f.ma20) : null,
+        dd60: f.dd60 != null ? num(f.dd60) : null,
+      };
+      if (!isBuy) {
+        if (!th.trimEnabled) streak = 1;
+        else if (feat.pe == null || (th.trim != null && feat.pe < th.trim)) streak = 0;
+        else streak += 1;
+      }
+      var pathA = th.weakRet != null && feat.ret20 != null && feat.ret20 * 100 < th.weakRet;
+      var pathB = th.weakDd != null && feat.ma20 != null && feat.dd60 != null
+        && close != null && close < feat.ma20 && feat.dd60 * 100 <= th.weakDd;
+      var weak = pathA || pathB;
+      var confirmed = th.confirm == null || streak >= th.confirm;
+      var isSell = false;
+      var peOk = !th.trimEnabled || th.trim == null
+        || (feat.pe != null && feat.pe >= th.trim);
+      if (canSell && peOk && weak && confirmed) {
+        isSell = true;
+        detailsByDate[d] = momentumSellCriteriaRows(
+          close, peak, feat, th.confirm != null ? Math.min(streak, th.confirm) : null,
+          th, pathA, pathB);
+        holding = false;
+        sellLocked = true;
+        peak = 0;
+        recentBuys = [];
+        streak = 0;
+      }
+      out.push(inRange ? isSell : !!baseSells[i]);
+    }
+    return { sells: out, detailsByDate: detailsByDate };
+  }
+
+  function recomputeSellCriteria(series, buys, sellOverrides, start, end) {
+    var th = resolveTrailingSellThresholds(series, sellOverrides);
+    if (th) return replayTrailingSell(series, buys, th, start, end).detailsByDate;
+    var mth = resolveMomentumSellThresholds(series, sellOverrides);
+    if (mth) return replayMomentumSell(series, buys, mth, start, end).detailsByDate;
+    return {};
+  }
+
   function recomputeSells(series, buys, sellOverrides, start, end) {
     var out = [];
     if (!series || !Array.isArray(series.dates)) return out;
@@ -350,63 +685,15 @@
       return out;
     }
     if (mode !== 'trailing') {
+      if (mode === 'momentum' && series.momentum_features) {
+        var mth = resolveMomentumSellThresholds(series, sellOv);
+        if (mth) return replayMomentumSell(series, buyArr, mth, start, end).sells;
+      }
       for (var z2 = 0; z2 < dates.length; z2++) out.push(!!baseSells[z2]);
       return out;
     }
-    var defGain = (defs['浮盈'] && defs['浮盈'].threshold)
-      || (defs['最低浮盈'] && defs['最低浮盈'].threshold);
-    var defDd = (defs['自买入峰值回撤'] && defs['自买入峰值回撤'].threshold)
-      || (defs['峰值回撤'] && defs['峰值回撤'].threshold);
-    var defHold = (defs['持有天数'] && defs['持有天数'].threshold)
-      || (defs['最短持有'] && defs['最短持有'].threshold);
-    var minGain = resolvedSellThreshold(sellOv, '浮盈', 'sell_min_unrealized_gain_pct', defGain);
-    if (minGain == null) {
-      minGain = resolvedSellThreshold(sellOv, '最低浮盈', 'sell_min_unrealized_gain_pct', defGain);
-    }
-    var ddPct = resolvedSellThreshold(sellOv, '自买入峰值回撤', 'sell_trailing_drawdown_pct', defDd);
-    if (ddPct == null) {
-      ddPct = resolvedSellThreshold(sellOv, '峰值回撤', 'sell_trailing_drawdown_pct', defDd);
-    }
-    var minHold = resolvedSellThreshold(sellOv, '持有天数', 'sell_trailing_min_hold_days', defHold);
-    if (minHold == null) {
-      minHold = resolvedSellThreshold(sellOv, '最短持有', 'sell_trailing_min_hold_days', defHold);
-    }
-    var cost = 0;
-    var peak = 0;
-    var buyDay = null;
-    var soldSince = true;
-    for (var i = 0; i < dates.length; i++) {
-      var d = String(dates[i]);
-      var inRange = (!start || d >= start) && (!end || d <= end);
-      var close = num(closes[i]);
-      var isBuy = !!buyArr[i];
-      if (isBuy && close != null) {
-        if (cost <= 0 || soldSince) {
-          cost = close;
-          peak = close;
-          buyDay = i;
-          soldSince = false;
-        } else {
-          cost = (cost + close) / 2;
-          peak = Math.max(peak, close);
-        }
-      } else if (cost > 0 && close != null) {
-        peak = Math.max(peak, close);
-      }
-      var isSell = false;
-      if (cost > 0 && !soldSince && close != null) {
-        var daysHeld = buyDay != null ? i - buyDay : null;
-        if (trailingSellHit(close, cost, peak, minGain, ddPct, minHold, daysHeld)) {
-          isSell = true;
-          cost = 0;
-          peak = 0;
-          buyDay = null;
-          soldSince = true;
-        }
-      }
-      out.push(inRange ? isSell : !!baseSells[i]);
-    }
-    return out;
+    var th = resolveTrailingSellThresholds(series, sellOv);
+    return replayTrailingSell(series, buyArr, th, start, end).sells;
   }
 
   function formatSellConditionDetail(detail, series, sellOverrides) {
@@ -457,14 +744,36 @@
     if (trimPe != null) {
       s = s.replace(/需≥\d+(?:\.\d+)?%，估值高位线/g, '需≥' + Math.round(trimPe) + '%，估值高位线');
       s = s.replace(/（需≥\d+(?:\.\d+)?%，高档线）/g, function (m) {
-        var c = resolvedSellThreshold(sellOv, '清仓PE分位', 'sell_momentum_clear_pe_pct',
-          defs['清仓PE分位'] && defs['清仓PE分位'].threshold);
+        var defClear = (defs['自身PE分位(日频)·高档清仓线'] || defs['清仓PE分位'] || {}).threshold;
+        var c = resolvedSellThreshold(sellOv, '自身PE分位(日频)·高档清仓线',
+          'sell_momentum_clear_pe_pct', defClear);
+        if (c == null) c = resolvedSellThreshold(sellOv, '清仓PE分位',
+          'sell_momentum_clear_pe_pct', defClear);
         return c != null ? '（需≥' + Math.round(c) + '%，高档线）' : m;
       });
     }
     if (confirmDays != null) {
       s = s.replace(/需≥\d+ 日/g, '需≥' + Math.round(confirmDays) + ' 日');
       s = s.replace(/（需≥\d+ 日）/g, '（需≥' + Math.round(confirmDays) + ' 日）');
+    }
+    var weakRet = resolvedSellThreshold(sellOv, '路径A·20日收益', 'sell_momentum_weak_ret20_pct',
+      (defs['路径A·20日收益'] || {}).threshold);
+    var weakDd = resolvedSellThreshold(sellOv, '路径B·60日回撤', 'sell_momentum_weak_dd60_pct',
+      (defs['路径B·60日回撤'] || {}).threshold);
+    var trailDd = resolvedSellThreshold(sellOv, '自买入峰值回撤', 'sell_momentum_trail_drawdown_pct',
+      (defs['自买入峰值回撤'] || {}).threshold);
+    if (weakRet != null) {
+      s = s.replace(/<\d+(?:\.\d+)?%([）)])/g, function (m, tail) {
+        return /路径A|不要求/.test(s) ? '<' + weakRet.toFixed(2) + '%' + tail : m;
+      });
+    }
+    if (weakDd != null) {
+      s = s.replace(/≤-?\d+(?:\.\d+)?%([）)])/g, function (m, tail) {
+        return /路径B|60日回撤/.test(s) ? '≤' + weakDd.toFixed(2) + '%' + tail : m;
+      });
+    }
+    if (trailDd != null) {
+      s = s.replace(/触发：≤-\d+(?:\.\d+)?%/g, '触发：≤-' + trailDd + '%');
     }
     return s;
   }
@@ -623,6 +932,10 @@
     recomputeBuys: recomputeBuys,
     collectSellIndicatorDefs: collectSellIndicatorDefs,
     recomputeSells: recomputeSells,
+    resolveTrailingSellThresholds: resolveTrailingSellThresholds,
+    trailingSellCriteriaRows: trailingSellCriteriaRows,
+    recomputeSellCriteria: recomputeSellCriteria,
+    sellOverridesActive: sellOverridesActive,
     formatSellConditionDetail: formatSellConditionDetail,
     baselineMismatch: baselineMismatch,
     normalizeCompareSeries: normalizeCompareSeries,

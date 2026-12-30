@@ -1093,6 +1093,30 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     }
 
 
+def _momentum_features_for_panel(panel, code: str, dates: list[str], date_col="date") -> dict | None:
+    """导出动量卖点逐日读数（PE分位/ret20/ma20/dd60），供前端阈值实时重放。"""
+    from config.cn_broad import get_cn_broad_signal_config
+
+    cfg = get_cn_broad_signal_config(code)
+    if _resolve_cn_broad_sell_mode(code, cfg) != "momentum":
+        return None
+    cols = ("pe_percentile", "ret20", "ma20", "dd60")
+    if panel is None or panel.empty or not set(cols).issubset(panel.columns):
+        return None
+    date_vals = panel["date_only"] if date_col == "date_only" else panel[date_col]
+    day_keys = pd.to_datetime(date_vals).dt.strftime("%Y-%m-%d").astype(str)
+    values_by_day = {}
+    for key, row in zip(day_keys, panel[list(cols)].itertuples(index=False, name=None)):
+        values_by_day[key] = [
+            float(v) if v is not None and pd.notna(v) else None for v in row
+        ]
+    return {
+        d: dict(zip(cols, values_by_day[d]))
+        for d in dates
+        if d in values_by_day
+    }
+
+
 def build_chart_payload(
     daily_tables: list[dict],
     *,
@@ -1111,6 +1135,10 @@ def build_chart_payload(
         }
         if isinstance(card, dict) and card.get("panelSellIndicators"):
             row["sell_indicators"] = card["panelSellIndicators"]
+        if item.get("momentum_features"):
+            row["momentum_features"] = item["momentum_features"]
+        if item.get("sell_replay_state"):
+            row["sell_replay_state"] = item["sell_replay_state"]
         payload[code] = row
     return payload
 
@@ -1311,6 +1339,81 @@ def _sell_metrics_from_conditions(conditions, *, is_sell: bool) -> list[dict]:
     return rows
 
 
+def _trailing_sell_fallback_rows_by_date(
+    series: dict, basis: dict | None
+) -> dict[str, list[dict]]:
+    """按图表买入链与静态卖点回放，为缺失读数的卖出日补出三项指标值。"""
+    inds = (basis or {}).get("panelSellIndicators") or []
+    by_key = {str(x.get("cfgKey") or ""): x.get("threshold") for x in inds}
+    min_gain = by_key.get("sell_min_unrealized_gain_pct")
+    dd_pct = by_key.get("sell_trailing_drawdown_pct")
+    min_hold = by_key.get("sell_trailing_min_hold_days")
+    if min_gain is None or dd_pct is None:
+        return {}
+    gain_th = float(min_gain)
+    dd_th = float(dd_pct)
+    hold_th = float(min_hold) if min_hold is not None else 0.0
+    dates = series.get("dates") or []
+    closes = series.get("closes") or []
+    buys = series.get("buys") or []
+    sells = series.get("sells") or []
+    cost = 0.0
+    peak = 0.0
+    buy_day = None
+    sold_since = True
+    out: dict[str, list[dict]] = {}
+    for i, d in enumerate(dates):
+        close = closes[i] if i < len(closes) else None
+        if close is None or (isinstance(close, float) and pd.isna(close)):
+            continue
+        close = float(close)
+        is_buy = i < len(buys) and bool(buys[i])
+        if is_buy:
+            if cost <= 0 or sold_since:
+                cost = close
+                peak = close
+                buy_day = i
+                sold_since = False
+            else:
+                cost = (cost + close) / 2
+                peak = max(peak, close)
+        elif cost > 0:
+            peak = max(peak, close)
+        if (i < len(sells) and bool(sells[i])) and cost > 0 and not sold_since:
+            gain_pct = (close - cost) / cost * 100
+            dd = (peak - close) / peak * 100 if peak > 0 else 0.0
+            held = i - buy_day if buy_day is not None else 0
+            out[str(d)] = [
+                {
+                    "name": "浮盈",
+                    "passed": gain_pct >= gain_th - 1e-7,
+                    "detail": f"{gain_pct:.2f}%（触发：≥{gain_th:g}%）",
+                },
+                {
+                    "name": "自买入峰值回撤",
+                    "passed": dd >= dd_th - 1e-7,
+                    "detail": f"-{dd:.2f}%（触发：≤-{dd_th:g}%）",
+                },
+                {
+                    "name": "持有天数",
+                    "passed": held >= hold_th,
+                    "detail": f"{held}日（触发：≥{hold_th:g}日）",
+                },
+            ]
+            cost = 0.0
+            peak = 0.0
+            buy_day = None
+            sold_since = True
+    return out
+
+
+def _sell_metrics_have_readings(rows: list[dict]) -> bool:
+    return bool(rows) and any(
+        re.search(r"[0-9]+(?:\.[0-9]+)?%|[0-9]+日", str(r.get("detail") or ""))
+        for r in rows
+    )
+
+
 def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
     """逐交易日预生成建议快照（含买卖点、卖出指标投影）。"""
     result: dict = {}
@@ -1321,6 +1424,10 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
         sells = series.get("sells") or []
         conds = (inline_by_code.get(code) or {}).get("conditions") or []
         cond_by_date = series.get("cond_by_date") or {}
+        fb_sell_rows = (
+            _trailing_sell_fallback_rows_by_date(series, inline_by_code.get(code))
+            if any(sells) else {}
+        )
         per_date = {}
         for i, d in enumerate(dates):
             if not d:
@@ -1354,6 +1461,8 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
             is_buy = i < len(buys) and bool(buys[i])
             is_sell = i < len(sells) and bool(sells[i])
             sell_metrics = _sell_metrics_from_conditions(day_conds, is_sell=is_sell)
+            if is_sell and not _sell_metrics_have_readings(sell_metrics):
+                sell_metrics = fb_sell_rows.get(str(d)) or sell_metrics
             day_card = {
                 "date": str(d),
                 "close": float(live) if valid_live else None,
@@ -1618,6 +1727,7 @@ def render_backtest_html(
     const COMPARE_SELECTED = new Set([DEFAULT_CODE]);
     const COMPARE_COLORS = ['#1677ff', '#fa8c16', '#52c41a', '#9254de', '#eb2f96', '#13c2c2', '#fadb14'];
     let LAST_DIFF = {{ removed: [], added: [], mismatch: false }};
+    let LAST_SELL_CRITERIA = {{}};
 
     indexSelect.value = DEFAULT_CODE;
     periodSelect.value = DEFAULT_PERIOD;
@@ -2424,17 +2534,22 @@ def render_backtest_html(
         && chartDaySelection.date);
     }}
 
+    function sellRowsForDay(code, date, card) {{
+      var live = LAST_SELL_CRITERIA && date ? LAST_SELL_CRITERIA[date] : null;
+      if (live && live.length) return live;
+      return card.sellMetrics || [];
+    }}
+
     function buildHistoricalAdviceCard(code, date) {{
       var byCode = ADVICE_BY_DATE[code];
       var card = byCode && date ? byCode[date] : null;
       var series = ALL_DATA[code];
       if (!card || !series) return null;
-      var conds = [];
-      if (card.isSell) {{
-        conds = (card.sellMetrics || []).slice();
-      }} else {{
-        conds = (card.conditions || []).slice();
-      }}
+      var liveSellRows = LAST_SELL_CRITERIA && date ? LAST_SELL_CRITERIA[date] : null;
+      var isSellCard = card.isSell || !!(liveSellRows && liveSellRows.length);
+      var conds = isSellCard
+        ? sellRowsForDay(code, date, card).slice()
+        : (card.conditions || []).slice();
       var closeVal = card.close;
       if (closeVal == null && typeof date === 'string') {{
         var idx = series.dates.indexOf(date);
@@ -2443,10 +2558,14 @@ def render_backtest_html(
       return {{
         code: code,
         title: (series.name || code) + ' · ' + date,
-        signal: card.signal || (card.isSell ? '卖出' : (card.isBuy ? '买入' : '观望')),
-        signalClass: card.signalClass || 'sig-hold',
+        signal: card.isSell
+          ? (card.signal || '卖出')
+          : (isSellCard ? '卖出' : (card.signal || (card.isBuy ? '买入' : '观望'))),
+        signalClass: card.isSell
+          ? (card.signalClass || 'sig-sell')
+          : (isSellCard ? 'sig-sell' : (card.signalClass || 'sig-hold')),
         conditions: conds,
-        sellMetrics: card.isSell ? conds : [],
+        sellMetrics: isSellCard ? conds : [],
         historical: true,
         selectedDate: date,
         changePct: card.changePct,
@@ -2469,7 +2588,7 @@ def render_backtest_html(
       lines.push('涨跌幅  ' + (typeof cp === 'number' && isFinite(cp)
         ? (cp >= 0 ? '+' : '') + (cp * 100).toFixed(2) + '%' : '—'));
       if (isSell) {{
-        var sellRows = card.sellMetrics || [];
+        var sellRows = sellRowsForDay(code, date, card);
         for (var s = 0; s < sellRows.length; s++) {{
           var sm = sellRows[s];
           lines.push((sm.passed ? '✓' : '✗') + ' ' + (sm.name || '卖出')
@@ -2507,18 +2626,32 @@ def render_backtest_html(
       const filtered = filterSeries(series, start, end);
       if (window.IndicatorEngine) {{
         const rec = IndicatorEngine.recomputeBuys(series, getOverrideMap(code), start, end);
-        const sellRec = IndicatorEngine.recomputeSells(
-          series, rec.buys, getSellOverrideMap(code), start, end);
+        const idxByDate = {{}};
+        for (let k = 0; k < series.dates.length; k++) idxByDate[String(series.dates[k])] = k;
+        const fullBuys = (series.buys || []).slice();
+        for (let k = 0; k < rec.dates.length; k++) {{
+          const idx = idxByDate[String(rec.dates[k])];
+          if (idx != null) fullBuys[idx] = !!rec.buys[k];
+        }}
+        const sellOv = getSellOverrideMap(code);
+        const sellRec = IndicatorEngine.recomputeSells(series, fullBuys, sellOv, start, end);
         const defaultAmt = baseBuyAmount(series);
         const removedSet = new Set(rec.removed.map((p) => p[0]));
         const addedSet = new Set(rec.added.map((p) => p[0]));
         for (let i = 0; i < filtered.dates.length; i++) {{
-          const d = filtered.dates[i];
+          const d = String(filtered.dates[i]);
           if (addedSet.has(d) && !(filtered.buy_amounts[i] > 0)) filtered.buy_amounts[i] = defaultAmt;
           if (removedSet.has(d)) filtered.buy_amounts[i] = 0;
+          const fi = idxByDate[d];
+          if (fi != null) filtered.sells[i] = !!sellRec[fi];
         }}
         filtered.buys = rec.buys;
-        filtered.sells = sellRec;
+        LAST_SELL_CRITERIA = (window.IndicatorEngine
+          && typeof IndicatorEngine.sellOverridesActive === 'function'
+          && IndicatorEngine.sellOverridesActive(sellOv)
+          && typeof IndicatorEngine.recomputeSellCriteria === 'function')
+          ? IndicatorEngine.recomputeSellCriteria(series, fullBuys, sellOv)
+          : {{}};
         LAST_DIFF = rec;
         if (indicatorNotice) {{
           const msg = [];
