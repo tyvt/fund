@@ -10,13 +10,13 @@ import pytest
 import danjuan_data
 import data_sources
 from cn_broad_signal import evaluate_cn_broad_buy, vectorized_cn_broad_buy_mask
-from data_cache import cache_path
+from data_cache import cache_path, load_dataframe
 
 
 def test_000852_routes_to_danjuan_weekly_pb(monkeypatch):
     monkeypatch.setenv("FUND_OFFLINE", "1")
     assert danjuan_data.CN_BROAD_WEEKLY_PB_CODES == {"000852": "SH000852"}
-    assert cache_path("danjuan_SH000852_pb.csv").is_file()
+    assert load_dataframe(cache_path("danjuan_SH000852_pb.csv")) is not None
     history = danjuan_data.fetch_cn_broad_pb_history("000852")
     detail = danjuan_data.fetch_cn_broad_pb_detail("000852")
     assert len(history) == 516
@@ -66,7 +66,6 @@ def test_000852_pb_gate_rejects_missing_or_above_two():
             "volume_ratio": [0.9, 0.9, 0.9],
             "spread_percentile": [60.0] * 3,
             "year_range_position": [0.20] * 3,
-            "ma_slope_pct": [-0.01] * 3,
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "000852")

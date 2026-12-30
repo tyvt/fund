@@ -99,23 +99,36 @@ _CACHE_FINGERPRINT_SKIP = frozenset(
 
 
 def _data_cache_fingerprint() -> str:
-    """用本地缓存文件元数据生成指纹，避免为校验缓存而加载全部面板。"""
-    from config import DATA_CACHE_DIR, US_DATA_CACHE_DIR
+    """用 DuckDB 同步元数据生成指纹，避免为校验缓存而加载全部面板。"""
+    from duckdb_store import get_connection
 
-    parts = []
-    for root in (DATA_CACHE_DIR, US_DATA_CACHE_DIR):
-        if not root.exists():
-            continue
-        for path in sorted(root.rglob("*")):
-            if not path.is_file():
-                continue
-            if path.name in _CACHE_FINGERPRINT_SKIP:
-                continue
-            stat = path.stat()
-            parts.append(
-                f"{path.relative_to(root)}:{stat.st_mtime_ns}:{stat.st_size}"
-            )
-    return "|".join(parts)
+    try:
+        conn = get_connection()
+    except Exception:
+        return ""
+    try:
+        parts = [
+            f"{dataset}:{last_sync_at}:{row_count}"
+            for dataset, last_sync_at, row_count in conn.execute(
+                "SELECT dataset, last_sync_at, row_count FROM sync_meta "
+                "WHERE dataset NOT LIKE ? ORDER BY dataset",
+                [f"%{_RANKING_DISK_NAME}%"],
+            ).fetchall()
+        ]
+        parts.extend(
+            f"{snapshot_key}:{fetched_at}:{len(payload_json or '')}"
+            for snapshot_key, fetched_at, payload_json in conn.execute(
+                "SELECT snapshot_key, fetched_at, payload_json FROM kv_snapshot "
+                "WHERE snapshot_key NOT LIKE ? AND snapshot_key NOT LIKE '%position_allocation%' "
+                "ORDER BY snapshot_key",
+                [f"%{_RANKING_DISK_NAME}%"],
+            ).fetchall()
+        )
+        return "|".join(parts)
+    except Exception:
+        return ""
+    finally:
+        conn.close()
 
 
 def _iter_configs(panels):

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, TypeVar
 
@@ -65,21 +64,19 @@ def _safe_name(key: str) -> str:
 
 def cache_path(key: str, ext: str = ".csv", *, subdir: str = "") -> Path:
     base = CACHE_DIR / subdir if subdir else CACHE_DIR
-    base.mkdir(parents=True, exist_ok=True)
     return base / f"{_safe_name(key)}{ext}"
 
 
 def us_cache_path(name: str) -> Path:
-    US_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     return US_CACHE_DIR / name
 
 
 def is_fresh_today(path: Path) -> bool:
-    """缓存文件修改日期为今天则视为有效。"""
-    if not path.exists():
-        return False
-    modified = datetime.fromtimestamp(path.stat().st_mtime)
-    return modified.date() == date.today()
+    """按 DuckDB sync_meta 的同步日期判断缓存是否今日有效。"""
+    from duckdb_cache import cache_synced_today, infer_cache_params
+
+    key, subdir, us = infer_cache_params(path)
+    return cache_synced_today(key, subdir=subdir, us=us)
 
 
 def load_dataframe(path: Path, parse_dates: list[str] | None = None) -> pd.DataFrame | None:
@@ -100,18 +97,10 @@ def load_dataframe(path: Path, parse_dates: list[str] | None = None) -> pd.DataF
             return cached
     except Exception:
         pass
-
-    if not path.exists():
-        return None
-    try:
-        return pd.read_csv(path, parse_dates=parse_dates or ["date"])
-    except Exception:
-        return None
+    return None
 
 
 def save_dataframe(path: Path, frame: pd.DataFrame) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    frame.to_csv(path, index=False, encoding="utf-8")
     from duckdb_cache import infer_cache_params, sync_dataframe_to_duckdb
 
     key, subdir, us = infer_cache_params(path)
@@ -126,25 +115,15 @@ def load_json(path: Path):
 
     key, subdir, us = infer_cache_params(path)
     try:
-        from duckdb_cache import load_json_from_duckdb
-
         cached = load_json_from_duckdb(key, subdir=subdir, us=us)
         if cached is not None:
             return cached
     except Exception:
         pass
-
-    if not path.exists():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return None
+    return None
 
 
 def save_json(path: Path, payload) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     from duckdb_cache import infer_cache_params, sync_json_to_duckdb
 
     key, subdir, us = infer_cache_params(path)
@@ -155,17 +134,23 @@ def save_json(path: Path, payload) -> None:
 
 
 def load_text(path: Path) -> str | None:
-    if not path.exists():
-        return None
+    from duckdb_cache import infer_cache_params, load_text_from_duckdb
+
+    key, subdir, us = infer_cache_params(path)
     try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
+        return load_text_from_duckdb(key, subdir=subdir, us=us)
+    except Exception:
         return None
 
 
 def save_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    from duckdb_cache import infer_cache_params, sync_text_to_duckdb
+
+    key, subdir, us = infer_cache_params(path)
+    try:
+        sync_text_to_duckdb(key, text, subdir=subdir, us=us)
+    except Exception:
+        pass
 
 
 def _normalize_date_series(series: pd.Series) -> pd.Series:

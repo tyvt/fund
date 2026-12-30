@@ -474,6 +474,7 @@ def update_sync_meta(
     row_count: int | None = None,
     min_date: date | None = None,
     max_date: date | None = None,
+    last_sync_at: datetime | None = None,
 ) -> None:
     conn.execute(
         """
@@ -481,7 +482,7 @@ def update_sync_meta(
             (dataset, source, last_sync_at, row_count, min_date, max_date)
         VALUES (?, ?, ?, ?, ?, ?)
         """,
-        [dataset, source, datetime.now(), row_count, min_date, max_date],
+        [dataset, source, last_sync_at or datetime.now(), row_count, min_date, max_date],
     )
 
 

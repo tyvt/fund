@@ -105,26 +105,26 @@ flowchart LR
 
 **环境变量**：`FRED_CSV_BASE_URL`
 
-**本地缓存**：`cache/us/*_price_*.csv`（仅日频价格；估值 PE 数据已移除）
+**本地缓存**：统一存于 `data/market.duckdb`（`us_price:ndx:close`、`us_price:spx:close` 为 Sina 主 + FRED 补缺，`us10y:us:us10y` 为 FRED 主 + akshare 补缺；估值 PE 数据已移除）
 
-### 指数定投缓存文件与字段
+### 指数定投缓存键与字段
 
-手工导入时使用以下文件名与字段；`--check-local` 会通过正式数据读取函数逐项校验，最终以命令列出的缺项为准。
+所有缓存以 DuckDB `ts_series`/`ts_point`/`kv_snapshot` 为单一数据源，按原文件名对应的缓存键读取；`--check-local` 会通过正式数据读取函数逐项校验，最终以命令列出的缺项为准。下表文件路径为历史导入来源与键名参考。
 
-| 文件路径 | 主要字段 |
+| 缓存键（历史文件名） | DuckDB 序列/快照与字段 |
 |----------|----------|
-| `cache/cn/index_perf_<code>.csv` | `date`、`close`、`rolling_pe`、`trading_value` |
-| `cache/cn/indicator_<code>.csv` | `date`、`pe`、`dividend_yield`（全收益指数无此文件） |
-| `cache/danjuan_SZ399006_pe.csv.csv` | `date`、`pe`（蛋卷周频，2016-12-22 起） |
-| `cache/danjuan_SZ399006_pb.csv.csv` | `date`、`pb`（蛋卷周频，2016-12-22 起） |
-| `cache/cyb/cyb_dividend.csv` | `date`、`dividend_yield` |
-| `cache/cyb/cyb_price.csv` | `date`、`close` |
-| `cache/us/ndx_price_akshare.csv`、`cache/us/spx_price_akshare.csv` | `date`、`close` |
-| `cache/us/fred_NASDAQ100.csv`、`cache/us/fred_DGS10.csv` | FRED CSV 原始字段 `observation_date` 与对应序列值 |
-| `cache/us/us10y_akshare.csv` | `date`、`us10y` |
-| `cache/us/ndx_qqq_dividend_yield.json`、`cache/us/spx_spy_dividend_yield.json` | NASDAQ QQQ/SPY 摘要接口原始 JSON |
+| `cn/index_perf_<code>.csv` | `cn_index_perf:<code>:close/rolling_pe/trading_value` |
+| `cn/indicator_<code>.csv` | `cn_index_indicator` `date`、`pe`、`dividend_yield`（全收益指数无此文件） |
+| `danjuan_SZ399006_pe.csv.csv` | `danjuan:SZ399006:pe`（蛋卷周频，2016-12-22 起） |
+| `danjuan_SZ399006_pb.csv.csv` | `danjuan:SZ399006:pb`（蛋卷周频，2016-12-22 起） |
+| `cyb/cyb_dividend.csv` | `cyb_board` / `cyb_dividend` `date`、`dividend_yield` |
+| `cyb/cyb_price.csv` | `cyb_price` `date`、`close` |
+| `us/ndx_price_akshare.csv`、`us/spx_price_akshare.csv` | `us_price:ndx:close`、`us_price:spx:close` |
+| `us/fred_NASDAQ100.csv`、`us/fred_SP500.csv`、`us/fred_DGS10.csv` | FRED 原始文本存 `kv_snapshot`（`text:us:...`）；数值并入 `us_price` / `us10y` |
+| `us/us10y_akshare.csv` | `us10y:us:us10y` |
+| `us/ndx_qqq_dividend_yield.json`、`us/spx_spy_dividend_yield.json` | `kv_snapshot`（NASDAQ QQQ/SPY 摘要接口原始 JSON） |
 
-中证 `code` 采用六位指数代码。不得仅创建空文件；缓存需包含对应数据行。创业板与美股文件由同步入口使用的函数读取，缺项时检查命令会给出路径。
+中证 `code` 采用六位指数代码。不得仅写入空序列；缓存需包含对应数据行。创业板与美股数据由同步入口直接写入 DuckDB，缺项时检查命令会给出缓存键。
 
 ---
 

@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""统一市场数据同步编排：公网 → CSV/StockDB → DuckDB。
+"""统一市场数据同步编排：公网/StockDB → DuckDB（单一数据源）。
 
 推荐入口（替代单独调用 sync_data_cache / sync_stockdb / import_cache）::
 
     python sync_market_duckdb.py              # 全量日常同步
     python sync_market_duckdb.py --force      # 强制刷新公网缓存
     python sync_market_duckdb.py --stockdb-only
-    python sync_market_duckdb.py --import-only
+    python sync_market_duckdb.py --import-only  # 一次性 CSV 缓存迁移导入
 
 定时任务见 setup_sync_task.bat（早盘 09:30 全量）与 setup_sync_stockdb_task.bat（收盘后 17:30 StockDB）。
 """
@@ -67,9 +67,9 @@ def _phase_stockdb(*, force: bool = False, qfq: bool = True) -> None:
 
 def _phase_import_cache() -> None:
     print("\n" + "=" * 60, flush=True)
-    print("阶段 3/3：CSV 缓存导入 DuckDB", flush=True)
+    print("一次性迁移：历史 CSV 缓存导入 DuckDB", flush=True)
     print("=" * 60, flush=True)
-    print("\n[cache/cn + cyb + us]", flush=True)
+    print("\n[cache/cn + cyb + us + 根目录 danjuan]", flush=True)
     for line in import_csv_tree():
         print(line, flush=True)
 
@@ -102,7 +102,7 @@ def sync_market_duckdb(
     force: bool = False,
     network: bool = True,
     stockdb: bool = True,
-    import_cache: bool = True,
+    import_cache: bool = False,
     qfq: bool = True,
 ) -> None:
     t0 = time.time()
@@ -129,8 +129,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="统一同步全部市场数据到 DuckDB")
     parser.add_argument("--force", action="store_true", help="强制刷新公网侧缓存")
     parser.add_argument("--network-only", action="store_true", help="仅公网行情（阶段1）")
-    parser.add_argument("--stockdb-only", action="store_true", help="仅 StockDB（阶段3）")
-    parser.add_argument("--import-only", action="store_true", help="仅 CSV 导入（阶段4）")
+    parser.add_argument("--stockdb-only", action="store_true", help="仅 StockDB（阶段2）")
+    parser.add_argument("--import-only", action="store_true", help="仅一次性 CSV 缓存迁移导入")
     parser.add_argument("--no-qfq", action="store_true", help="StockDB 阶段跳过前复权 close")
     parser.add_argument("--skip-network", action="store_true", help="跳过公网拉取")
     parser.add_argument("--skip-stockdb", action="store_true", help="跳过 StockDB")
@@ -161,7 +161,7 @@ def main(argv=None) -> int:
                 force=args.force,
                 network=not args.skip_network,
                 stockdb=not args.skip_stockdb,
-                import_cache=True,
+                import_cache=False,
                 qfq=not args.no_qfq,
             )
         if args.network_only or not any((args.stockdb_only, args.import_only)):

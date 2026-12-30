@@ -413,8 +413,8 @@ DATA_SOURCES = [
         "provider": "Baostock（证券宝）",
         "frequency": "日频",
         "fields": "开高低收、成交量",
-        "used_by": ["scripts/validate_data_baostock.py（交叉验证）"],
-        "notes": "bs.query_history_k_data_plus(...)；业务回测 K 线优先 DuckDB/StockDB。",
+        "used_by": [],
+        "notes": "bs.query_history_k_data_plus(...)；业务回测 K 线优先 DuckDB/StockDB；原交叉验证脚本已清理。",
     },
     {
         "id": "akshare_etf_sina",
@@ -423,9 +423,9 @@ DATA_SOURCES = [
         "provider": "新浪财经（经 akshare）",
         "frequency": "日频",
         "fields": "ETF 收盘价",
-        "used_by": ["scripts/data_crosscheck.py（指数 ETF 跟踪校验）"],
+        "used_by": [],
         "akshare": "ak.fund_etf_hist_sina(symbol='sh510880')",
-        "notes": "用于 H30269 等策略指数无直接 K 线时的 ETF 代理抽检。",
+        "notes": "用于 H30269 等策略指数无直接 K 线时的 ETF 代理抽检；原交叉校验脚本已清理。",
     },
     {
         "id": "sina_us_bond",
