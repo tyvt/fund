@@ -95,8 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     _log(f"同步前 max(trade_date)={before!r}")
 
     if not args.dry_run:
-        # 阶段2 StockDB 依赖 stock_sdk（本机未装），跳过以让阶段1公网+阶段3入库完整执行
-        rc = _run("sync_market_duckdb.py", "--skip-stockdb")
+        rc = _run("sync_market_duckdb.py")
         if rc != 0:
             _log(f"失败：数据同步返回非零 rc={rc}，中止（不重生成）")
             return rc

@@ -16,22 +16,6 @@ from config import MARKET_DUCKDB_PATH
 _CONN_LOCK = threading.Lock()
 _CONN: Any | None = None
 
-STOCK_DAILY_FIELDS = (
-    "open",
-    "high",
-    "low",
-    "close",
-    "pre_close",
-    "volume",
-    "amount",
-    "turnover",
-    "pe_ttm",
-    "pb",
-    "total_mv",
-    "float_mv",
-    "is_st",
-)
-
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS ts_series (
     series_id   VARCHAR PRIMARY KEY,
@@ -81,9 +65,6 @@ CREATE TABLE IF NOT EXISTS kv_snapshot (
 );
 
 """
-
-STOCK_QFQ_DOMAIN = "stock_daily_qfq"
-STOCK_QFQ_FIELDS = ("close",)
 
 
 def series_id(domain: str, entity_key: str, field_name: str) -> str:

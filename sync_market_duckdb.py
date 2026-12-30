@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
-"""统一市场数据同步编排：公网/StockDB → DuckDB（单一数据源）。
+"""统一市场数据同步编排：公网行情 → cache → DuckDB（单一数据源）。
 
-推荐入口（替代单独调用 sync_data_cache / sync_stockdb / import_cache）::
+推荐入口（替代单独调用 sync_data_cache / import_cache）::
 
-    python sync_market_duckdb.py              # 全量日常同步
+    python sync_market_duckdb.py              # 日常同步
     python sync_market_duckdb.py --force      # 强制刷新公网缓存
-    python sync_market_duckdb.py --stockdb-only
     python sync_market_duckdb.py --import-only  # 一次性 CSV 缓存迁移导入
 
-定时任务见 setup_sync_task.bat（早盘 09:30 全量）与 setup_sync_stockdb_task.bat（收盘后 17:30 StockDB）。
+定时任务见 setup_sync_task.bat（早盘 09:30 全量）。
 """
 
 from __future__ import annotations
@@ -24,9 +23,8 @@ from market_data import configure_stdout_utf8
 
 def _phase_network(*, force: bool = False) -> None:
     print("=" * 60, flush=True)
-    print("阶段 1/3：公网行情缓存（国债/中证/创业板/美股）", flush=True)
+    print("阶段 1/2：公网行情缓存（国债/中证/创业板/美股）", flush=True)
     print("=" * 60, flush=True)
-    # sync_data_cache 末尾 DuckDB 段由本脚本统一处理，避免重复
     from sync_data_cache import (
         sync_bond,
         sync_cn_indicators,
@@ -54,15 +52,6 @@ def _phase_network(*, force: bool = False) -> None:
     print("\n跟踪指数：", flush=True)
     for code, name in iter_tracked_index_labels():
         print(f"  {name} ({code})", flush=True)
-
-
-def _phase_stockdb(*, force: bool = False, qfq: bool = True) -> None:
-    from sync_stockdb_to_duckdb import sync_all as sync_stockdb
-
-    print("\n" + "=" * 60, flush=True)
-    print("阶段 2/3：StockDB → DuckDB（不复权全字段 + 前复权 close）", flush=True)
-    print("=" * 60, flush=True)
-    sync_stockdb(force=force, qfq=qfq)
 
 
 def _phase_import_cache() -> None:
@@ -101,16 +90,12 @@ def sync_market_duckdb(
     *,
     force: bool = False,
     network: bool = True,
-    stockdb: bool = True,
     import_cache: bool = False,
-    qfq: bool = True,
 ) -> None:
     t0 = time.time()
     ensure_schema()
     if network:
         _phase_network(force=force)
-    if stockdb:
-        _phase_stockdb(force=force, qfq=qfq)
     if import_cache:
         _phase_import_cache()
     _safe_print_summary()
@@ -128,23 +113,12 @@ def main(argv=None) -> int:
     configure_stdout_utf8()
     parser = argparse.ArgumentParser(description="统一同步全部市场数据到 DuckDB")
     parser.add_argument("--force", action="store_true", help="强制刷新公网侧缓存")
-    parser.add_argument("--network-only", action="store_true", help="仅公网行情（阶段1）")
-    parser.add_argument("--stockdb-only", action="store_true", help="仅 StockDB（阶段2）")
+    parser.add_argument("--network-only", action="store_true", help="仅公网行情")
     parser.add_argument("--import-only", action="store_true", help="仅一次性 CSV 缓存迁移导入")
-    parser.add_argument("--no-qfq", action="store_true", help="StockDB 阶段跳过前复权 close")
     parser.add_argument("--skip-network", action="store_true", help="跳过公网拉取")
-    parser.add_argument("--skip-stockdb", action="store_true", help="跳过 StockDB")
     args = parser.parse_args(argv)
 
-    only_flags = sum(
-        1
-        for f in (
-            args.network_only,
-            args.stockdb_only,
-            args.import_only,
-        )
-        if f
-    )
+    only_flags = sum(1 for f in (args.network_only, args.import_only) if f)
     if only_flags > 1:
         print("--*-only 选项互斥", flush=True)
         return 2
@@ -152,19 +126,15 @@ def main(argv=None) -> int:
     try:
         if args.network_only:
             _phase_network(force=args.force)
-        elif args.stockdb_only:
-            _phase_stockdb(force=args.force, qfq=not args.no_qfq)
         elif args.import_only:
             _phase_import_cache()
         else:
             sync_market_duckdb(
                 force=args.force,
                 network=not args.skip_network,
-                stockdb=not args.skip_stockdb,
                 import_cache=False,
-                qfq=not args.no_qfq,
             )
-        if args.network_only or not any((args.stockdb_only, args.import_only)):
+        if args.network_only or not args.import_only:
             _print_summary()
     except Exception as exc:
         print(f"\n同步失败: {exc}", flush=True)

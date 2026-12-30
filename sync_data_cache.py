@@ -226,7 +226,6 @@ def sync_all(force: bool = False, check_local: bool = False) -> int:
 
     print("\n[DuckDB]")
     print("  请运行统一同步: python sync_market_duckdb.py")
-    print("  （或收盘后 StockDB: python sync_stockdb_to_duckdb.py）")
     print("\n缓存目录: cache/（当日已同步则跳过重拉，次日自动增量更新）")
     print("DuckDB: data/market.duckdb（统一入口 sync_market_duckdb.py）")
 

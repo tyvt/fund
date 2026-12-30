@@ -72,8 +72,8 @@ def iter_tracked_csindex_perf_codes() -> list[str]:
     return list(dict.fromkeys(codes))
 
 
-# 策略回测用、不在 INDICES/CN_BROAD 内的中证 perf 指数
-EXTRA_CSINDEX_PERF_CODES = ("000906",)
+# 策略回测用、不在 INDICES/CN_BROAD 内的中证 perf 指数（000906 全市场 PE 代理已移除，面板默认不关大盘 PE 闸）
+EXTRA_CSINDEX_PERF_CODES: tuple[str, ...] = ()
 # CN_BROAD 内中证宽基由 iter_tracked_csindex_perf_codes 覆盖；此处仅保留非 CN_BROAD 依赖
 
 
