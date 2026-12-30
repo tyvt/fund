@@ -2,6 +2,7 @@
 
 from buy_amount_config import enrich_signal_buy_amount
 from config import (
+    BUY_MA200_POINT_ENABLED,
     BUY_NEAR_YEAR_LOW_ABOVE_LOW_RELAX,
     BUY_RANGE_LOOKBACK_DAYS,
     CYB_BUY_LOW_LOOKBACK_DAYS,
@@ -10,6 +11,7 @@ from config import (
     CYB_BUY_WEEKLY_PE_PCT_MAX,
     CYB_BUY_WEEKLY_PB_PCT_MAX,
     CYB_SELL_ENABLED,
+    get_cyb_sell_config,
     SELL_REBUY_GATE_ENABLED,
     SELL_REBUY_MAX_GAIN_PCT,
 )
@@ -21,9 +23,9 @@ from drop_to_buy import (
 from price_position import (
     build_buy_price_ceilings,
     effective_max_above_low_pct,
-    make_ma200_slope_criterion,
+    make_ma200_point_criterion,
     make_price_position_criterion,
-    ma200_slope_ok,
+    ma200_point_ok,
     price_position_ok,
     chain_high_exempt_active,
 )
@@ -59,13 +61,16 @@ def cyb_valuation_sell_decision(snapshot):
     if not CYB_SELL_ENABLED:
         return False, []
 
+    scfg = get_cyb_sell_config()
+    hold = scfg.get("sell_trailing_min_hold_days")
+    hold_n = int(hold) if hold not in (None, 0) else None
     trail_hit = trailing_sell_hit(
         close=snapshot.get("close"),
         cost_basis=_snapshot_first(snapshot, "cost_basis", "recent_signal_buy_avg"),
         peak_price=_snapshot_first(snapshot, "peak_price", "peak_since_last_buy"),
-        min_unrealized_gain_pct=0.50,
-        trailing_drawdown_pct=0.15,
-        min_hold_days=None,
+        min_unrealized_gain_pct=scfg["sell_min_unrealized_gain_pct"],
+        trailing_drawdown_pct=scfg["sell_trailing_drawdown_pct"],
+        min_hold_days=hold_n,
         days_since_buy=None,
     )
     if trail_hit:
@@ -153,17 +158,24 @@ def evaluate_cyb_signal(snapshot):
         snapshot.get("pct_above_low"), max_above_low
     ) and weekly_ok
     chain_high_free = chain_high_exempt_active(snapshot)
-    ma200_ok = ma200_slope_ok(snapshot.get("ma_slope_pct"))
+    point_enabled = BUY_MA200_POINT_ENABLED
+    has_ma_trend = "ma_trend" in snapshot
+    if point_enabled and has_ma_trend:
+        point_gate = ma200_point_ok(snapshot.get("close"), snapshot.get("ma_trend"))
+    else:
+        point_gate = True
     is_buy = bool(
         chain_high_free
-        or (gates_before_ma200 and ma200_ok)
+        or (gates_before_ma200 and point_gate)
     )
-    criteria.append(
-        make_ma200_slope_criterion(
-            snapshot.get("ma_slope_pct"),
-            passed_override=bool(ma200_ok),
+    if point_enabled and has_ma_trend:
+        criteria.append(
+            make_ma200_point_criterion(
+                snapshot.get("close"),
+                snapshot.get("ma_trend"),
+                passed_override=bool(point_gate),
+            )
         )
-    )
 
     if is_buy and not rebuy_allowed_after_take_profit(
         close=snapshot.get("close"),
@@ -210,11 +222,18 @@ def evaluate_cyb_signal(snapshot):
         signal_short = SIGNAL_BUY
         summary = "价格/趋势与周频估值达标"
         display_criteria = criteria
-    elif not ma200_ok and all(c["passed"] for c in criteria if not c.get("display_only")):
+    elif (
+        point_enabled
+        and has_ma_trend
+        and not point_gate
+        and all(c["passed"] for c in criteria if not c.get("display_only"))
+    ):
         signal_short = SIGNAL_HOLD
-        from price_position import ma200_buy_block_summary
+        from price_position import ma200_point_block_summary
 
-        summary = ma200_buy_block_summary(snapshot.get("ma_slope_pct"))
+        summary = ma200_point_block_summary(
+            snapshot.get("close"), snapshot.get("ma_trend")
+        )
         display_criteria = criteria
     else:
         signal_short = SIGNAL_HOLD

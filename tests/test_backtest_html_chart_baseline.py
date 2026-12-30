@@ -35,12 +35,12 @@ def _cn_broad_panel_mini():
         {
             "date": pd.to_datetime(["2024-06-03", "2024-06-04", "2024-06-05"]),
             "close": [3000.0, 3100.0, 2900.0],
+            "ma_trend": [3100.0, 3100.0, 3050.0],
             "pe": [20.0, 21.0, 22.0],
             "pb": [1.5, 1.5, 1.5],
             "volume_ratio": [1.0, 1.0, 1.0],
             "spread_percentile": [60.0, 60.0, 60.0],
             "year_range_position": [0.20, 0.20, 0.20],
-            "ma_slope_pct": [-0.01, -0.01, -0.01],
             "pe_percentile": [10.0, 10.0, 10.0],
             "pb_percentile": [5.0, 5.0, 5.0],
             "pct_above_low": [0.01, 0.01, 0.01],
@@ -127,12 +127,12 @@ def _cyb_mini_panel():
         {
             "date": pd.to_datetime(["2024-06-03"]),
             "close": [1800.0],
+            "ma_trend": [1850.0],
             "pe_percentile": [15.0],
             "spread_percentile": [40.0],
             "year_range_position": [0.25],
             "pct_above_low": [0.02],
             "pct_below_high": [0.20],
-            "ma_slope_pct": [-0.01],
         }
     )
 
@@ -147,7 +147,6 @@ def _us_mini_panel():
             "pct_above_low": [0.05],
             "pct_below_high": [0.15],
             "year_range_position": [0.30],
-            "ma_slope_pct": [0.01],
         }
     )
 

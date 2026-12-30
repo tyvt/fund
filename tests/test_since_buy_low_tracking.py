@@ -28,7 +28,6 @@ def _cn_broad_fail_snapshot(pct_above_low=0.20):
         "year_range_position": 0.95,
         "pct_above_low": pct_above_low,
         "pct_below_high": 0.01,
-        "ma_slope_pct": 0.05,
         "close": 90.0,
         "lookback_low_price": 100.0,
         "lookback_high_price": 100.0,
@@ -46,7 +45,6 @@ def _cn_broad_pass_gates_ma_up(pct_above_low=0.01, slope=-0.01):
         "year_range_position": 0.30,
         "pct_above_low": pct_above_low,
         "pct_below_high": 0.30,
-        "ma_slope_pct": slope,
         "close": 4500.0,
         "lookback_low_price": 4400.0,
         "lookback_high_price": 6000.0,
@@ -67,7 +65,6 @@ def _cyb_pass_gates_ma_up(pct_above_low=0.01, slope=-0.01):
         "lookback_low_price": 1980.0,
         "weekly_pe_pct": 10.0,
         "weekly_pb_pct": 5.0,
-        "ma_slope_pct": slope,
         "pct_above_low_since_buy": pct_above_low,
     }
 
@@ -129,22 +126,33 @@ def test_attach_since_buy_clears_chain_when_tracking_ceiling_hit():
     assert pd.isna(sb[3])
 
 
-def test_chain_near_low_no_longer_waives_ma200_or_weekly_or_valuation():
-    snap = {**_cn_broad_pass_gates_ma_up(slope=0.05), "pct_above_low_since_buy": 0.01}
-    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is False  # MA200 不豁免
+def test_chain_near_low_no_longer_waives_weekly_or_valuation(monkeypatch):
+    snap = {**_cn_broad_pass_gates_ma_up(), "pct_above_low_since_buy": 0.01}
     eval_full = evaluate_cn_broad_buy(snap)
     assert not [c for c in eval_full["criteria"] if c.get("indicator_id") == "chain_low_exempt"]
 
     weekly = {
-        **_cn_broad_pass_gates_ma_up(pct_above_low=0.01, slope=0.05),
+        "code": "399330",
+        "pe": 25.0,
         "weekly_pe_pct": 99.0,
         "weekly_pb_pct": 99.0,
+        "pe_percentile": 10.0,
+        "pb_percentile": 5.0,
+        "spread_percentile": 96.0,
+        "year_range_position": 0.30,
+        "pct_above_low": 0.01,
+        "pct_below_high": 0.30,
+        "close": 1000.0,
+        "ma_trend": 1100.0,
         "pct_above_low_since_buy": 0.01,
     }
-    assert evaluate_cn_broad_buy(weekly, buy_only=True)["is_buy"] is False
+    from config.cn_broad import get_cn_broad_signal_config
 
-    cyb = {**_cyb_pass_gates_ma_up(slope=0.05), "pct_above_low_since_buy": 0.01}
-    assert evaluate_cyb_signal(cyb)["is_buy"] is False  # 创业板 MA200 不豁免
+    monkeypatch.setenv("CN_BROAD_399330_BUY_WEEKLY_PE_PCT_MAX", "50")
+    get_cn_broad_signal_config.cache_clear()
+    assert evaluate_cn_broad_buy(weekly, buy_only=True)["is_buy"] is False
+    get_cn_broad_signal_config.cache_clear()
+
     cyb_weekly = {
         **_cyb_pass_gates_ma_up(),
         "weekly_pe_pct": 99.0,
@@ -155,6 +163,8 @@ def test_chain_near_low_no_longer_waives_ma200_or_weekly_or_valuation():
 
     fail = {**_cn_broad_fail_snapshot(0.05), "pct_above_low_since_buy": 0.05, "pe": 99.0}
     assert evaluate_cn_broad_buy(fail, buy_only=True)["is_buy"] is False
+    monkeypatch.delenv("CN_BROAD_399330_BUY_WEEKLY_PE_PCT_MAX", raising=False)
+    get_cn_broad_signal_config.cache_clear()
 
 
 def test_vectorized_mask_equals_scalar_without_chain_high():
@@ -167,7 +177,6 @@ def test_vectorized_mask_equals_scalar_without_chain_high():
             "year_range_position": [0.30, 0.30, 0.30, 0.30],
             "pct_above_low": [0.01, 0.01, 0.01, 0.01],
             "pct_below_high": [0.30, 0.30, 0.30, 0.30],
-            "ma_slope_pct": [-0.01, -0.01, -0.01, 0.05],
             "weekly_pe_pct": [10.0, 10.0, 10.0, 10.0],
             "weekly_pb_pct": [5.0, 5.0, 5.0, 5.0],
             "pct_above_low_since_buy": [0.01, np.nan, 0.01, np.nan],
@@ -181,7 +190,7 @@ def test_vectorized_mask_equals_scalar_without_chain_high():
         evaluate_cn_broad_buy(row.to_dict(), buy_only=True)["is_buy"]
         for _, row in panel.iterrows()
     ]
-    assert mask == scalar == [True, False, True, False]
+    assert mask == scalar == [True, False, True, True]
 
 
 def test_chain_high_exempt_still_active():
@@ -201,14 +210,14 @@ def test_chain_high_exempt_still_active():
     assert evaluate_cyb_signal(cyb)["is_buy"] is True
 
 
-def test_chain_high_exempt_blocked_above_ma200_point():
+def test_chain_high_exempt_overrides_ma200_point():
     snap = {
         **_cn_broad_fail_snapshot(0.25),
         "close": 4770.0,
         "last_buy_chain_high": 4773.0,
         "ma_trend": 4621.0,
     }
-    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is False
+    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is True
 
 
 def test_dividend_and_us_no_longer_short_circuit_on_near_low():

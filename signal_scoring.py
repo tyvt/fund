@@ -16,13 +16,6 @@ def _invert_percentile(pct: float | None) -> float | None:
     return _clamp(100.0 - float(pct))
 
 
-def _direct_percentile(pct: float | None) -> float | None:
-    """利差/股息率分位越高越利于买入。"""
-    if pct is None:
-        return None
-    return _clamp(float(pct))
-
-
 def _avg_scores(scores: list[float]) -> float | None:
     valid = [s for s in scores if s is not None]
     if not valid:
@@ -31,7 +24,7 @@ def _avg_scores(scores: list[float]) -> float | None:
 
 
 def _valuation_component(snapshot: dict, signal_eval: dict) -> float:
-    """估值维度 0-40：PE/PB/利差分位越低（或利差分位越高）得分越高。"""
+    """估值维度 0-40：PE/PB 分位越低、美债利率分位越低得分越高。"""
     scores: list[float] = []
     for key in (
         "pe_percentile",
@@ -40,10 +33,6 @@ def _valuation_component(snapshot: dict, signal_eval: dict) -> float:
         inverted = _invert_percentile(snapshot.get(key))
         if inverted is not None:
             scores.append(inverted)
-    for key in ("spread_percentile", "dividend_yield_percentile"):
-        direct = _direct_percentile(snapshot.get(key))
-        if direct is not None:
-            scores.append(direct)
     rate_pct = snapshot.get("us10y_percentile")
     if rate_pct is not None:
         scores.append(_invert_percentile(rate_pct))
@@ -56,7 +45,7 @@ def _valuation_component(snapshot: dict, signal_eval: dict) -> float:
             if c.get("applicable", True)
             and any(
                 kw in c.get("name", "")
-                for kw in ("PE", "PB", "利差", "股息", "PEG", "利率")
+                for kw in ("PE", "PB", "PEG", "利率")
             )
         ]
         if criteria:
@@ -91,14 +80,9 @@ def _price_position_component(snapshot: dict) -> float:
 
 
 def _trend_component(snapshot: dict) -> float:
-    """趋势维度 0-20：MA 斜率向上得分高，低位震荡给予部分分数。"""
-    slope = snapshot.get("ma_slope_pct")
+    """趋势维度 0-20：低位震荡给予部分分数（MA200 斜率已移除）。"""
     year_range = snapshot.get("year_range_position")
-    if slope is None:
-        base = 50.0
-    else:
-        # -3% ~ +3% 斜率映射到 0~100
-        base = _clamp((float(slope) + 0.03) / 0.06 * 100)
+    base = 50.0
     if year_range is not None and float(year_range) <= 0.25:
         base = max(base, 60.0)
     return base * 0.20

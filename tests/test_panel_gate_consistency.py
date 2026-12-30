@@ -27,15 +27,13 @@ def test_config_payload_dividend_gates_match_describe():
         gate = describe_dividend_b_gate(code)
         assert gate["mode"] == "B"
         row = cfg[code]
-        assert row["spread_floor"] == gate["spread_floor"]
-        assert row["pe_ceil"] == gate["pe_ceil"]
+        assert "spread_floor" not in row and "pe_ceil" not in row
         assert row["pb_ceil"] == gate["pb_ceil"]
         assert row["pct_below_high_floor"] == gate["pct_below_high_floor"]
 
 
-def test_h30269_pe_ceil_80():
-    assert describe_dividend_b_gate("H30269")["pe_ceil"] == 80.0
-    assert describe_dividend_b_gate("H30269")["spread_floor"] == 30.0
+def test_h30269_gate_thresholds():
+    assert describe_dividend_b_gate("H30269")["pb_ceil"] == 60.0
     assert describe_dividend_b_gate("H30269")["pct_below_high_floor"] == 0.10
 
 
@@ -53,8 +51,7 @@ def test_cn_broad_configs_export_numeric():
 def test_markdown_threshold_snapshot_uses_live_criteria():
     """报告阈值表直接取回测 criteria，不含旧字段的过时阈值。"""
     conds = [
-        {"name": "股债利差分位(日频)", "detail": "20.5%（需≥30%）"},
-        {"name": "PE分位(日频)", "detail": "95.6%（需≤60%）"},
+        {"name": "PB分位(日频)", "detail": "45.5%（需≤60%）"},
         {"name": "近252日回撤", "detail": "2.1%（需≥10%）"},
     ]
     table = pd.DataFrame({
@@ -63,7 +60,7 @@ def test_markdown_threshold_snapshot_uses_live_criteria():
     })
     lines = _format_config_snapshot([{"code": "H30269", "name": "中证红利低波动", "table": table}])
     md = "\n".join(lines)
-    assert "需≥30%" in md and "需≤60%" in md and "需≥10%" in md
+    assert "需≤60%" in md and "需≥10%" in md
     assert "Fwd PE≤87%" not in md and "≥64%" not in md
 
 
@@ -73,23 +70,21 @@ def test_panel_and_daily_b_criteria_share_single_source(code):
     from backtest_buy_signals import _criteria_to_rows, _dividend_daily_criteria
 
     snap = {
-        "spread_percentile": 31.5,
-        "pe_percentile": 91.0,
         "pb_percentile": 90.3,
         "pct_below_high": 0.025,
     }
     buy_eval = {
         **snap,
         "is_buy": is_buy_signal(
-            0.03, 31.5, 91.0, code,
+            code,
             pct_below_high=0.025, pb_percentile=90.3,
         ),
     }
-    panel_criteria = build_dividend_signal_eval(code, buy_eval, 0.03, 31.5, 91.0)["criteria"]
+    panel_criteria = build_dividend_signal_eval(code, buy_eval)["criteria"]
     daily_criteria = _dividend_daily_criteria(None, code, snap)
     assert _criteria_to_rows(panel_criteria) == _criteria_to_rows(daily_criteria)
     assert [r["name"] for r in _criteria_to_rows(daily_criteria)] == [
-        "股债利差分位(日频)", "PE分位(日频)", "PB分位(日频)", "近252日回撤",
+        "PB分位(日频)", "近252日回撤",
     ]
     gate = describe_dividend_b_gate(code)
     assert format_dividend_gate_pct(gate["pct_below_high_floor"]) in _criteria_to_rows(daily_criteria)[-1]["detail"]

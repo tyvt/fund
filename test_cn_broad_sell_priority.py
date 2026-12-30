@@ -83,7 +83,6 @@ class TestCnBroadSingleSourcePE(unittest.TestCase):
                 "date": ["2026-12-11", "2026-12-14"],
                 "close": [1000.0, 960.0],
                 "rolling_pe": [61.54, 33.49],
-                "dividend_yield": [2.0, 2.0],
             }
         )
         bond = pd.DataFrame(
@@ -93,7 +92,6 @@ class TestCnBroadSingleSourcePE(unittest.TestCase):
             "cn_broad_data.get_gov_bond_yield_history", return_value=bond
         ), patch("cn_broad_data.read_cn_broad_indicator", return_value=None), patch(
             "cn_broad_data.attach_bond_yield", side_effect=lambda df, bh: df.assign(bond_yield=0.02)
-        ), patch("cn_broad_data.calibrate_dividend_ratio", return_value=__import__("pandas").Series([1.0, 1.0])
         ):
             panel = build_cn_broad_valuation_history("000688")
         self.assertIsNotNone(panel)
@@ -137,7 +135,6 @@ class TestCnBroadSingleSourcePE(unittest.TestCase):
             {
                 "pe": [61.54, 33.49, 157.54],
                 "pe_percentile": [63.4, 100.0, 100.0],
-                "spread_percentile": [80.0, 80.0, 80.0],
                 "market_pe_percentile": [50.0, 50.0, 50.0],
             }
         )

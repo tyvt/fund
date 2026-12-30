@@ -51,13 +51,42 @@ def test_trailing_sell_criteria_rows_empty_without_detail():
     assert trailing_sell_criteria_rows({}, cfg) == []
 
 
+def test_trailing_sell_template_rows_split_subconditions():
+    from sell_criteria_display import trailing_sell_template_rows
+
+    cfg = get_cn_broad_signal_config("000852")
+    rows = trailing_sell_template_rows(cfg)
+    assert [r["name"] for r in rows] == ["浮盈", "自买入峰值回撤", "持有天数"]
+    assert all(r["passed"] is False for r in rows)
+
+
+def test_momentum_sell_watch_rows_quantified_not_placeholder():
+    from sell_criteria_display import momentum_sell_watch_rows
+
+    cfg = get_cn_broad_signal_config("000688")
+    snap = {
+        "pe_percentile": 72.0,
+        "pe_confirm_streak": 1,
+        "ret20": 0.05,
+        "ma20": 1000.0,
+        "dd60": -0.03,
+        "close": 980.0,
+    }
+    rows = momentum_sell_watch_rows(snap, cfg)
+    assert rows
+    joined = " ".join(r["name"] or "" for r in rows) + " " + " ".join(r["detail"] for r in rows)
+    assert "估值转弱止盈" not in joined
+    assert "估值/转弱未达" not in joined
+    assert any("72" in r["detail"] or "%" in r["detail"] for r in rows)
+
+
 def test_sell_display_criteria_have_no_default_liquidation_wording():
     pe_rows = pe_clear_sell_criteria_rows(
         {"market_pe_percentile": 91.5, "pe_percentile": 59.7},
         threshold_pct=90.0,
         enabled=True,
     )
-    assert [r["name"] for r in pe_rows] == ["全指PE分位", "自身PE分位"]
+    assert [r["name"] for r in pe_rows] == ["全指PE分位(日频)", "自身PE分位(日频)"]
 
     cfg = get_cn_broad_signal_config("000688")
     snap = {

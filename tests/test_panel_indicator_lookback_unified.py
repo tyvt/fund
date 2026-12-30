@@ -52,7 +52,6 @@ def test_000688_criterion_and_panel_low_lookback_unified(monkeypatch):
             "year_range_position": 0.30,
             "pct_above_low": 0.12,
             "pct_below_high": 0.30,
-            "ma_slope_pct": -0.01,
             "close": 1300.0,
             "lookback_low_price": 1151.28,
         }

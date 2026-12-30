@@ -5,7 +5,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from io import StringIO
-import re
 from typing import Any
 
 import pandas as pd
@@ -15,7 +14,6 @@ import config
 from config import (
     BUY_RANGE_LOOKBACK_DAYS,
     BUY_TREND_MA_DAYS,
-    BUY_TREND_SLOPE_LOOKBACK_DAYS,
     FRED_NASDAQ100_SERIES,
     HEADERS,
     NDX_INDEX,
@@ -26,12 +24,10 @@ from config import (
 from data_cache import (
     get_or_fetch_us_dataframe,
     offline_mode_enabled,
-    get_or_fetch_us_json,
     is_fresh_today,
     load_text,
     merge_dataframes_by_date,
     save_dataframe,
-    save_json,
     save_text,
     us_cache_path,
 )
@@ -46,9 +42,6 @@ from price_position import (
 from signal_format import merge_history_meta
 
 FRED_US10Y_SERIES = "DGS10"
-NASDAQ_ETF_SUMMARY_URL = (
-    "https://api.nasdaq.com/api/quote/{symbol}/summary?assetclass=etf"
-)
 
 US_INDEX_SPECS: dict[str, dict[str, Any]] = {
     "ndx": {
@@ -56,8 +49,6 @@ US_INDEX_SPECS: dict[str, dict[str, Any]] = {
         "fred_price_series": FRED_NASDAQ100_SERIES,
         "akshare_symbol": ".NDX",
         "price_cache": "ndx_price_akshare.csv",
-        "dividend_proxy": config.NDX_DIVIDEND_PROXY_SYMBOL,
-        "dividend_cache": "ndx_qqq_dividend_yield.json",
         "runtime_error": "无法构建纳斯达克 100 日频价格序列",
     },
     "spx": {
@@ -65,8 +56,6 @@ US_INDEX_SPECS: dict[str, dict[str, Any]] = {
         "fred_price_series": "SP500",
         "akshare_symbol": ".INX",
         "price_cache": "spx_price_akshare.csv",
-        "dividend_proxy": config.SPX_DIVIDEND_PROXY_SYMBOL,
-        "dividend_cache": "spx_spy_dividend_yield.json",
         "runtime_error": "无法构建标普 500 日频价格序列",
     },
 }
@@ -286,54 +275,6 @@ def fetch_price_history(key: str):
     return out
 
 
-def fetch_dividend_yield_proxy(key: str):
-    spec = _spec(key)
-
-    def _fetch():
-        url = NASDAQ_ETF_SUMMARY_URL.format(symbol=spec["dividend_proxy"])
-        payload = _fetch_json(url, timeout=_cfg(key, "FRED_NETWORK_TIMEOUT"))
-        summary = (payload.get("data") or {}).get("summaryData") or {}
-        raw = (summary.get("Yield") or {}).get("value")
-        if not raw:
-            return {"yield": None}
-        text = str(raw).strip().replace("%", "")
-        return {"yield": float(text) / 100}
-
-    try:
-        data = get_or_fetch_us_json(spec["dividend_cache"], _fetch)
-    except requests.RequestException:
-        data = None
-
-    if key == "spx" and (not data or data.get("yield") is None):
-        if offline_mode_enabled():
-            return None
-        from bs4 import BeautifulSoup
-
-        ssga_url = "https://www.ssga.com/us/en/individual/etfs/state-street-spdr-sp-500-etf-trust-spy"
-        response = requests.get(
-            ssga_url,
-            headers=HEADERS,
-            timeout=_cfg(key, "FRED_NETWORK_TIMEOUT"),
-        )
-        response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
-        for row in soup.find_all("tr"):
-            cells = [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
-            if any("Fund Distribution Yield" in cell for cell in cells):
-                match = re.search(r"(\d+(?:\.\d+)?)%", cells[-1] if cells else "")
-                if match:
-                    data = {
-                        "yield": float(match.group(1)) / 100,
-                        "source": "SSGA SPY Fund Distribution Yield",
-                    }
-                    save_json(us_cache_path(spec["dividend_cache"]), data)
-                    break
-        if not data or data.get("yield") is None:
-            raise RuntimeError("SSGA SPY page does not contain Fund Distribution Yield")
-
-    return data.get("yield") if data else None
-
-
 def _load_us_valuation_sources(key: str):
     with ThreadPoolExecutor(max_workers=2) as executor:
         price_future = executor.submit(fetch_price_history, key)
@@ -382,7 +323,6 @@ def build_daily_valuation_panel(key: str, sources=None):
     daily = attach_ma_trend(
         daily,
         ma_days=BUY_TREND_MA_DAYS,
-        slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
     )
     from backtest_buy_signals import _us_buy_snapshot
     from price_position import attach_since_buy_low_column
@@ -421,7 +361,6 @@ def _fetch_snapshot_uncached(key: str, expected_growth=None):
         "us_index_key": key,
         "date": pd.Timestamp(latest["date"]).date(),
         "expected_growth": expected_growth,
-        "dividend_yield": fetch_dividend_yield_proxy(key),
         "us10y": float(latest["us10y"]) if pd.notna(latest.get("us10y")) else None,
         "us10y_percentile": latest.get("us10y_percentile"),
         "us10y_slope": (
@@ -447,11 +386,6 @@ def _fetch_snapshot_uncached(key: str, expected_growth=None):
         "year_range_position": (
             float(latest["year_range_position"])
             if pd.notna(latest.get("year_range_position"))
-            else None
-        ),
-        "ma_slope_pct": (
-            float(latest["ma_slope_pct"])
-            if pd.notna(latest.get("ma_slope_pct"))
             else None
         ),
         "history_years": _cfg(key, "HISTORY_YEARS"),

@@ -7,15 +7,12 @@ from config.env import ENV_BOOL_TRUE, _env_float_any, _env_int_any
 from config.price_position import (
     BUY_NEAR_YEAR_LOW_ABOVE_LOW_RELAX,
     BUY_NEAR_YEAR_LOW_RANGE_PCT,
-    BUY_NEAR_YEAR_LOW_SPREAD_RELAX,
 )
 
 # --- A 股宽基（各指数独立阈值，不回退 CN_BROAD_* 全局默认）---
-# 买入：股债利差/自身 PE 等估值主闸 + 价格位置/MA 硬门槛 AND（无评分多数表决）；卖出：仅移动止盈。
+# 买入：自身 PE/PB 等估值主闸 + 价格位置/MA 硬门槛 AND（无评分多数表决）；卖出：仅移动止盈。
 # 覆盖方式：CN_BROAD_{代码}_*
 _CN_BROAD_CFG_SUFFIX = {
-    "buy_spread_percentile_min": "BUY_SPREAD_PERCENTILE_MIN",
-    "buy_require_spread": "BUY_REQUIRE_SPREAD",
     "buy_pe_percentile_max": "BUY_PE_PERCENTILE_MAX",
     "buy_pb_percentile_max": "BUY_PB_PERCENTILE_MAX",
     "buy_pe_abs_max": "BUY_PE_ABS_MAX",
@@ -32,7 +29,6 @@ _CN_BROAD_CFG_SUFFIX = {
     "buy_min_drawdown_from_high_pct": "BUY_MIN_DRAWDOWN_FROM_HIGH_PCT",
     "buy_max_year_range_pct": "BUY_MAX_YEAR_RANGE_PCT",
     "buy_near_year_low_range_pct": "BUY_NEAR_YEAR_LOW_RANGE_PCT",
-    "buy_near_year_low_spread_relax": "BUY_NEAR_YEAR_LOW_SPREAD_RELAX",
     "buy_near_year_low_pe_relax": "BUY_NEAR_YEAR_LOW_PE_RELAX",
     "buy_near_year_low_above_low_relax": "BUY_NEAR_YEAR_LOW_ABOVE_LOW_RELAX",
     "buy_near_year_low_drawdown_waive_pct": "BUY_NEAR_YEAR_LOW_DRAWDOWN_WAIVE_PCT",
@@ -40,9 +36,7 @@ _CN_BROAD_CFG_SUFFIX = {
     "buy_mid_range_max_above_low_pct": "BUY_MID_RANGE_MAX_ABOVE_LOW_PCT",
     "buy_range_lookback_days": "BUY_RANGE_LOOKBACK_DAYS",
     "buy_trend_ma_days": "BUY_TREND_MA_DAYS",
-    "buy_trend_slope_lookback_days": "BUY_TREND_SLOPE_LOOKBACK_DAYS",
-    "buy_ma200_slope_enabled": "BUY_MA200_SLOPE_ENABLED",
-    "buy_trend_min_ma_slope_pct": "BUY_TREND_MIN_MA_SLOPE_PCT",
+    "buy_ma200_point_enabled": "BUY_MA200_POINT_ENABLED",
     "buy_trend_downtrend_max_range_pct": "BUY_TREND_DOWNTREND_MAX_RANGE_PCT",
     "sell_trailing_drawdown_pct": "SELL_TRAILING_DRAWDOWN_PCT",
     "sell_min_unrealized_gain_pct": "SELL_MIN_UNREALIZED_GAIN_PCT",
@@ -71,8 +65,6 @@ _CN_BROAD_CFG_SUFFIX = {
     # 低位极端估值救援分支（OR 叠加于主闸，仅开启的指数生效）
     "buy_rescue_enabled": "BUY_RESCUE_ENABLED",
     "buy_rescue_year_range_max": "BUY_RESCUE_YEAR_RANGE_MAX",
-    "buy_rescue_spread_min": "BUY_RESCUE_SPREAD_MIN",
-    "buy_rescue_dividend_yield_min": "BUY_RESCUE_DIVIDEND_YIELD_MIN",
     "buy_rescue_pe_abs_max": "BUY_RESCUE_PE_ABS_MAX",
 }
 
@@ -86,7 +78,6 @@ _CN_BROAD_INT_KEYS = {
     "buy_high_lookback_days",
     "buy_range_lookback_days",
     "buy_trend_ma_days",
-    "buy_trend_slope_lookback_days",
     "sell_trailing_min_hold_days",
     "sell_cost_lookback_days",
     "sell_momentum_confirm_days",
@@ -97,9 +88,7 @@ _CN_BROAD_INT_KEYS = {
 def _cn_broad_index_defaults(**overrides):
     """构造单只宽基指数的完整默认阈值（五只指数各自独立，仅用于初始化）。"""
     cfg = {
-        "buy_spread_percentile_min": 55,
-        "buy_require_spread": True,
-        # 自身 PE 分位上限：>0 时取代股债利差分位作为买入首判据与硬门；0 表示关闸、沿用利差逻辑
+        # 自身 PE 分位上限：>0 时作为买入首判据与硬门；0 表示关闸
         "buy_pe_percentile_max": 0.0,
         # 自身 PB 分位上限：>0 时与 PE 硬门叠加（AND）；0 表示关闸，其余指数零影响
         "buy_pb_percentile_max": 0.0,
@@ -121,7 +110,6 @@ def _cn_broad_index_defaults(**overrides):
         "buy_min_drawdown_from_high_pct": 0.14,
         "buy_max_year_range_pct": 0.48,
         "buy_near_year_low_range_pct": 0.20,
-        "buy_near_year_low_spread_relax": 10.0,
         # 近一年低位时对自身 PE 分位上限的放松量；0 表示不放松
         "buy_near_year_low_pe_relax": 0.0,
         "buy_near_year_low_above_low_relax": 0.04,
@@ -130,10 +118,8 @@ def _cn_broad_index_defaults(**overrides):
         "buy_mid_range_max_above_low_pct": 0.06,
         "buy_range_lookback_days": 252,
         "buy_trend_ma_days": 200,
-        "buy_trend_slope_lookback_days": 60,
-        # MA200 斜率禁买闸门开关：False 时关闸且不展示该指标（仅显式覆盖的指数生效）
-        "buy_ma200_slope_enabled": True,
-        "buy_trend_min_ma_slope_pct": -0.02,
+        # MA200 点位禁买闸门开关：收盘价高于 MA200 均线时禁买
+        "buy_ma200_point_enabled": True,
         "buy_trend_downtrend_max_range_pct": 0.10,
         "sell_trailing_drawdown_pct": None,
         "sell_min_unrealized_gain_pct": 0.60,
@@ -160,8 +146,6 @@ def _cn_broad_index_defaults(**overrides):
         "pe_jump_freeze_enabled": True,
         "buy_rescue_enabled": False,
         "buy_rescue_year_range_max": 0.0,
-        "buy_rescue_spread_min": 90.0,
-        "buy_rescue_dividend_yield_min": 0.0,
         "buy_rescue_pe_abs_max": 0.0,
     }
     cfg.update(overrides)
@@ -183,12 +167,8 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 买次 420→370（-11.9%）、XIRR 26.58%→29.63%、MDD -60.1%→-45.2%。仅本指数覆盖。
         # 2026-12-26 绝对 PE 硬门 44→40；2026-12-28 按用户要求收紧至 ≤30 倍。
         buy_pe_abs_max=30.0,
-        buy_spread_percentile_min=0,
-        buy_require_spread=False,
         # 2026-12-25 profit 最大化消融：距120日低点上限 0.12→0.20（370→456 买，profit +12,168 元）
-        # 2026-12-29 用户要求：移除「近120日低点涨幅」与「MA200斜率」指标（连买入判定一并移除）
         buy_max_above_low_pct=None,
-        buy_ma200_slope_enabled=False,
         buy_min_drawdown_from_high_pct=None,
         buy_max_year_range_pct=None,
         buy_mid_range_max_above_low_pct=0.05,
@@ -205,19 +185,7 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
     # 波动显著，买入沿用双创回撤加码阶梯，卖出走独立分指数移动止盈（触发即全部卖出）：
     # 399330 浮盈≥50% 且自峰值回撤≥10% / 持有≥60日（50/10：XIRR 11.37%、Ulcer 9.68）
     "399330": _cn_broad_index_defaults(
-        # 55→80：历史回测（截至 2026-12-23）买入次数 542→437，削减约 19.4%；
-        # 收益 +52.8%→+60.7%、卖出 2 次不变；仅本指数覆盖，近一年低位仍放松 10
-        # 再收紧距低点上限 0.07→0.037：买次 437→392（−10.3%≈10%），
-        # 收益 +60.7%→+59.9%、XIRR +9.30%→+9.35%、卖出 2 次不变；
         # 常规区间上限 3.7%，近一年低位按 +0.04 放松至 7.7%，多旋钮同向时收益降幅更大故不选
-        # 再收紧利差分位下限 80→96：买次 392→315（−19.6%≈20%），
-        # 收益 +59.9%→+71.4%、XIRR +9.35%→+9.62%、卖出 2 次不变；
-        # 常规区间下限 96%，近一年低位按 −10 放松至 86%，多旋钮同向时收益更差故不选
-        # 近一年低位利差放松 10→5：买次 315→240，收益 +71.4%→+76.9%、XIRR 9.62%→9.42%，卖出 2 次不变
-        # 改为自身PE分位口径（利差由单日股息率反推、非真实历史股息率）：
-        # 自身PE分位≤11 买286、卖2、收益 +74.04%、XIRR 9.597%（全网格 XIRR 最优），
-        # 现利差≥96/近低91 为买240、卖2、+76.89%、XIRR 9.42%；
-        # 保留原利差阈值不动，env 将 PE 上限置 0 时精确回退原利差硬门
         # 放宽自身 PE/PB 分位上限至 25/15（用户 m01051，XIRR 影响≤1pp 前提下放宽）：
         # 联合消融基线 PE≤11/PB≤11 买260、卖2、+76.59%、XIRR 9.6706%；
         # PE≤25/PB≤15 买314、卖2、XIRR 9.6791%（Δ+0.0085pp，几乎无损）；
@@ -234,10 +202,6 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
         # 2026-12-29 用户要求：自身 PB 分位由 20% 收回 15%（与 PE 上限一致）
         buy_pe_percentile_max=15.0,
         buy_pb_percentile_max=15.0,
-        # 消融：PE 主门下利差/近低利差放松冗余，不再参与判定
-        buy_spread_percentile_min=0,
-        buy_require_spread=False,
-        buy_near_year_low_spread_relax=0.0,
         percentile_min_days=250,
         pe_jump_freeze_enabled=False,
         sell_trailing_drawdown_pct=0.10,
@@ -252,7 +216,6 @@ _CSI_CALIBRATION_DEFAULTS = {
     # 中证1000：绝对PE≤25 + 绝对PB≤2.0 + 成交额缩量比≤1.4 + 评分门2 + 移动止盈浮盈60%/回撤3%/持有15日
     # 2026-12-26 按用户要求收紧绝对 PE 硬门 40→25（仅本指数，其余门槛不变）。
     # 2026-12-26 按用户要求放宽成交额缩量比硬门 1.0→1.4（仅本指数，其余门槛不变）。
-    # 2026-12-29 按用户要求移除绝对PE(日频)、成交额缩量比与 MA200斜率三项指标及数据展示（开关关闭，仅本指数）。
     # 以下校准数字为移除前旧口径（2015起，涨跌缩放金额，截至 2026-12-25）：272 买 / 2 卖 / 收益 +53.33% /
     # XIRR≈10.38% / 最大回撤 -21.45%。
     "000852": _cn_broad_index_defaults(
@@ -261,12 +224,7 @@ _CSI_CALIBRATION_DEFAULTS = {
         # 2026-12-29 按用户要求关闭绝对 PE 硬门（原 40→25→关闭，仅本指数）。
         buy_pe_abs_max=0.0,
         buy_pb_abs_max=2.0,
-        # 2026-12-29 按用户要求关闭成交额缩量比硬门（原 1.0→1.4→关闭，仅本指数）并关闭 MA200 斜率闸与展示。
         buy_volume_ratio_max=0.0,
-        buy_ma200_slope_enabled=False,
-        buy_spread_percentile_min=0,
-        buy_require_spread=False,
-        buy_near_year_low_spread_relax=0.0,
         buy_near_year_low_drawdown_waive_pct=0.0,
         buy_max_above_low_pct=None,
         buy_min_drawdown_from_high_pct=None,
@@ -295,12 +253,11 @@ def get_cn_broad_signal_config(index_code):
         default = per_index[key]
         env_names = [f"CN_BROAD_{index_code}_{suffix}"]
         if key in (
-            "buy_require_spread",
             "sell_extreme_enabled",
             "sell_momentum_confirm_enabled",
             "pe_jump_freeze_enabled",
             "buy_rescue_enabled",
-            "buy_ma200_slope_enabled",
+            "buy_ma200_point_enabled",
         ):
             raw = None
             for name in env_names:

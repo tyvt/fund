@@ -14,7 +14,6 @@ from market_data import (
     read_indicator_history,
     rolling_percentile_series,
 )
-from dividend_data import calibrate_dividend_ratio
 from index_meta import get_cn_broad_total_return_code
 from price_position import attach_ma_trend_with_warmup, attach_pct_above_low, attach_pct_below_high, attach_year_range_position, row_price_position_fields
 from signal_format import merge_history_meta
@@ -131,7 +130,7 @@ def _freeze_latest_pe_jump(panel, cfg):
 def build_cn_broad_valuation_history(
     index_code, start_date=None, end_date=None, bond_history=None
 ):
-    """构建含 PE、股息率、股债利差的历史序列。"""
+    """构建含 PE、PB、国债收益率的历史序列。"""
     if is_danjuan_index(index_code):
         return build_danjuan_valuation_history(
             index_code,
@@ -149,7 +148,6 @@ def build_cn_broad_valuation_history(
         bond_history = get_gov_bond_yield_history()
 
     indicator = read_cn_broad_indicator(index_code)
-    div_pe_ratio = calibrate_dividend_ratio(indicator)
 
     perf = get_index_perf_history(index_code, start_date, end_date)
     if perf is None or perf.empty:
@@ -166,36 +164,19 @@ def build_cn_broad_valuation_history(
         panel = panel.sort_values("date_dt")
         panel = pd.merge_asof(
             panel,
-            official[["date_dt", "pe", "dividend_yield"]].rename(
-                columns={
-                    "pe": "official_pe",
-                    "dividend_yield": "official_div",
-                }
-            ),
+            official[["date_dt", "pe"]].rename(columns={"pe": "official_pe"}),
             on="date_dt",
             direction="backward",
         )
         panel["official_pe"] = pd.to_numeric(panel["official_pe"], errors="coerce")
         panel["rolling_pe"] = pd.to_numeric(panel["rolling_pe"], errors="coerce")
-        panel["official_div"] = pd.to_numeric(panel["official_div"], errors="coerce")
         # PE 统一为 perf(peg) 单源：官方 indicator P/E1 仅约 41 日历史，
         # 无法支撑 2520 日分位；调样日两源口径同时切换会产生拼接假极值。
         panel["pe"] = panel["rolling_pe"]
-        if div_pe_ratio is not None:
-            panel["dividend_yield"] = panel["official_div"].combine_first(
-                div_pe_ratio / panel["pe"]
-            )
-        else:
-            panel["dividend_yield"] = panel["official_div"]
     else:
         panel["pe"] = panel["rolling_pe"]
-        if div_pe_ratio is not None:
-            panel["dividend_yield"] = div_pe_ratio / panel["pe"]
-        else:
-            panel["dividend_yield"] = None
 
-    panel = panel.dropna(subset=["pe", "dividend_yield", "bond_yield"])
-    panel["spread"] = panel["dividend_yield"] - panel["bond_yield"]
+    panel = panel.dropna(subset=["pe", "bond_yield"])
     import danjuan_data
 
     if index_code in danjuan_data.CN_BROAD_WEEKLY_PB_CODES:
@@ -206,23 +187,20 @@ def build_cn_broad_valuation_history(
         panel["pb"] = float("nan")
     drop_cols = [
         c
-        for c in ("date_dt", "official_pe", "official_div")
+        for c in ("date_dt", "official_pe")
         if c in panel.columns
     ]
     if drop_cols:
         panel = panel.drop(columns=drop_cols)
     panel = panel.sort_values("date").reset_index(drop=True)
 
-    # 估值起点仍按 start_date 截断；MA200 斜率仅用缓存中更早的真实收盘价预热。
+    # 估值起点仍按 start_date 截断；MA200 仅用缓存中更早的真实收盘价预热。
     warmup_prices = _load_full_price_history(index_code, end_date=end_date)
     if warmup_prices is not None and not warmup_prices.empty:
         panel = attach_ma_trend_with_warmup(
             panel,
             warmup_prices,
             ma_days=get_cn_broad_signal_config(index_code)["buy_trend_ma_days"],
-            slope_lookback=get_cn_broad_signal_config(index_code)[
-                "buy_trend_slope_lookback_days"
-            ],
         )
     return panel
 
@@ -242,7 +220,7 @@ def _recent_pe_confirm_streak(panel, trim_pe_pct, confirm_days):
 
 
 def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
-    """为 PE、PB、股息率、股债利差计算滚动历史分位。"""
+    """为 PE、PB 计算滚动历史分位并附加价格位置/趋势/量比。"""
     if panel is None or panel.empty:
         return None
 
@@ -263,12 +241,6 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
         else pd.Series(float("nan"), index=out.index, dtype="float64")
     )
     out["pb_percentile"] = rolling_percentile_series(pb_series, window, min_days)
-    out["dividend_percentile"] = rolling_percentile_series(
-        out["dividend_yield"], window, min_days
-    )
-    out["spread_percentile"] = rolling_percentile_series(
-        out["spread"], window, min_days
-    )
     out = attach_pct_above_low(out, lookback_days=lookback_days)
     out = attach_pct_below_high(out, lookback_days=high_lookback_days)
     out = attach_year_range_position(
@@ -278,7 +250,6 @@ def attach_cn_broad_percentiles(panel, index_code, window=None, min_days=None):
         out,
         _load_full_price_history(index_code),
         ma_days=cfg["buy_trend_ma_days"],
-        slope_lookback=cfg["buy_trend_slope_lookback_days"],
     )
     # 成交额缩量比：当日成交额 / 近 N 日均成交额（转折点缩量判据；缺列时为 NaN）
     vol_days = int(cfg.get("buy_volume_ma_days") or 60)
@@ -344,24 +315,34 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
                 "volume_ratio": row_field(row, "volume_ratio"),
                 "pe_percentile": row_field(row, "pe_percentile"),
                 "pb_percentile": row_field(row, "pb_percentile"),
-                "dividend_percentile": row_field(row, "dividend_percentile"),
-                "spread_percentile": row_field(row, "spread_percentile"),
-                "dividend_yield": row_field(row, "dividend_yield"),
                 "pct_above_low": row_field(row, "pct_above_low"),
                 "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
                 "pct_below_high": row_field(row, "pct_below_high"),
                 "year_range_position": row_field(row, "year_range_position"),
-                "ma_slope_pct": row_field(row, "ma_slope_pct"),
             },
             buy_only=True,
         )["is_buy"]
 
-    panel = attach_since_buy_low_column(panel, _live_buy, index_code=index_code)
+    from cn_broad_signal import evaluate_cn_broad_sell
+
+    def _live_sell(row):
+        from sell_trailing import row_field
+
+        return evaluate_cn_broad_sell(
+            {
+                "code": index_code,
+                "close": row_field(row, "close"),
+                "recent_signal_buy_avg": row_field(row, "recent_signal_buy_avg"),
+                "peak_since_last_buy": row_field(row, "peak_since_last_buy"),
+            }
+        ).get("is_sell", False)
+
+    panel = attach_since_buy_low_column(
+        panel, _live_buy, index_code=index_code, sell_fn=_live_sell
+    )
     latest_row = panel.iloc[-1]
     pe = float(latest_row["pe"])
-    dividend_yield = float(latest_row["dividend_yield"])
     bond_yield = float(latest_row["bond_yield"])
-    spread = float(latest_row["spread"])
 
     snapshot = {
         "code": meta["code"],
@@ -379,9 +360,7 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             if pd.notna(latest_row.get("volume_ratio"))
             else None
         ),
-        "dividend_yield": dividend_yield,
         "bond_yield": bond_yield,
-        "spread": spread,
         "pe_percentile": latest_row["pe_percentile"],
         "pb_percentile": (
             float(latest_row["pb_percentile"])
@@ -389,8 +368,6 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             else None
         ),
         "pe_freeze_note": pe_freeze_note,
-        "dividend_percentile": latest_row["dividend_percentile"],
-        "spread_percentile": latest_row["spread_percentile"],
         "market_pe_percentile": (
             float(latest_row["market_pe_percentile"])
             if pd.notna(latest_row.get("market_pe_percentile"))
@@ -426,9 +403,9 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             if pd.notna(latest_row.get("year_range_position"))
             else None
         ),
-        "ma_slope_pct": (
-            float(latest_row["ma_slope_pct"])
-            if pd.notna(latest_row.get("ma_slope_pct"))
+        "ma_trend": (
+            float(latest_row["ma_trend"])
+            if pd.notna(latest_row.get("ma_trend"))
             else None
         ),
         "ma20": (
@@ -478,8 +455,10 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
         row_field,
     )
 
+    _has_ma_trend = "ma_trend" in panel.columns
+
     def _row_snap(row):
-        return {
+        snap = {
             "code": index_code,
             "close": row_field(row, "close"),
             "pe": row_field(row, "pe"),
@@ -487,19 +466,19 @@ def _fetch_cn_broad_snapshot_uncached(index_code, bond_history=None):
             "volume_ratio": row_field(row, "volume_ratio"),
             "pe_percentile": row_field(row, "pe_percentile"),
             "pb_percentile": row_field(row, "pb_percentile"),
-            "spread_percentile": row_field(row, "spread_percentile"),
-            "dividend_yield": row_field(row, "dividend_yield"),
             "market_pe_percentile": row_field(row, "market_pe_percentile"),
             "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
             "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
             "pct_above_low": row_field(row, "pct_above_low"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
-            "ma_slope_pct": row_field(row, "ma_slope_pct"),
             "ma20": row_field(row, "ma20"),
             "ret20": row_field(row, "ret20"),
             "dd60": row_field(row, "dd60"),
         }
+        if _has_ma_trend:
+            snap["ma_trend"] = row_field(row, "ma_trend")
+        return snap
 
     def _buy_eval(snap):
         return evaluate_cn_broad_buy({**snap, "code": index_code}, buy_only=True)

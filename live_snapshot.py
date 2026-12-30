@@ -5,7 +5,6 @@ from __future__ import annotations
 import pandas as pd
 
 from price_position import (
-    ma_slope_for_simulated_close,
     pct_above_low_for_simulated_close,
     pct_below_high_for_simulated_close,
     range_position_for_simulated_close,
@@ -19,11 +18,9 @@ def resolve_live_price_params(index_code: str) -> dict:
     from config import (
         BUY_RANGE_LOOKBACK_DAYS,
         BUY_TREND_MA_DAYS,
-        BUY_TREND_SLOPE_LOOKBACK_DAYS,
         CYB_BUY_HIGH_LOOKBACK_DAYS,
         CYB_BUY_LOW_LOOKBACK_DAYS,
         CYB_BUY_TREND_MA_DAYS,
-        CYB_BUY_TREND_SLOPE_LOOKBACK_DAYS,
         INDICES,
         get_cn_broad_signal_config,
         get_dividend_signal_config,
@@ -35,7 +32,6 @@ def resolve_live_price_params(index_code: str) -> dict:
             "high_lookback_days": CYB_BUY_HIGH_LOOKBACK_DAYS,
             "range_lookback_days": BUY_RANGE_LOOKBACK_DAYS,
             "ma_days": CYB_BUY_TREND_MA_DAYS,
-            "slope_lookback": CYB_BUY_TREND_SLOPE_LOOKBACK_DAYS,
             "close_col": "close",
         }
     if index_code in ("NDX", "SPX"):
@@ -47,7 +43,6 @@ def resolve_live_price_params(index_code: str) -> dict:
             "high_lookback_days": _cfg(key, "BUY_HIGH_LOOKBACK_DAYS"),
             "range_lookback_days": BUY_RANGE_LOOKBACK_DAYS,
             "ma_days": BUY_TREND_MA_DAYS,
-            "slope_lookback": BUY_TREND_SLOPE_LOOKBACK_DAYS,
             "close_col": "close",
         }
     if index_code in {i["code"] for i in INDICES}:
@@ -57,7 +52,6 @@ def resolve_live_price_params(index_code: str) -> dict:
             "high_lookback_days": cfg["buy_high_lookback_days"],
             "range_lookback_days": BUY_RANGE_LOOKBACK_DAYS,
             "ma_days": None,
-            "slope_lookback": None,
             "close_col": "close",
         }
 
@@ -67,7 +61,6 @@ def resolve_live_price_params(index_code: str) -> dict:
         "high_lookback_days": cfg.get("buy_high_lookback_days", 252),
         "range_lookback_days": BUY_RANGE_LOOKBACK_DAYS,
         "ma_days": cfg.get("buy_trend_ma_days"),
-        "slope_lookback": cfg.get("buy_trend_slope_lookback_days"),
         "close_col": "close",
     }
 
@@ -145,18 +138,11 @@ def apply_live_quote(
     )
 
     ma_days = cfg.get("ma_days")
-    slope_lookback = cfg.get("slope_lookback")
-    if ma_days and slope_lookback:
-        out["ma_slope_pct"] = ma_slope_for_simulated_close(
-            panel_copy,
-            idx,
-            live_close,
-            ma_days,
-            slope_lookback,
-            close_col=close_col,
-        )
+    if ma_days:
         ma_val = _ma_at_close(panel_copy, idx, live_close, ma_days, close_col=close_col)
         out["below_ma"] = (live_close < ma_val) if ma_val is not None else out.get("below_ma")
+        if "ma_trend" in snapshot or "ma_trend" in out:
+            out["ma_trend"] = ma_val
 
     low_price, _ = _window_extrema(panel_copy, idx, live_close, low_lb, close_col=close_col)
     _, high_price = _window_extrema(

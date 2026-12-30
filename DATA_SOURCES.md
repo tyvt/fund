@@ -56,7 +56,7 @@ flowchart LR
 
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
-| `csindex_indicator` | PE、股息率（近约 20 交易日） | `https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/{code}indicator.xls` | 日频 | `market_data.read_indicator_history` |
+| `csindex_indicator` | PE（近约 20 交易日） | `https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/{code}indicator.xls` | 日频 | `market_data.read_indicator_history` |
 | `csindex_perf` | 收盘价、滚动 PE、成交额 | `https://www.csindex.com.cn/csindex-home/perf/index-perf` | 日频 | `market_data.get_index_perf_history` |
 | `csindex_closeweight` | 成分股权重（预留） | `…/closeweight/{code}closeweight.xls` | 调仓日 | 未直接调用 |
 
@@ -71,19 +71,18 @@ flowchart LR
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
 | `danjuan_eva_history` | PE / PB / ROE 历史 | `https://danjuanfunds.com/djapi/index_eva/{pe\|pb\|roe}_history/{code}?day=all` | 周频 | `danjuan_data.fetch_danjuan_history` |
-| `danjuan_eva_detail` | 当日 PE / PB / 派息率 / ROE | `https://danjuanfunds.com/djapi/index_eva/detail/{code}` | 日频 | `danjuan_data.fetch_danjuan_detail` |
+| `danjuan_eva_detail` | 当日 PE / PB / ROE / 分位 | `https://danjuanfunds.com/djapi/index_eva/detail/{code}` | 日频 | `danjuan_data.fetch_dividend_pb_detail` / `fetch_cn_broad_pb_detail` |
 | `cni_index` | 深证100 收盘价（399330） | `ak.index_hist_cni('399330', ...)` | 日频 | `danjuan_data.fetch_danjuan_price_history` |
 
 - 蛋卷代码：深证100 `SZ399330`（项目内部代码 `399330`）；红利 PB `CSIH30269`（H30269）。中证 perf/indicator 同步仅遍历 `CSINDEX_BROAD_INDICES`，避免把非中证代码送入中证接口。
 - 周频估值按交易日前向对齐（`merge_asof(..., direction='backward', tolerance=14天)`），不使用未来数据；无风险利率沿用中国 10Y 国债。
-- 红利 PB：蛋卷 `pb_history` 各 517 周频点（2016-12-22~2026-12-22），`danjuan_data.fetch_dividend_pb_history` / `align_dividend_pb` 落盘并对齐；`dividend_data.build_signal_history` 生成 `pb` 与 `pb_percentile`（756/60 滚动分位，与 PE/spread 同口径），B 闸门要求 `pb_percentile <= 60%`；`sync_dividend_pb` 纳入 `sync_data_cache.py`。
-- 股息率近似：蛋卷无历史股息率，用当日 `yeild * 100 * pe` 作为派息率（百分数）代理，再除以历史 PE 还原；`dividend_yield` / `bond_yield` / `spread` 单位与现有宽基一致（百分数）。
+- 红利 PB：蛋卷 `pb_history` 各 517 周频点（2016-12-22~2026-12-22），`danjuan_data.fetch_dividend_pb_history` / `align_dividend_pb` 落盘并对齐；`dividend_data.build_signal_history` 生成 `pb` 与 `pb_percentile`（756/60 滚动分位，与 PE 同口径），B 闸门要求 `pb_percentile <= 60%`；`sync_dividend_pb` 纳入 `sync_data_cache.py`。
 - 腾讯实时行情代码：`sz399330`（`realtime_quote.TENCENT_SYMBOL_BY_INDEX`）。
 - 深证100 买入端改为双创回撤加码阶梯（`DUAL_INNOVATION_ADDON_LADDER` 纳入 `399330`，近252日高点回撤>20%起每多跌10%加1倍）；仍保留 `CN_BROAD_TRAILING_SELL_CODES` 的独立移动止盈（不叠加双 PE 清仓与估值分档卖）：`0.10/0.50/60`（自峰值回撤≥10%、浮盈≥50%、持有≥60日），触发即全部卖出；参数可由 `CN_BROAD_399330_*` 环境变量覆盖。
 
 ---
 
-## 二、国债收益率（股债利差）
+## 二、国债收益率（无风险利率）
 
 | ID | 数据 | 地址 | 频率 | 调用入口 |
 |----|------|------|------|----------|
@@ -101,8 +100,6 @@ flowchart LR
 |----|------|------|------|----------|
 | `fred_nasdaq100` | 纳指 100 价格指数 | `…/fredgraph.csv?id=NASDAQ100` | 日频 | `us_index_data.fetch_price_history` |
 | `sina_us_ndx` | 纳指 100 日 K | `…/staticdata/us/.NDX` | 日频 | 交叉校验 / 近期补齐 |
-| `nasdaq_qqq_summary` | QQQ 股息率代理 NDX | `https://api.nasdaq.com/api/quote/QQQ/summary?assetclass=etf` | 日频 | 辅助展示 |
-
 **环境变量**：`FRED_CSV_BASE_URL`
 
 **本地缓存**：统一存于 `data/market.duckdb`（`us_price:ndx:close`、`us_price:spx:close` 为 Sina 主 + FRED 补缺，`us10y:us:us10y` 为 FRED 主 + akshare 补缺；估值 PE 数据已移除）
@@ -114,15 +111,13 @@ flowchart LR
 | 缓存键（历史文件名） | DuckDB 序列/快照与字段 |
 |----------|----------|
 | `cn/index_perf_<code>.csv` | `cn_index_perf:<code>:close/rolling_pe/trading_value` |
-| `cn/indicator_<code>.csv` | `cn_index_indicator` `date`、`pe`、`dividend_yield`（全收益指数无此文件） |
+| `cn/indicator_<code>.csv` | `cn_index_indicator` `date`、`pe`（全收益指数无此文件） |
 | `danjuan_SZ399006_pe.csv.csv` | `danjuan:SZ399006:pe`（蛋卷周频，2016-12-22 起） |
 | `danjuan_SZ399006_pb.csv.csv` | `danjuan:SZ399006:pb`（蛋卷周频，2016-12-22 起） |
-| `cyb/cyb_dividend.csv` | `cyb_board` / `cyb_dividend` `date`、`dividend_yield` |
 | `cyb/cyb_price.csv` | `cyb_price` `date`、`close` |
 | `us/ndx_price_akshare.csv`、`us/spx_price_akshare.csv` | `us_price:ndx:close`、`us_price:spx:close` |
 | `us/fred_NASDAQ100.csv`、`us/fred_SP500.csv`、`us/fred_DGS10.csv` | FRED 原始文本存 `kv_snapshot`（`text:us:...`）；数值并入 `us_price` / `us10y` |
 | `us/us10y_akshare.csv` | `us10y:us:us10y` |
-| `us/ndx_qqq_dividend_yield.json`、`us/spx_spy_dividend_yield.json` | `kv_snapshot`（NASDAQ QQQ/SPY 摘要接口原始 JSON） |
 
 中证 `code` 采用六位指数代码。不得仅写入空序列；缓存需包含对应数据行。创业板与美股数据由同步入口直接写入 DuckDB，缺项时检查命令会给出缓存键。
 
@@ -134,10 +129,9 @@ flowchart LR
 |----|------|------|------|----------|
 | `danjuan_cyb_pe` | 创业板 PE（蛋卷周频） | `https://danjuanfunds.com/djapi/index_eva/pe_history/SZ399006?day=all` | 周频 | `cyb_data.fetch_cyb_pe_history` |
 | `danjuan_cyb_pb` | 创业板 PB（蛋卷周频） | `https://danjuanfunds.com/djapi/index_eva/pb_history/SZ399006?day=all` | 周频 | `cyb_data.fetch_cyb_pb_history` |
-| `legulegu_dividend` | 创业板股息率 | `https://legulegu.com/api/stockdata/guxilv` | 日频 | `cyb_data.fetch_cyb_dividend_history` |
 | `sina_a_index` | 创业板指日 K | `https://finance.sina.com.cn/realstock/company/sz399006/hisdata/klc_kl.js` | 日频 | `ak.stock_zh_index_daily('sz399006')` |
 
-**说明**：创业板 PE/PB 已切换为蛋卷周频（2016-12-22 起持续更新），以 14 天容忍 `merge_asof(backward)` 对齐日线价格，不插值、不折算、不拼接旧月频；全量面板/回测统一起点 `config.DATA_START_DATE = 2016-12-22`。乐咕 PE/PB 仅作历史参考；乐咕股息率接口经 akshare 调用，需 CSRF Cookie。
+**说明**：创业板 PE/PB 已切换为蛋卷周频（2016-12-22 起持续更新），以 14 天容忍 `merge_asof(backward)` 对齐日线价格，不插值、不折算、不拼接旧月频；全量面板/回测统一起点 `config.DATA_START_DATE = 2016-12-22`。乐咕 PE/PB 仅作历史参考。
 
 ---
 

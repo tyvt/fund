@@ -123,23 +123,18 @@ def _fetch_one_index_state(task: dict, live_quotes=None) -> dict | None:
             if bond_history is None:
                 bond_history = get_gov_bond_yield_history()
             bond_yield, _ = get_gov_bond_yield()
-            pe, dividend_yield, _index_date = get_index_data(index["code"])
-            if pe is None or dividend_yield is None or bond_yield is None:
+            pe, _index_date = get_index_data(index["code"])
+            if pe is None or bond_yield is None:
                 return None
             buy_eval = evaluate_buy_signal(
-                index["code"], pe, dividend_yield, bond_yield, bond_history
+                index["code"], pe, bond_yield, bond_history
             )
             panel = buy_eval.get("panel")
             if panel is None or getattr(panel, "empty", False):
                 return None
             buy_eval["code"] = code
             buy_eval = maybe_apply_live(buy_eval, live_quotes)
-            spread = buy_eval.get("spread")
-            spread_pct = buy_eval.get("spread_percentile")
-            pe_pct = buy_eval.get("pe_percentile")
-            signal_eval = build_dividend_signal_eval(
-                code, buy_eval, spread, spread_pct, pe_pct
-            )
+            signal_eval = build_dividend_signal_eval(code, buy_eval)
             return {
                 "code": code,
                 "name": index["name"],

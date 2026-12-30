@@ -63,32 +63,43 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-meta { color: #666; font-size: 0.8rem; margin-bottom: 10px; }
   #daily-advice .advice-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
   #daily-advice .advice-card { border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08);
-    width: fit-content; max-width: 100%; overflow: visible;
+    width: 100%; max-width: min(480px, 100%); min-width: 0; overflow: visible; box-sizing: border-box;
     border-left: 5px solid #9ca3af; align-self: start; }
   #daily-advice .sig-buy { border-left-color: #16a34a; }
   #daily-advice .sig-sell { border-left-color: #dc2626; }
   #daily-advice .sig-hold { border-left-color: #9ca3af; }
   #daily-advice .advice-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-    border-bottom: 1px solid #eef0f2; flex-wrap: nowrap; white-space: nowrap; }
-  #daily-advice .advice-title { font-weight: 600; font-size: 0.9rem; }
-  #daily-advice .advice-signal { margin-left: 0; font-size: 0.78rem; font-weight: 600;
+    border-bottom: 1px solid #eef0f2; flex-wrap: wrap; }
+  #daily-advice .advice-head-brief { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px;
+    width: 100%; padding: 0 12px 8px; border-bottom: 1px solid #eef0f2; }
+  #daily-advice .advice-buy-brief { flex: 1 1 160px; min-width: 0; font-size: 0.72rem; line-height: 1.35; color: #166534; }
+  #daily-advice .advice-title { font-weight: 600; font-size: 0.9rem; flex: 0 0 auto; }
+  #daily-advice .advice-sell-brief { margin-left: auto; flex: 1 1 140px; min-width: 0;
+    text-align: right; font-size: 0.72rem; line-height: 1.35; color: #991b1b; white-space: normal; }
+  #daily-advice .advice-sell-brief .sell-brief-line { display: block; }
+  #daily-advice .advice-signal { margin-left: 0; font-size: 0.78rem; font-weight: 600; flex: 0 0 auto;
     padding: 2px 8px; border-radius: 10px; background: #f0f0f2; color: #555; }
   #daily-advice .sig-buy .advice-signal { background: #dcfce7; color: #16a34a; }
   #daily-advice .sig-sell .advice-signal { background: #fee2e2; color: #dc2626; }
   #daily-advice .advice-score { margin-left: auto; font-size: 0.75rem; color: #666; }
   #daily-advice .advice-conditions { list-style: none; margin: 0; padding: 4px 12px 10px; }
+  #daily-advice #advice-card-host .advice-card-row { display: flex; flex-wrap: wrap; gap: 12px;
+    align-items: stretch; width: 100%; }
+  #daily-advice #advice-card-host .advice-card-row .advice-card { flex: 1 1 320px; max-width: 100%; }
   #daily-advice .advice-intraday { margin: 0; padding: 6px 12px 10px; font-size: 0.8rem;
     line-height: 1.4; border-top: 1px dashed #eef0f2; color: #555; }
   #daily-advice .advice-intraday .intraday-label { color: #b45309; font-weight: 600;
     margin-right: 6px; }
   #daily-advice .cond-row { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0;
-    border-bottom: 1px dashed #eef0f2; font-size: 0.82rem; line-height: 1.4; white-space: nowrap; }
+    border-bottom: 1px dashed #eef0f2; font-size: 0.82rem; line-height: 1.4;
+    white-space: normal; flex-wrap: wrap; row-gap: 2px; }
   #daily-advice .cond-row:last-child { border-bottom: none; }
   #daily-advice .cond-mark { font-weight: 700; flex: 0 0 auto; }
   #daily-advice .cond-ok .cond-mark { color: #16a34a; }
   #daily-advice .cond-fail .cond-mark { color: #dc2626; }
   #daily-advice .cond-name { flex: 0 0 auto; color: #333; font-weight: 600; }
-  #daily-advice .cond-detail { color: #666; flex: 0 1 auto; min-width: 0; }
+  #daily-advice .cond-detail { color: #666; flex: 1 1 100%; min-width: 0;
+    overflow-wrap: anywhere; word-break: break-word; }
   #daily-advice .cond-info { flex: 0 0 auto; color: #888; font-size: 0.78rem;
     cursor: help; border-bottom: 1px dotted #aaa; position: relative; }
   #daily-advice .cond-info:hover::after { content: attr(data-tip);
@@ -101,6 +112,7 @@ _DAILY_ADVICE_CSS = """
   #daily-advice .advice-live { font-size: 0.8rem; color: #666; padding: 0 12px 8px; }
   #daily-advice .advice-day-badge { margin: 0; padding: 6px 12px 0; font-size: 0.75rem; color: #6b7280; }
   #daily-advice .advice-sell-title { margin: 0; padding: 6px 12px 0; font-size: 0.78rem; font-weight: 600; color: #dc2626; }
+  #daily-advice .advice-sell-conditions { list-style: none; margin: 0; padding: 2px 12px 8px; border-top: 1px dashed #fecaca; }
   #daily-advice .advice-sell-metrics { list-style: none; margin: 0; padding: 2px 12px 8px; }
   .stats-text .cond-info, .stats-sample .cond-info { color: #888; font-size: 0.78rem;
     cursor: help; border-bottom: 1px dotted #aaa; position: relative; margin: 0 1px; }
@@ -539,6 +551,31 @@ def _parse_indicator_metric(name: str, detail: str) -> dict | None:
 
     name = str(name or "")
     detail = str(detail or "")
+    if name == "MA200点位":
+        m_ma = re.search(
+            r"收盘\s*" + _NUM + r"\s*（MA200\s*" + _NUM + r"，需≤",
+            detail,
+        )
+        if m_ma:
+            close = _to_float(m_ma.group(1))
+            ma_th = _to_float(m_ma.group(2))
+            if close is not None and ma_th is not None:
+                return {
+                    "k": "compare", "v": close, "t": ma_th, "o": "≤", "u": "点",
+                    "l": None, "h": None, "c": close,
+                }
+        m_slope = re.search(
+            r"近\d+日MA斜率\s*([-+]?[0-9.]+)%（需≤\s*([-+]?[0-9.]+)%）",
+            detail,
+        )
+        if m_slope:
+            value = _to_float(m_slope.group(1))
+            th = _to_float(m_slope.group(2))
+            if value is not None and th is not None:
+                return {
+                    "k": "compare", "v": value, "t": th, "o": "≤", "u": "%",
+                    "l": None, "h": None, "c": value,
+                }
     if name == "买入上限":
         return None  # 由「趋势熔断」联动的派生价格别名
     if "触发：" in detail or "本卖点走" in detail or "已满足路径" in detail:
@@ -668,6 +705,20 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
                 "tip": tip or spec.tip or "",
             })
             continue
+        if iid == "ma200_point":
+            out.append({
+                "id": iid,
+                "name": show_name,
+                "role": "toggle",
+                "kind": "ma200_point",
+                "op": "≤",
+                "threshold": None,
+                "unit": "点",
+                "hint": "收盘≤当日MA200（逐日动态，非固定阈值）",
+                "detail": detail,
+                "tip": tip or spec.tip or "",
+            })
+            continue
         try:
             metric = _parse_indicator_metric(name, detail)
             th = float(metric["t"]) if metric and metric.get("t") is not None else None
@@ -694,6 +745,258 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
             "detail": detail,
             "tip": tip or spec.tip or "",
         })
+    return out
+
+
+_SELL_PANEL_SPECS = (
+    ("sell_trailing_drawdown_pct", "自买入峰值回撤", "drawdown_pct", "≥", "%"),
+    ("sell_min_unrealized_gain_pct", "浮盈", "gain_pct", "≥", "%"),
+    ("sell_trailing_min_hold_days", "持有天数", "hold_days", "≥", "日"),
+    ("sell_momentum_trim_pe_pct", "自身PE分位(日频)", "pe_pct", "≥", "%"),
+    ("sell_momentum_clear_pe_pct", "自身PE分位(日频)", "pe_pct", "≥", "%"),
+    ("sell_momentum_confirm_days", "PE高位连续确认", "days", "≥", "日"),
+    ("sell_momentum_trail_drawdown_pct", "自买入峰值回撤", "drawdown_pct", "≥", "%"),
+    ("sell_momentum_weak_ret20_pct", "路径A·20日收益", "ret20_pct", "<", "%"),
+    ("sell_momentum_weak_dd60_pct", "路径B·60日回撤", "dd60_pct", "≤", "%"),
+    ("DUAL_PE_CLEAR_SELL_PCT", "双PE清仓线", "pe_pct", "≥", "%"),
+)
+
+
+def _resolve_cn_broad_sell_mode(code: str, cfg: dict) -> str:
+    try:
+        from config import (
+            cn_broad_trailing_sell_enabled,
+            cn_broad_sell_enabled,
+            DUAL_PE_CLEAR_SELL_ENABLED,
+        )
+    except ImportError:
+        return "trailing"
+    if cn_broad_trailing_sell_enabled(code):
+        return "trailing"
+    if cn_broad_sell_enabled(code):
+        if cfg.get("sell_momentum_confirm_enabled"):
+            return "momentum"
+        if DUAL_PE_CLEAR_SELL_ENABLED:
+            return "pe_clear"
+        if cfg.get("sell_extreme_enabled"):
+            return "extreme"
+        if cfg.get("sell_trailing_drawdown_pct") not in (None, 0):
+            return "trailing"
+    return "trailing"
+
+
+def _sell_panel_cfg_keys_for_mode(sell_mode: str) -> frozenset[str]:
+    """卖门可调项仅暴露当前止盈模式实际使用的配置键。"""
+    if sell_mode == "trailing":
+        return frozenset(
+            {
+                "sell_trailing_drawdown_pct",
+                "sell_min_unrealized_gain_pct",
+                "sell_trailing_min_hold_days",
+            }
+        )
+    if sell_mode == "pe_clear":
+        return frozenset({"DUAL_PE_CLEAR_SELL_PCT"})
+    if sell_mode == "momentum":
+        return frozenset(
+            {
+                "sell_momentum_trim_pe_pct",
+                "sell_momentum_clear_pe_pct",
+                "sell_momentum_confirm_days",
+                "sell_momentum_trail_drawdown_pct",
+                "sell_momentum_weak_ret20_pct",
+                "sell_momentum_weak_dd60_pct",
+            }
+        )
+    if sell_mode == "extreme":
+        return frozenset()
+    return frozenset()
+
+
+def _resolve_sell_signal_cfg(code: str, inline_cfg: dict | None) -> dict | None:
+    if not code:
+        return None
+    try:
+        from config import cn_broad_any_sell_enabled, get_cn_broad_signal_config
+        from config import DUAL_PE_CLEAR_SELL_PCT
+        from config import us_index_sell_enabled, get_us_index_sell_config
+    except ImportError:
+        return None
+    if cn_broad_any_sell_enabled(code):
+        cfg = dict(get_cn_broad_signal_config(code))
+        cfg["DUAL_PE_CLEAR_SELL_PCT"] = DUAL_PE_CLEAR_SELL_PCT
+        return cfg
+    if code == "NDX" and us_index_sell_enabled("ndx"):
+        return dict(get_us_index_sell_config("ndx"))
+    if code == "SPX" and us_index_sell_enabled("spx"):
+        return dict(get_us_index_sell_config("spx"))
+    if code == "399006":
+        from config import CYB_SELL_ENABLED, get_cyb_sell_config
+
+        if CYB_SELL_ENABLED:
+            return dict(get_cyb_sell_config())
+    return None
+
+
+def _panel_sell_indicators_from_cfg(code: str, cfg: dict | None) -> list[dict]:
+    if not cfg:
+        return []
+    from indicator_registry import tip_for
+
+    out: list[dict] = []
+    if code == "399006" or code in ("NDX", "SPX"):
+        sell_mode = "trailing"
+    else:
+        sell_mode = _resolve_cn_broad_sell_mode(code, cfg)
+    allowed_keys = _sell_panel_cfg_keys_for_mode(sell_mode)
+    for cfg_key, label, kind, op, unit in _SELL_PANEL_SPECS:
+        if cfg_key not in allowed_keys:
+            continue
+        raw = cfg.get(cfg_key)
+        if raw is None:
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if cfg_key == "sell_trailing_min_hold_days" and int(round(val)) == 0:
+            continue
+        if cfg_key in (
+            "sell_trailing_drawdown_pct",
+            "sell_min_unrealized_gain_pct",
+            "sell_momentum_trail_drawdown_pct",
+        ):
+            th = val * 100.0
+        elif cfg_key in (
+            "sell_momentum_trim_pe_pct",
+            "sell_momentum_clear_pe_pct",
+            "DUAL_PE_CLEAR_SELL_PCT",
+        ):
+            th = val
+        elif cfg_key == "sell_trailing_min_hold_days":
+            th = int(round(val))
+        elif cfg_key == "sell_momentum_confirm_days":
+            th = int(round(val))
+        elif cfg_key == "sell_momentum_weak_ret20_pct":
+            th = val * 100.0
+        elif cfg_key == "sell_momentum_weak_dd60_pct":
+            th = val * 100.0
+        else:
+            th = val
+        iid = {
+            "sell_trailing_drawdown_pct": "sell_trailing_dd",
+            "sell_min_unrealized_gain_pct": "sell_trailing_gain",
+            "sell_trailing_min_hold_days": "sell_trailing_hold",
+            "sell_momentum_trim_pe_pct": "sell_momentum_trim",
+            "sell_momentum_clear_pe_pct": "sell_momentum_clear",
+            "sell_momentum_confirm_days": "sell_momentum_confirm",
+            "sell_momentum_trail_drawdown_pct": "sell_momentum_trail_dd",
+            "sell_momentum_weak_ret20_pct": "sell_momentum_weak_ret20",
+            "sell_momentum_weak_dd60_pct": "sell_momentum_weak_dd60",
+            "DUAL_PE_CLEAR_SELL_PCT": "sell_pe_clear_line",
+        }.get(cfg_key, cfg_key)
+        out.append({
+            "id": iid,
+            "name": label,
+            "cfgKey": cfg_key,
+            "role": "gate",
+            "kind": kind,
+            "op": op,
+            "threshold": th,
+            "unit": unit,
+            "sellMode": sell_mode,
+            "hint": f"需{op}{th:g}{unit}",
+            "tip": tip_for(iid if iid.startswith("sell_") else "sell_trailing") or "",
+        })
+    if sell_mode == "momentum" and len(out) >= 2:
+        pe_rows = [i for i, row in enumerate(out) if row.get("cfgKey") in (
+            "sell_momentum_trim_pe_pct", "sell_momentum_clear_pe_pct",
+        )]
+        if len(pe_rows) == 2:
+            out[pe_rows[0]]["name"] = "自身PE分位(日频)·估值高位线"
+            out[pe_rows[1]]["name"] = "自身PE分位(日频)·高档清仓线"
+    return out
+
+
+def panel_sell_indicators_merged(
+    code: str, cfg: dict | None, sell_conditions: list[dict] | None
+) -> list[dict]:
+    """卖出门槛控制：仅与卡片同名的可调门槛，不追加只读行。"""
+    del sell_conditions  # 保留参数以兼容调用方
+    return _panel_sell_indicators_from_cfg(code, cfg)
+
+
+def _template_sell_conditions_for_section(section: dict) -> list[dict]:
+    code = str(section.get("code") or "").strip()
+    snapshot = section.get("snapshot")
+    if not code or not isinstance(snapshot, dict):
+        return []
+    try:
+        from cn_broad_signal import evaluate_cn_broad_sell
+        from config import cn_broad_any_sell_enabled, us_index_sell_enabled, get_us_index_sell_config
+    except ImportError:
+        return []
+    if not cn_broad_any_sell_enabled(code):
+        if code == "399006":
+            from config import CYB_SELL_ENABLED, get_cyb_sell_config
+
+            if CYB_SELL_ENABLED:
+                from sell_criteria_display import trailing_sell_template_rows
+
+                criteria = trailing_sell_template_rows(get_cyb_sell_config())
+                out_cyb = []
+                for c in criteria:
+                    if not isinstance(c, dict):
+                        continue
+                    name = str(c.get("name") or "").strip()
+                    if not name:
+                        continue
+                    row = {
+                        "name": name,
+                        "passed": bool(c.get("passed")),
+                        "detail": str(c.get("detail") or ""),
+                        "tip": c.get("tip"),
+                    }
+                    if c.get("indicator_id"):
+                        row["indicator_id"] = c.get("indicator_id")
+                    out_cyb.append(row)
+                return out_cyb
+            return []
+        if code in ("NDX", "SPX") and us_index_sell_enabled("ndx" if code == "NDX" else "spx"):
+            ucfg = get_us_index_sell_config("ndx" if code == "NDX" else "spx")
+            from sell_criteria_display import trailing_sell_template_rows
+
+            criteria = trailing_sell_template_rows(ucfg)
+            return [
+                {
+                    "name": str(c.get("name") or ""),
+                    "passed": bool(c.get("passed")),
+                    "detail": str(c.get("detail") or ""),
+                    "tip": c.get("tip") or "",
+                }
+                for c in criteria
+                if str(c.get("name") or "").strip()
+            ]
+        return []
+    snap = {**snapshot, "code": code}
+    sell_eval = evaluate_cn_broad_sell(snap)
+    criteria = sell_eval.get("sell_criteria") or []
+    from config import cn_broad_trailing_sell_enabled, get_cn_broad_signal_config
+    if not criteria and cn_broad_trailing_sell_enabled(code):
+        from sell_criteria_display import trailing_sell_template_rows
+
+        criteria = trailing_sell_template_rows(get_cn_broad_signal_config(code))
+    out = []
+    for c in criteria:
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        row = {"name": name, "passed": bool(c.get("passed")), "detail": str(c.get("detail") or ""), "tip": c.get("tip")}
+        if c.get("indicator_id"):
+            row["indicator_id"] = c.get("indicator_id")
+        out.append(row)
     return out
 
 
@@ -790,16 +1093,25 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     }
 
 
-def build_chart_payload(daily_tables: list[dict]) -> dict:
+def build_chart_payload(
+    daily_tables: list[dict],
+    *,
+    inline_by_code: dict | None = None,
+) -> dict:
     """汇总各指数图表数据。"""
+    inline_by_code = inline_by_code or {}
     payload = {}
     for item in daily_tables:
         code = item["code"]
-        payload[code] = {
+        card = inline_by_code.get(code) if isinstance(inline_by_code, dict) else None
+        row = {
             "name": item["name"],
             "code": code,
             **_table_to_series(item.get("table")),
         }
+        if isinstance(card, dict) and card.get("panelSellIndicators"):
+            row["sell_indicators"] = card["panelSellIndicators"]
+        payload[code] = row
     return payload
 
 
@@ -1121,7 +1433,16 @@ def render_backtest_html(
     inline_by_code: dict | None = None,
 ) -> str:
     """生成含交互折线图的自包含 HTML。"""
-    payload = build_chart_payload(daily_tables)
+    if inline_by_code is None:
+        if daily_sections:
+            from export_advice_sqlite import build_inline_payload
+
+            inline_by_code = build_inline_payload(sections=daily_sections).get(
+                "basis", {}
+            )
+        else:
+            inline_by_code = {}
+    payload = build_chart_payload(daily_tables, inline_by_code=inline_by_code)
     if not payload:
         return (
             "<!DOCTYPE html><html lang='zh-CN'><head>"
@@ -1145,13 +1466,6 @@ def render_backtest_html(
     )
 
     data_json = json.dumps(payload, ensure_ascii=False)
-    if inline_by_code is None:
-        if daily_sections:
-            from export_advice_sqlite import build_inline_payload
-
-            inline_by_code = build_inline_payload(sections=daily_sections).get("basis", {})
-        else:
-            inline_by_code = {}
     advice_by_date = build_advice_by_date(payload, inline_by_code)
     advice_by_date_json = json.dumps(advice_by_date, ensure_ascii=False).replace(
         "</", "<\\/"
@@ -1251,6 +1565,7 @@ def render_backtest_html(
   <p class="cards-hint">勾选卡片复选框可同时对比多个指数（≥2 个自动合并归一化曲线）；点击卡片切换当前指数。</p>
   <div id="indexCards" class="index-cards">{cards_html}</div>
   <div id="indicatorPanel" class="indicator-panel"><span class="ind-head">买入门槛控制</span></div>
+  <div id="indicatorSellPanel" class="indicator-panel sell-panel"><span class="ind-head">卖出门槛控制</span></div>
   <p id="indicatorNotice"></p>
   <div class="toolbar">
     <label>指数
@@ -1295,9 +1610,11 @@ def render_backtest_html(
     const startInput = document.getElementById('startDate');
     const endInput = document.getElementById('endDate');
     const indicatorPanel = document.getElementById('indicatorPanel');
+    const indicatorSellPanel = document.getElementById('indicatorSellPanel');
     const indicatorNotice = document.getElementById('indicatorNotice');
     const indexCardsEl = document.getElementById('indexCards');
     const INDICATOR_STATE = {{}};
+    const SELL_INDICATOR_STATE = {{}};
     const COMPARE_SELECTED = new Set([DEFAULT_CODE]);
     const COMPARE_COLORS = ['#1677ff', '#fa8c16', '#52c41a', '#9254de', '#eb2f96', '#13c2c2', '#fadb14'];
     let LAST_DIFF = {{ removed: [], added: [], mismatch: false }};
@@ -1310,6 +1627,11 @@ def render_backtest_html(
       return INDICATOR_STATE[code];
     }}
     window.getIndicatorOverrides = getOverrideMap;
+    function getSellOverrideMap(code) {{
+      if (!SELL_INDICATOR_STATE[code]) SELL_INDICATOR_STATE[code] = {{}};
+      return SELL_INDICATOR_STATE[code];
+    }}
+    window.getSellIndicatorOverrides = getSellOverrideMap;
 
     function baseBuyAmount(series) {{
       if (!series || !Array.isArray(series.buy_amounts)) return 0;
@@ -1418,6 +1740,97 @@ def render_backtest_html(
       }}
     }}
 
+    function buildSellIndicatorControls() {{
+      const code = indexSelect.value;
+      const series = ALL_DATA[code];
+      if (!series || !indicatorSellPanel) return;
+      const inlineBasis = (window.__ADVICE_INLINE__ && window.__ADVICE_INLINE__.basis) || {{}};
+      const basisCard = inlineBasis[code];
+      if (basisCard && Array.isArray(basisCard.panelSellIndicators)) {{
+        series.sell_indicators = basisCard.panelSellIndicators;
+      }}
+      let defs = {{}};
+      if (window.IndicatorEngine) {{
+        defs = basisCard && Array.isArray(basisCard.panelSellIndicators)
+          ? IndicatorEngine.collectSellIndicatorDefs(
+              Object.assign({{}}, series, {{ sell_indicators: basisCard.panelSellIndicators }}))
+          : IndicatorEngine.collectSellIndicatorDefs(series);
+      }}
+      const ov = getSellOverrideMap(code);
+      indicatorSellPanel.innerHTML = '<span class="ind-head">卖出门槛控制 · '
+        + escapeHtml(series.name || code) + '</span>';
+      const names = Object.keys(defs);
+      if (!names.length) {{
+        indicatorSellPanel.style.display = 'none';
+        return;
+      }}
+      indicatorSellPanel.style.display = '';
+      for (const name of names) {{
+        const d = defs[name];
+        const cur = ov[name] || ov[d.cfgKey] || {{}};
+        const enabled = cur.enabled !== false;
+        if (d.role === 'info' || d.role === 'toggle') {{
+          continue;
+        }}
+        const th = cur.threshold != null ? cur.threshold : d.threshold;
+        const label = document.createElement('label');
+        label.className = 'ind-item' + (enabled ? '' : ' is-off');
+        label.title = name + '（默认 ' + (d.hint
+          || ((d.op || '≥') + d.threshold + (d.unit || ''))) + '）';
+        label.innerHTML = '<input type="checkbox" class="ind-toggle">'
+          + '<span class="ind-name">' + escapeHtml(name) + '</span>'
+          + '<span class="ind-op">' + escapeHtml(d.op || '≥') + '</span>'
+          + '<input type="number" class="ind-th" step="any" required>'
+          + '<span class="ind-unit">' + escapeHtml(d.unit || '') + '</span>';
+        const toggle = label.querySelector('.ind-toggle');
+        const input = label.querySelector('.ind-th');
+        toggle.checked = enabled;
+        input.value = th;
+        toggle.addEventListener('change', () => {{
+          if (!ov[name]) ov[name] = {{}};
+          ov[name].enabled = toggle.checked;
+          label.classList.toggle('is-off', !toggle.checked);
+          render();
+          if (window.AdviceEngine && typeof AdviceEngine.refreshCard === 'function') AdviceEngine.refreshCard();
+        }});
+        input.addEventListener('input', () => {{
+          if (input.value === '' || !input.checkValidity()) return;
+          const v = Number(input.value);
+          if (!isFinite(v)) return;
+          if (!ov[name]) ov[name] = {{}};
+          ov[name].threshold = Math.abs(v - d.threshold) < 1e-9 ? null : v;
+          render();
+          if (window.AdviceEngine && typeof AdviceEngine.refreshCard === 'function') AdviceEngine.refreshCard();
+        }});
+        indicatorSellPanel.appendChild(label);
+      }}
+    }}
+
+    function collectBuyBrief(conditions) {{
+      const gates = (conditions || []).filter((c) => !c.aux);
+      if (!gates.length) return '';
+      return gates.map((c) => (c.passed ? '✓' : '✗') + ' ' + (c.name || '')).join(' · ');
+    }}
+
+    function collectSellBrief(items) {{
+      const rows = items || [];
+      if (!rows.length) return '';
+      return rows.map((c) => (c.passed ? '✓' : '✗') + ' ' + (c.name || '')).join(' · ');
+    }}
+
+    function mapSellConditions(base, series, sellOv) {{
+      const list = (base && base.sellConditions) || [];
+      if (!list.length) return [];
+      const engine = window.IndicatorEngine;
+      return list.map((c) => {{
+        const row = Object.assign({{}}, c);
+        if (engine && series && typeof engine.formatSellConditionDetail === 'function') {{
+          row.detail = engine.formatSellConditionDetail(c.detail, series, sellOv);
+        }}
+        return row;
+      }});
+    }}
+
     function syncIndexCards() {{
       if (!indexCardsEl) return;
       const main = indexSelect.value;
@@ -1442,6 +1855,9 @@ def render_backtest_html(
           ? IndicatorEngine.recomputeBuys(s, getOverrideMap(c))
           : {{ buys: s.buys, sells: s.sells }};
         const buys = rec.buys || [];
+        const sells = window.IndicatorEngine
+          ? IndicatorEngine.recomputeSells(s, buys, getSellOverrideMap(c))
+          : (s.sells || []);
         return {{
           code: c,
           name: ALL_DATA[c].name || c,
@@ -1449,7 +1865,7 @@ def render_backtest_html(
           dates: s.dates,
           closes: s.closes,
           buys: buys,
-          sells: s.sells || [],
+          sells: sells,
           removed: s.dates.map((d, i) => !!(s.buys && s.buys[i] && !buys[i])),
           added: s.dates.map((d, i) => !!(!(s.buys && s.buys[i]) && buys[i])),
         }};
@@ -2091,6 +2507,8 @@ def render_backtest_html(
       const filtered = filterSeries(series, start, end);
       if (window.IndicatorEngine) {{
         const rec = IndicatorEngine.recomputeBuys(series, getOverrideMap(code), start, end);
+        const sellRec = IndicatorEngine.recomputeSells(
+          series, rec.buys, getSellOverrideMap(code), start, end);
         const defaultAmt = baseBuyAmount(series);
         const removedSet = new Set(rec.removed.map((p) => p[0]));
         const addedSet = new Set(rec.added.map((p) => p[0]));
@@ -2100,6 +2518,7 @@ def render_backtest_html(
           if (removedSet.has(d)) filtered.buy_amounts[i] = 0;
         }}
         filtered.buys = rec.buys;
+        filtered.sells = sellRec;
         LAST_DIFF = rec;
         if (indicatorNotice) {{
           const msg = [];
@@ -2190,22 +2609,45 @@ def render_backtest_html(
           ? data.sellMetrics
           : (Array.isArray(data.conditions) ? data.conditions : []))
         : (Array.isArray(data.conditions) ? data.conditions : []);
-      const condHtml = conds.map((c) => {{
-        const ok = !!c.passed;
-        const mark = ok ? '✓' : '✗';
-        const name = escapeHtml(c.name || '');
-        const detail = escapeHtml(c.detail || '');
-        const tip = c.tip ? escapeHtml(c.tip) : '';
-        return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
-          + `<span class="cond-mark">${{mark}}</span>`
-          + `<span class="cond-name">${{name}}</span>`
-          + (tip ? `<span class="cond-info" data-tip="${{tip}}">ⓘ</span>` : '')
-          + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
-          + `</li>`;
-      }}).join('');
-      const condBlock = condHtml
-        ? `<ul class="advice-conditions">${{condHtml}}</ul>`
+      const renderCondRows = (list) => list.map((c) => {{
+            const ok = !!c.passed;
+            const mark = ok ? '✓' : '✗';
+            const name = escapeHtml(c.name || '');
+            const detail = escapeHtml(c.detail || '');
+            const tip = c.tip ? escapeHtml(c.tip) : '';
+            return `<li class="cond-row ${{ok ? 'cond-ok' : 'cond-fail'}}">`
+              + `<span class="cond-mark">${{mark}}</span>`
+              + `<span class="cond-name">${{name}}</span>`
+              + (tip ? `<span class="cond-info" data-tip="${{tip}}">ⓘ</span>` : '')
+              + (detail ? `<span class="cond-detail">${{detail}}</span>` : '')
+              + `</li>`;
+          }}).join('');
+      const sellMetrics = Array.isArray(data.sellMetrics) ? data.sellMetrics : [];
+      const condHtml = renderCondRows(conds);
+      const condList = (rows) => rows
+        ? `<ul class="advice-conditions">${{rows}}</ul>`
         : '<p class="advice-empty">暂无条件明细</p>';
+      function adviceArticle(sigCls, sigLabel, rowsHtml) {{
+        return `<article class="advice-card ${{sigCls}}">`
+          + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
+          + `<span class="advice-signal">${{escapeHtml(sigLabel)}}</span></div>`
+          + condList(rowsHtml) + `</article>`;
+      }}
+      let cardsHtml = '';
+      if (isSellCard) {{
+        cardsHtml = adviceArticle(sigClass, data.signal || '卖出', condHtml);
+      }} else if (sellMetrics.length) {{
+        const sellHtml = renderCondRows(sellMetrics);
+        const sellTriggered = sellMetrics.some((c) => c.passed);
+        const sellSig = sellTriggered ? '卖出' : '持有';
+        const sellCls = sellTriggered ? 'sig-sell' : 'sig-hold';
+        cardsHtml = `<div class="advice-card-row">`
+          + adviceArticle(sigClass, data.signal || '观望', condHtml)
+          + adviceArticle(sellCls, sellSig, sellHtml)
+          + `</div>`;
+      }} else {{
+        cardsHtml = adviceArticle(sigClass, data.signal || '观望', condHtml);
+      }}
       const dayBadge = data.historical && data.selectedDate
         ? `<p class="advice-day-badge">图表选日 · ${{escapeHtml(data.selectedDate)}}</p>`
         : '';
@@ -2215,11 +2657,7 @@ def render_backtest_html(
           + `<span class="intraday-text">${{escapeHtml(intraday.conclusion)}}</span></p>`
         : '';
       adviceHost.innerHTML =
-        `<article class="advice-card ${{sigClass}}">`
-        + dayBadge
-        + `<div class="advice-head"><span class="advice-title">${{title}}</span>`
-        + `<span class="advice-signal">${{signal}}</span></div>`
-        + condBlock + intradayBlock + `</article>`;
+        dayBadge + cardsHtml + intradayBlock;
     }}
 
     function escapeHtml(s) {{
@@ -2368,6 +2806,7 @@ def render_backtest_html(
         applyPeriod(periodSelect.value, series);
       }}
       buildIndicatorControls();
+      buildSellIndicatorControls();
       syncIndexCards();
       render();
       syncAdviceCard();
@@ -2389,9 +2828,11 @@ def render_backtest_html(
     document.getElementById('resetBtn').addEventListener('click', () => {{
       clearChartDaySelection();
       INDICATOR_STATE[indexSelect.value] = {{}};
+      SELL_INDICATOR_STATE[indexSelect.value] = {{}};
       periodSelect.value = DEFAULT_PERIOD;
       applyPeriod(DEFAULT_PERIOD, ALL_DATA[indexSelect.value]);
       buildIndicatorControls();
+      buildSellIndicatorControls();
       render();
       syncAdviceCard();
     }});
@@ -2418,6 +2859,7 @@ def render_backtest_html(
     window.addEventListener('resize', () => {{ chart.resize(); }});
     applyPeriod(DEFAULT_PERIOD, ALL_DATA[DEFAULT_CODE]);
     buildIndicatorControls();
+    buildSellIndicatorControls();
     syncIndexCards();
     render();
   </script>
@@ -2478,7 +2920,8 @@ def save_backtest_html(
         try:
             inline_by_code = json.loads(inline_match.group(1)).get("basis", {})
             advice_by_date = build_advice_by_date(
-                build_chart_payload(daily_tables), inline_by_code
+                build_chart_payload(daily_tables, inline_by_code=inline_by_code),
+                inline_by_code,
             )
             advice_by_date_json = json.dumps(
                 advice_by_date, ensure_ascii=False

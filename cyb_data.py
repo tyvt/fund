@@ -7,10 +7,8 @@ import pandas as pd
 from config import (
     BUY_RANGE_LOOKBACK_DAYS,
     BUY_TREND_MA_DAYS,
-    BUY_TREND_SLOPE_LOOKBACK_DAYS,
     CYB_BUY_HIGH_LOOKBACK_DAYS,
     CYB_BUY_LOW_LOOKBACK_DAYS,
-    CYB_DIV_PERCENTILE_WINDOW,
     CYB_INDEX,
     CYB_PERCENTILE_MIN_DAYS,
     CYB_PERCENTILE_WINDOW,
@@ -19,7 +17,7 @@ from config import (
 from data_cache import get_or_fetch_dataframe
 from market_data import rolling_percentile_series
 from price_position import (
-    attach_ma_trend,
+    attach_ma_trend_with_warmup,
     attach_pct_above_low,
     attach_pct_below_high,
     attach_year_range_position,
@@ -51,20 +49,6 @@ def fetch_cyb_pb_history():
     return fetch_danjuan_weekly_valuation(CYB_CODE, "pb")
 
 
-def fetch_cyb_dividend_history():
-    """乐咕乐股创业板板块股息率（日度，单位为百分比数值）。"""
-    def _fetch():
-        df = ak.stock_a_gxl_lg(symbol="创业板")
-        out = df.rename(columns={"日期": "date", "股息率": "dividend_yield"})
-        out["date"] = pd.to_datetime(out["date"])
-        out["dividend_yield"] = pd.to_numeric(out["dividend_yield"], errors="coerce") / 100
-        return out.dropna(subset=["date", "dividend_yield"]).sort_values("date").reset_index(
-            drop=True
-        )
-
-    return get_or_fetch_dataframe("cyb_dividend", _fetch, subdir="cyb")
-
-
 def fetch_cyb_price_history():
     """创业板指日线收盘价（用于波动率）。"""
     def _fetch():
@@ -78,7 +62,7 @@ def fetch_cyb_price_history():
 
 
 def build_cyb_valuation_panel():
-    """合并周频 PE/PB 与日频股息率为日度估值面板。
+    """合并周频 PE/PB 为日度估值面板。
 
     蛋卷周频 PE/PB 按 14 天容忍 merge_asof(backward) 对齐日线价格，仅取估值
     发布日及之前已发布的周频值；不插值、不按收盘价折算、不拼接旧月频。
@@ -87,7 +71,6 @@ def build_cyb_valuation_panel():
 
     pb = fetch_cyb_pb_history()
     pe = fetch_cyb_pe_history()
-    dividend = fetch_cyb_dividend_history()
     prices = fetch_cyb_price_history()
 
     panel = prices[["date", "close"]].dropna(subset=["date", "close"]).sort_values("date").reset_index(drop=True)
@@ -115,16 +98,7 @@ def build_cyb_valuation_panel():
             stale_days <= MAX_VALUATION_STALE_DAYS
         )
         panel = panel.drop(columns=["_val_dt", "_asof_dt"])
-    dividend_src = dividend[["date", "dividend_yield"]].dropna(
-        subset=["date", "dividend_yield"]
-    ).sort_values("date")
-    panel = pd.merge_asof(
-        panel,
-        dividend_src,
-        on="date",
-        direction="backward",
-    )
-    panel = panel.dropna(subset=["pe", "pb", "dividend_yield"])
+    panel = panel.dropna(subset=["pe", "pb"])
     panel["date_only"] = panel["date"].dt.date
     drop_cols = ["_date_dt", "close"]
     panel = panel.drop(columns=[c for c in drop_cols if c in panel.columns])
@@ -179,19 +153,15 @@ def _attach_market_pe_percentile(out):
 def attach_percentiles(
     panel,
     window=CYB_PERCENTILE_WINDOW,
-    div_window=CYB_DIV_PERCENTILE_WINDOW,
     min_days=CYB_PERCENTILE_MIN_DAYS,
 ):
-    """计算 PE、PB、股息率滚动历史分位。"""
+    """计算 PE、PB 滚动历史分位。"""
     if panel is None or panel.empty:
         return None
 
     out = panel.copy()
     out["pe_percentile"] = rolling_percentile_series(out["pe"], window, min_days)
     out["pb_percentile"] = rolling_percentile_series(out["pb"], window, min_days)
-    out["dividend_percentile"] = rolling_percentile_series(
-        out["dividend_yield"], div_window, min_days
-    )
     out = _attach_market_pe_percentile(out)
     from danjuan_data import attach_weekly_valuation_percentiles
 
@@ -227,10 +197,10 @@ def _fetch_cyb_snapshot_uncached():
     panel = attach_year_range_position(
         panel, lookback_days=BUY_RANGE_LOOKBACK_DAYS, date_col="date_only"
     )
-    panel = attach_ma_trend(
+    panel = attach_ma_trend_with_warmup(
         panel,
+        price_history,
         ma_days=BUY_TREND_MA_DAYS,
-        slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
     )
     latest = panel.iloc[-1]
     volatility = compute_annualized_volatility(price_history)
@@ -242,7 +212,6 @@ def _fetch_cyb_snapshot_uncached():
 
     pe = float(latest["pe"])
     pb = float(latest["pb"])
-    dividend_yield = float(latest["dividend_yield"])
 
     snapshot = {
         "code": CYB_CODE,
@@ -251,13 +220,11 @@ def _fetch_cyb_snapshot_uncached():
         "close": float(latest["close"]),
         "pe": pe,
         "pb": pb,
-        "dividend_yield": dividend_yield,
         "pe_percentile": latest["pe_percentile"],
         "pb_percentile": latest["pb_percentile"],
         "market_pe_percentile": latest.get("market_pe_percentile"),
         "weekly_pe_pct": latest.get("weekly_pe_pct"),
         "weekly_pb_pct": latest.get("weekly_pb_pct"),
-        "dividend_percentile": latest["dividend_percentile"],
         "pct_above_low": pct_above_low,
         "pct_above_low_since_buy": (
             float(latest["pct_above_low_since_buy"])
@@ -274,9 +241,9 @@ def _fetch_cyb_snapshot_uncached():
             if pd.notna(latest.get("year_range_position"))
             else None
         ),
-        "ma_slope_pct": (
-            float(latest["ma_slope_pct"])
-            if pd.notna(latest.get("ma_slope_pct"))
+        "ma_trend": (
+            float(latest["ma_trend"])
+            if pd.notna(latest.get("ma_trend"))
             else None
         ),
         "below_ma": (
@@ -290,7 +257,7 @@ def _fetch_cyb_snapshot_uncached():
         "high_lookback_days": CYB_BUY_HIGH_LOOKBACK_DAYS,
         **row_price_position_fields(latest),
     }
-    from cyb_signal import evaluate_cyb_signal
+    from cyb_signal import cyb_valuation_sell_decision, evaluate_cyb_signal
     from sell_trailing import (
         attach_buy_signal_column,
         compute_peak_since_last_buy_from_column,
@@ -300,8 +267,10 @@ def _fetch_cyb_snapshot_uncached():
         row_field,
     )
 
+    _has_ma_trend = "ma_trend" in panel.columns
+
     def _row_snap(row):
-        return {
+        snap = {
             "pe": row_field(row, "pe"),
             "pb": row_field(row, "pb"),
             "pe_percentile": row_field(row, "pe_percentile"),
@@ -310,8 +279,13 @@ def _fetch_cyb_snapshot_uncached():
             "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
-            "ma_slope_pct": row_field(row, "ma_slope_pct"),
+            "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
+            "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
+            "close": row_field(row, "close"),
         }
+        if _has_ma_trend:
+            snap["ma_trend"] = row_field(row, "ma_trend")
+        return snap
 
     from price_position import attach_since_buy_low_column
 
@@ -319,6 +293,7 @@ def _fetch_cyb_snapshot_uncached():
         panel,
         lambda r: evaluate_cyb_signal(_row_snap(r))["is_buy"],
         index_code=CYB_CODE,
+        sell_fn=lambda r: cyb_valuation_sell_decision(_row_snap(r))[0],
     )
     panel = attach_buy_signal_column(panel, evaluate_cyb_signal, _row_snap)
     latest = panel.iloc[-1]

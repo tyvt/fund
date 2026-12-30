@@ -223,7 +223,6 @@ def _cyb_snapshot(row) -> dict:
         "pct_above_low": row_field(row, "pct_above_low"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),
-        "ma_slope_pct": row_field(row, "ma_slope_pct"),
         "below_ma": row_field(row, "below_ma"),
         "historical_growth": row_field(row, "historical_growth"),
         "close": row_field(row, "close"),

@@ -43,16 +43,12 @@ def _fetch_indicator_history(index_code):
         columns={
             "日期Date": "date",
             "市盈率1（总股本）P/E1": "pe",
-            "市盈率2（计算用股本）P/E2": "pe2",
-            "股息率1（总股本）D/P1": "dividend_yield",
-            "股息率2（计算用股本）D/P2": "dividend_yield2",
         }
     )
     out["date"] = pd.to_datetime(
         out["date"].astype(str), format="%Y%m%d", errors="coerce"
     ).dt.date
     out["pe"] = pd.to_numeric(out["pe"], errors="coerce")
-    out["dividend_yield"] = pd.to_numeric(out["dividend_yield"], errors="coerce") / 100
     return out.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
 
 
@@ -60,7 +56,7 @@ _TOTAL_RETURN_CODES = frozenset(DIVIDEND_TOTAL_RETURN_INDEX.values())
 
 
 def read_indicator_history(index_code):
-    """读取中证指数指标文件中的近期 PE 与股息率。"""
+    """读取中证指数指标文件中的近期 PE。"""
     if index_code in _TOTAL_RETURN_CODES:
         return None
     try:

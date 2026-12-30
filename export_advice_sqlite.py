@@ -100,8 +100,6 @@ def _config_payload() -> dict:
         gate = describe_dividend_b_gate(code)
         cfg["dividend"][code] = {
             "gate": gate.get("mode"),
-            "spread_floor": _num(gate.get("spread_floor")),
-            "pe_ceil": _num(gate.get("pe_ceil")),
             "pb_ceil": _num(gate.get("pb_ceil")),
             "pct_below_high_floor": _num(gate.get("pct_below_high_floor")),
             "buy_max_above_low_pct": _num(
@@ -321,7 +319,7 @@ def _condition_payload(section: dict, cond: dict) -> dict:
 
 def _build_payload(sections=None) -> tuple[dict, dict]:
     """复用加工循环产出 by_code+cfg；sections 传入时跳过二次全量回测。"""
-    from backtest_html import build_advice_by_code
+    from backtest_html import build_advice_by_code, _template_sell_conditions_for_section
     from report import generate_reports
 
     if sections is None:
@@ -343,6 +341,10 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
             _condition_payload(section, cond)
             for cond in card.get("buyConditions") or []
         ]
+        sell_rows = [
+            _condition_payload(section, cond)
+            for cond in (_template_sell_conditions_for_section(section) or [])
+        ]
         by_code[code] = {
             "code": code,
             "name": card.get("name"),
@@ -355,6 +357,7 @@ def _build_payload(sections=None) -> tuple[dict, dict]:
             "baseClose": _num((section.get("snapshot") or {}).get("close")),
             "conditions": conditions,
             "buyConditions": buy_conditions,
+            "sellConditions": sell_rows,
             "intraday": card.get("intraday"),
             "decision": _decision_payload(section),
         }
@@ -367,12 +370,31 @@ def build_inline_payload(sections=None) -> dict:
     sections 由回测内存传入时跳过 generate_reports，避免二次全量回测。
     """
     basis, cfg = _build_payload(sections=sections)
-    from backtest_html import _panel_indicators_from_basis
+    from backtest_html import (
+        _panel_indicators_from_basis,
+        panel_sell_indicators_merged,
+        _resolve_sell_signal_cfg,
+        _template_sell_conditions_for_section,
+    )
 
-    for card in basis.values():
-        if isinstance(card, dict):
-            card["panelIndicators"] = _panel_indicators_from_basis(card)
-            _ensure_chain_high_on_card(card)
+    for code, card in basis.items():
+        if not isinstance(card, dict):
+            continue
+        card["panelIndicators"] = _panel_indicators_from_basis(card)
+        _ensure_chain_high_on_card(card)
+        scfg = _resolve_sell_signal_cfg(str(code), cfg)
+        if not card.get("sellConditions") and sections:
+            for sec in sections:
+                if sec.get("code") == code:
+                    card["sellConditions"] = [
+                        _condition_payload(sec, c)
+                        for c in (_template_sell_conditions_for_section(sec) or [])
+                    ]
+                    break
+        sell_rows = card.get("sellConditions") or []
+        card["panelSellIndicators"] = panel_sell_indicators_merged(
+            str(code), scfg, sell_rows
+        )
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "schema_version": SCHEMA_VERSION,

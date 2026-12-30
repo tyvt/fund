@@ -13,9 +13,6 @@ def _primary_pe_label(snapshot: dict) -> str:
     pb = snapshot.get("pb_percentile")
     if pb is not None:
         return f"PB {pct_text(pb)}"
-    spread = snapshot.get("spread_percentile")
-    if spread is not None:
-        return f"利差 {pct_text(spread)}"
     return "—"
 
 

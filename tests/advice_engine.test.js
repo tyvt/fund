@@ -72,6 +72,37 @@ test('旧 chain_exempt 重算退化为静态读数，不再按实时价重算豁
   assert.equal(card.conditions[0].detail, '5%（需≤10%）');
 });
 
+test('链高豁免通过时顶栏为买入（不受 PB/MA200 未过影响）', () => {
+  const basis = {
+    code: '399006',
+    baseClose: 2199,
+    signal: '观望',
+    conditions: [
+      { name: 'PB分位(周频)', passed: false, detail: '19%（需≤15%）' },
+      { name: 'MA200点位', passed: false, detail: '收盘 2,199（需≤2,207）' },
+      {
+        name: '上次连续买入最高点', passed: true,
+        detail: '收盘 2,199（需<上次连续买入最高点 2,444）',
+        indicator_id: 'chain_high_exempt',
+        recompute: { kind: 'chain_high', high: 2444 },
+      },
+    ],
+    buyConditions: [],
+    panelIndicators: [],
+    decision: {
+      mode: 'enriched',
+      is_sell: false,
+      cooldown_ok: true,
+      strength: 10,
+      strong_min: 60,
+      eligible_min: 40,
+    },
+  };
+  const engine = loadEngine({ basis: { '399006': basis }, config: { BUY_AMOUNT_DEFAULT: 50 } });
+  const card = engine.computeCard('399006', { price: 2199, pct: 0 }, {});
+  assert.equal(card.signal, '买入');
+});
+
 test('趋势熔断小数精度与 Python signal_format.pct_text 一致（含 half 边界）', () => {
   const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
   if (!fs.existsSync(htmlPath)) return;

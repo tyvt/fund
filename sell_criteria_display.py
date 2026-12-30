@@ -146,32 +146,70 @@ def pe_clear_sell_criteria_rows(snapshot, *, threshold_pct: float, enabled: bool
         hit = market > threshold
         rows.append(
             make_criterion(
-                "全指PE分位",
+                None,
                 hit,
                 f"{pct_text(market)}（触发：>{threshold:.0f}%）",
                 applicable=True,
+                indicator_id="mkt_pe_global",
             )
         )
     if own is not None:
         hit = own > threshold
         rows.append(
             make_criterion(
-                "自身PE分位",
+                None,
                 hit,
                 f"{pct_text(own)}（触发：>{threshold:.0f}%）",
                 applicable=True,
+                indicator_id="pe_pct_self",
             )
         )
     if rows:
         return rows
     return [
         make_criterion(
-            "PE分位",
+            None,
             True,
             f"全指或自身PE分位>{threshold:.0f}%",
             applicable=True,
+            indicator_id="sell_pe_clear",
         )
     ]
+
+
+def trailing_sell_template_rows(cfg):
+    """无持仓快照时：与引擎卖出日相同的三行子条件（浮盈/峰值回撤/持有天数）。"""
+    mg = _num(cfg, "sell_min_unrealized_gain_pct")
+    dd = _num(cfg, "sell_trailing_drawdown_pct")
+    hold = _num(cfg, "sell_trailing_min_hold_days")
+    if mg is None or dd is None:
+        return []
+    hold_i = int(hold) if hold is not None else 0
+    note = "（当前未触发/无持仓快照）"
+    rows = [
+        make_criterion(
+            "浮盈",
+            False,
+            f"需≥{mg * 100:.0f}% {note}",
+            applicable=True,
+        ),
+        make_criterion(
+            "自买入峰值回撤",
+            False,
+            f"需≤{-dd * 100:.0f}% {note}",
+            applicable=True,
+        ),
+    ]
+    if hold_i:
+        rows.append(
+            make_criterion(
+                "持有天数",
+                False,
+                f"需≥{hold_i}日 {note}",
+                applicable=True,
+            )
+        )
+    return rows
 
 
 def trailing_sell_criteria_rows(detail, cfg):
@@ -222,9 +260,10 @@ def trailing_sell_criteria_rows(detail, cfg):
 
 def momentum_sell_criteria_rows(snapshot, result, cfg):
     """宽基估值+转弱止盈：子条件全部量化，仅展示可验证指标。"""
-    if not result or not result.get("is_sell"):
+    reason = str((result or {}).get("reason") or "")
+    is_sell = bool((result or {}).get("is_sell"))
+    if not is_sell and not snapshot:
         return []
-    reason = str(result.get("reason") or "")
     trim = float(cfg["sell_momentum_trim_pe_pct"])
     clear = float(cfg["sell_momentum_clear_pe_pct"])
     confirm_days = int(cfg["sell_momentum_confirm_days"])
@@ -264,10 +303,11 @@ def momentum_sell_criteria_rows(snapshot, result, cfg):
         )
         rows.append(
             make_criterion(
-                "自身PE分位",
+                None,
                 pe >= need_pe,
                 label,
                 applicable=True,
+                indicator_id="pe_pct_self",
             )
         )
 
@@ -301,3 +341,45 @@ def momentum_sell_criteria_rows(snapshot, result, cfg):
         )
 
     return rows
+
+
+def momentum_sell_watch_rows(snapshot, cfg):
+    """未触发分层止盈时，仍展示与买入相同的多行数值子条件。"""
+    fake = {"is_sell": False, "reason": ""}
+    rows = momentum_sell_criteria_rows(snapshot, fake, cfg)
+    if rows:
+        return rows
+    trim = float(cfg["sell_momentum_trim_pe_pct"])
+    confirm_days = int(cfg["sell_momentum_confirm_days"])
+    weak_ret20 = float(cfg["sell_momentum_weak_ret20_pct"])
+    weak_dd60 = float(cfg["sell_momentum_weak_dd60_pct"])
+    pe = _num(snapshot, "pe_percentile")
+    out = []
+    if pe is not None:
+        out.append(
+            make_criterion(
+                None,
+                False,
+                f"{pct_text(pe)}（需≥{trim:.0f}%，估值高位线）",
+                applicable=True,
+                indicator_id="pe_pct_self",
+            )
+        )
+    streak = snapshot.get("pe_confirm_streak")
+    try:
+        streak = int(streak) if streak is not None else None
+    except (TypeError, ValueError):
+        streak = None
+    if streak is not None:
+        out.append(
+            make_criterion(
+                "PE高位连续确认",
+                False,
+                f"连续 {streak} 个交易日≥{trim:.0f}%（需≥{confirm_days} 日）",
+                applicable=True,
+            )
+        )
+    out.extend(
+        _weak_quant_rows(snapshot, cfg, weak=False, reason="")
+    )
+    return out

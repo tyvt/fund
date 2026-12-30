@@ -14,9 +14,15 @@ from indicator_registry import (
 
 
 def test_ids_unique_and_resolve_aliases():
-    assert resolve_indicator_id("股债利差分位") == "spread_pct"
+    assert resolve_indicator_id("自身PE分位") == "pe_pct_self"
+    assert display_name("pe_pct_self") == "自身PE分位(日频)"
+    assert display_name("weekly_pe") == "PE分位(周频)"
     assert resolve_indicator_id("绝对PE上限") == "pe_abs"
-    assert display_name("pe_abs") == "绝对PE"
+    assert resolve_indicator_id("绝对PE") == "pe_abs"
+    assert display_name("pe_abs") == "绝对PE(日频)"
+    assert resolve_indicator_id("绝对PB上限") == "pb_abs"
+    assert resolve_indicator_id("绝对PB") == "pb_abs"
+    assert display_name("pb_abs") == "绝对PB(周频)"
 
 
 def test_dynamic_lookback_names():

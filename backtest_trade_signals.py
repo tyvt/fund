@@ -341,7 +341,6 @@ def _cyb_signals(row):
             "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
-            "ma_slope_pct": row_field(row, "ma_slope_pct"),
             "below_ma": row_field(row, "below_ma"),
             "close": row_field(row, "close"),
             "recent_signal_buy_avg": row_field(row, "recent_signal_buy_avg"),

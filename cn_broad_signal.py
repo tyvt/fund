@@ -1,6 +1,5 @@
 """A 股宽基指数买入/卖出信号与报告格式化。"""
 
-import math
 import numpy as np
 import pandas as pd
 
@@ -27,11 +26,11 @@ from price_position import (
     effective_max_above_low_pct,
     is_near_year_low,
     make_drawdown_from_high_criterion,
-    make_ma200_slope_criterion,
+    make_ma200_point_criterion,
     make_price_position_criterion,
     make_year_range_criterion,
-    ma200_slope_mask,
-    ma200_slope_ok,
+    ma200_point_mask,
+    ma200_point_ok,
     price_position_ok,
     chain_high_exempt_active,
     year_range_ok,
@@ -216,6 +215,10 @@ def cn_broad_valuation_sell_fn(index_code, snapshot):
 def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
     """高波动指数的分指数移动止盈：参数与回测口径同源。"""
     from sell_trailing import trailing_sell_hit
+    from sell_criteria_display import (
+        trailing_sell_criteria_rows,
+        trailing_sell_template_rows,
+    )
 
     min_gain = cfg["sell_min_unrealized_gain_pct"]
     dd = cfg["sell_trailing_drawdown_pct"]
@@ -230,17 +233,36 @@ def _evaluate_cn_broad_trailing_sell(snapshot, cfg):
         days_since_buy=snapshot.get("days_since_last_buy"),
     )
     reason = f"浮盈≥{min_gain:.0%}后自峰值回撤≥{dd:.0%}，移动止盈"
-    return {
-        "is_sell": bool(is_sell),
-        "sell_criteria": [
+    detail = {
+        "close": snapshot.get("close"),
+        "cost_basis": snapshot.get("recent_signal_buy_avg"),
+        "peak_price": snapshot.get("peak_since_last_buy"),
+        "days_since_buy": snapshot.get("days_since_last_buy"),
+    }
+    cost = detail.get("cost_basis")
+    close = detail.get("close")
+    try:
+        has_cost = cost is not None and float(cost) > 0 and close is not None
+    except (TypeError, ValueError):
+        has_cost = False
+    if has_cost:
+        sell_criteria = trailing_sell_criteria_rows(detail, cfg)
+    else:
+        sell_criteria = trailing_sell_template_rows(cfg)
+    if not sell_criteria:
+        rule = f"触发需浮盈≥{min_gain:.0%}、自峰值回撤≥{dd:.0%}、持有≥{int(hold)}日"
+        sell_criteria = [
             make_criterion(
                 "移动止盈",
                 bool(is_sell),
-                reason if is_sell else "浮盈/回撤未达移动止盈",
+                reason if is_sell else f"{rule}（当前未触发）",
                 "未达移动止盈条件",
                 applicable=True,
             )
-        ],
+        ]
+    return {
+        "is_sell": bool(is_sell),
+        "sell_criteria": sell_criteria,
         "sell_summary": f"触发卖出: {reason}" if is_sell else None,
     }
 
@@ -259,7 +281,7 @@ def evaluate_cn_broad_sell(snapshot):
         return _evaluate_cn_broad_trailing_sell(snapshot, cfg)
 
     override = snapshot.get("_sell_eval")
-    if override is not None:
+    if override is not None and bool(override.get("is_sell")):
         is_sell = bool(override.get("is_sell"))
         reason = override.get("reason") or "自身PE分位+转弱连续确认未达止盈"
         return {
@@ -287,15 +309,9 @@ def evaluate_cn_broad_sell(snapshot):
         if is_sell:
             sell_criteria = momentum_sell_criteria_rows(snapshot, result, cfg)
         else:
-            sell_criteria = [
-                make_criterion(
-                    "估值转弱止盈",
-                    False,
-                    "估值/转弱未达分层止盈",
-                    "未达分层止盈条件",
-                    applicable=True,
-                )
-            ]
+            from sell_criteria_display import momentum_sell_watch_rows
+
+            sell_criteria = momentum_sell_watch_rows(snapshot, cfg)
         return {
             "is_sell": is_sell,
             "sell_criteria": sell_criteria,
@@ -375,46 +391,11 @@ def evaluate_cn_broad_sell(snapshot):
     }
 
 
-def _cn_broad_rescue_buy(snapshot, cfg):
-    """低位极端估值救援分支：主闸之外的窄 OR；缺值/非有限值一律 fail-closed。"""
-    if not cfg.get("buy_rescue_enabled", False):
-        return False
-    if (
-        float(cfg["buy_rescue_dividend_yield_min"]) <= 0
-        or float(cfg["buy_rescue_pe_abs_max"]) <= 0
-    ):
-        return False
-
-    def _num(key):
-        val = snapshot.get(key)
-        if val is None or isinstance(val, bool):
-            return None
-        try:
-            num = float(val)
-        except (TypeError, ValueError):
-            return None
-        return num if math.isfinite(num) else None
-
-    yr = _num("year_range_position")
-    spread = _num("spread_percentile")
-    dy = _num("dividend_yield")
-    pe = _num("pe")
-    if None in (yr, spread, dy, pe):
-        return False
-    return (
-        yr <= float(cfg["buy_rescue_year_range_max"])
-        and spread >= float(cfg["buy_rescue_spread_min"])
-        and dy >= float(cfg["buy_rescue_dividend_yield_min"])
-        and pe <= float(cfg["buy_rescue_pe_abs_max"])
-    )
-
-
 def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
-    """估值分位（自身PE分位或股债利差）+ 价格位置；买入为硬门槛 AND（无评分多数表决）。"""
+    """自身 PE/PB 分位 + 价格位置；买入为硬门槛 AND（无评分多数表决）。"""
     index_code = snapshot.get("code")
     cfg = get_cn_broad_signal_config(index_code)
 
-    spread_pct = snapshot.get("spread_percentile")
     pe_pct = snapshot.get("pe_percentile")
     pb_pct = snapshot.get("pb_percentile")
     market_pe_pct = snapshot.get("market_pe_percentile")
@@ -422,12 +403,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     near_low = is_near_year_low(
         year_range, cfg.get("buy_near_year_low_range_pct")
     )
-    spread_min = cfg["buy_spread_percentile_min"]
-    if near_low:
-        spread_min = max(
-            0.0,
-            spread_min - cfg.get("buy_near_year_low_spread_relax", 0),
-        )
     max_above_low = effective_max_above_low_pct(
         cfg["buy_max_above_low_pct"],
         year_range,
@@ -442,13 +417,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         cfg.get("buy_near_year_low_drawdown_waive_pct"),
     )
 
-    spread_ok = (
-        spread_pct is not None
-        and spread_pct >= spread_min
-    )
-
-    # 自身 PE 分位口径（>0 启用）：取代股债利差分位作为首条判据与硬门；
-    # 阈值<=0 时完全保留原利差逻辑（含 buy_require_spread 回退门）。
+    # 自身 PE 分位口径（>0 启用）：作为首条判据与硬门；<=0 时关闸。
     pe_max = cfg.get("buy_pe_percentile_max", 0.0)
     pe_mode = pe_max > 0
     pe_limit = pe_max
@@ -501,8 +470,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
     )
     weekly_ok = pe_gate["passed"] and pb_gate["passed"]
 
-    spread_gate_active = pe_mode or cfg["buy_require_spread"] or spread_min > 0
-
     if pe_mode:
         first_criterion = make_criterion(
             None,
@@ -511,15 +478,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             "自身PE分位偏高",
             applicable=pe_applicable,
             indicator_id="pe_pct_self",
-        )
-    elif spread_gate_active:
-        first_criterion = make_criterion(
-            None,
-            spread_ok,
-            f"{pct_text(spread_pct)}（需≥{spread_min:.0f}%）",
-            "股息率相对国债优势不足",
-            applicable=spread_pct is not None,
-            indicator_id="spread_pct",
         )
     else:
         first_criterion = None
@@ -592,7 +550,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 indicator_id="addon_dd",
             )
         )
-    valuation_gate = pe_ok if pe_mode else (spread_ok or not cfg["buy_require_spread"])
+    valuation_gate = pe_ok if pe_mode else True
     if pb_mode:
         valuation_gate = valuation_gate and pb_ok
     if market_pe_mode:
@@ -633,13 +591,17 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and pe_abs_ok
         and pb_abs_ok
         and vr_ok
-    ) or _cn_broad_rescue_buy(snapshot, cfg)
+    )
     chain_high_free = chain_high_exempt_active(snapshot)
-    ma200_enabled = cfg.get("buy_ma200_slope_enabled", True)
-    ma200_ok = (not ma200_enabled) or ma200_slope_ok(snapshot.get("ma_slope_pct"))
+    point_enabled = cfg.get("buy_ma200_point_enabled", True)
+    has_ma_trend = "ma_trend" in snapshot
+    if point_enabled and has_ma_trend:
+        point_gate = ma200_point_ok(snapshot.get("close"), snapshot.get("ma_trend"))
+    else:
+        point_gate = True
     is_buy = bool(
         chain_high_free
-        or (gates_before_ma200 and ma200_ok)
+        or (gates_before_ma200 and point_gate)
     )
 
     if is_buy and not buy_only:
@@ -674,7 +636,7 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             if pb_mode
             else "自身PE分位与价格位置处历史有利区间"
             if pe_mode
-            else "股债利差与价格位置处历史有利区间"
+            else "价格位置处历史有利区间"
         )
     elif is_sell:
         summary = sell_eval["sell_summary"]
@@ -682,8 +644,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = "自身PE分位未达买入门槛，是主要制约因素"
     elif pb_mode and not pb_ok:
         summary = "自身PB分位未达买入门槛，是主要制约因素"
-    elif not pe_mode and not spread_ok:
-        summary = "股债利差未达买入门槛，是主要制约因素"
     elif not weekly_ok:
         summary = "自身周频PE/PB分位未达买入门槛，是主要制约因素"
     elif not pe_abs_ok:
@@ -692,10 +652,12 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         summary = f"绝对PB({pb_abs_max:g}倍上限)未达买入门槛，是主要制约因素"
     elif not vr_ok:
         summary = f"成交额未缩量(量比上限{vr_max:g})，是主要制约因素"
-    elif not ma200_ok:
-        from price_position import ma200_buy_block_summary
+    elif point_enabled and has_ma_trend and not point_gate:
+        from price_position import ma200_point_block_summary
 
-        summary = ma200_buy_block_summary(snapshot.get("ma_slope_pct"))
+        summary = ma200_point_block_summary(
+            snapshot.get("close"), snapshot.get("ma_trend")
+        )
     elif failed:
         summary = f"未达标项: {'、'.join(failed)}"
     else:
@@ -782,12 +744,13 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
                 indicator_id="pe_freeze",
             ),
         ]
-    if ma200_enabled:
+    if point_enabled and has_ma_trend:
         display_criteria = [
             *display_criteria,
-            make_ma200_slope_criterion(
-                snapshot.get("ma_slope_pct"),
-                passed_override=bool(ma200_ok),
+            make_ma200_point_criterion(
+                snapshot.get("close"),
+                snapshot.get("ma_trend"),
+                passed_override=bool(point_gate),
             ),
         ]
     scored_criteria = [c for c in display_criteria if not c.get("display_only")]
@@ -818,7 +781,6 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
 
     cfg = get_cn_broad_signal_config(index_code)
     pe_pct = _col("pe_percentile")
-    spread_pct = _col("spread_percentile")
     pb_pct = _col("pb_percentile")
     market_pe_pct = _col("market_pe_percentile")
     year_range = _col("year_range_position")
@@ -840,20 +802,8 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         first_ok = pe_pct.notna() & (pe_pct.to_numpy() <= pe_limit_arr)
         first_applicable = pe_pct.notna()
     else:
-        spread_min = cfg["buy_spread_percentile_min"]
-        if cfg.get("buy_near_year_low_spread_relax", 0):
-            spread_min_arr = np.where(
-                near_low,
-                np.maximum(0.0, spread_min - cfg.get("buy_near_year_low_spread_relax", 0)),
-                spread_min,
-            )
-        else:
-            spread_min_arr = spread_min
-        first_ok = spread_pct.notna() & (spread_pct >= spread_min_arr)
-        first_applicable = spread_pct.notna()
-        if not cfg["buy_require_spread"] and spread_min <= 0:
-            first_ok = pd.Series(True, index=panel.index)
-            first_applicable = pd.Series(False, index=panel.index)
+        first_ok = pd.Series(True, index=panel.index)
+        first_applicable = pd.Series(False, index=panel.index)
 
     max_above = cfg["buy_max_above_low_pct"]
     if max_above is not None:
@@ -893,15 +843,7 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         yr_ok = pd.Series(True, index=panel.index)
         yr_applicable = pd.Series(False, index=panel.index)
 
-    valuation_gate = (
-        first_ok
-        if pe_mode
-        else (
-            first_ok
-            if cfg["buy_require_spread"]
-            else pd.Series(True, index=panel.index)
-        )
-    )
+    valuation_gate = first_ok
     pb_max = cfg.get("buy_pb_percentile_max", 0.0)
     if pb_max > 0:
         pb_ok = pb_pct.notna().to_numpy() & (pb_pct.to_numpy() <= pb_max)
@@ -947,36 +889,11 @@ def vectorized_cn_broad_buy_mask(panel, index_code):
         base_buy & price_ok.to_numpy() & dd_ok.to_numpy() & yr_ok.to_numpy(),
         index=panel.index,
     ) & extra_hard
-    if cfg.get("buy_rescue_enabled", False) and (
-        float(cfg["buy_rescue_dividend_yield_min"]) > 0
-        and float(cfg["buy_rescue_pe_abs_max"]) > 0
-    ):
-        yr = _col("year_range_position").to_numpy()
-        spread = _col("spread_percentile").to_numpy()
-        dy = _col("dividend_yield").to_numpy()
-        pe = _col("pe").to_numpy()
-        finite = (
-            np.isfinite(yr)
-            & np.isfinite(spread)
-            & np.isfinite(dy)
-            & np.isfinite(pe)
-        )
-        rescue = (
-            finite
-            & (yr <= float(cfg["buy_rescue_year_range_max"]))
-            & (spread >= float(cfg["buy_rescue_spread_min"]))
-            & (dy >= float(cfg["buy_rescue_dividend_yield_min"]))
-            & (pe <= float(cfg["buy_rescue_pe_abs_max"]))
-        )
-        mask = mask | pd.Series(rescue, index=panel.index)
     full_gates = mask
-    slope = panel["ma_slope_pct"] if "ma_slope_pct" in panel.columns else pd.Series(pd.NA, index=panel.index)
-    ma_ok = (
-        ma200_slope_mask(slope)
-        if cfg.get("buy_ma200_slope_enabled", True)
-        else pd.Series(True, index=panel.index)
-    )
-    mask = full_gates & ma_ok
+    mask = full_gates
+    if cfg.get("buy_ma200_point_enabled", True) and "ma_trend" in panel.columns:
+        close_col = panel["close"] if "close" in panel.columns else pd.Series(pd.NA, index=panel.index)
+        mask = mask & ma200_point_mask(close_col, panel["ma_trend"])
     return mask
 
 

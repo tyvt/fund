@@ -4,14 +4,12 @@
 import re
 
 from config import (
-    DIVIDEND_SPREAD_HIGH_PERCENTILE_MIN,
     format_dividend_gate_pct,
     get_dividend_signal_config,
     select_indices,
 )
 from drop_to_buy import dividend_drop_to_buy, format_buy_trigger_line
 from dividend_data import (
-    assess_spread_10y_level,
     collect_index_results,
     evaluate_buy_signal,
 )
@@ -20,8 +18,6 @@ from price_position import (
     build_buy_price_ceilings,
     effective_drawdown_threshold,
     effective_max_above_low_pct,
-    make_drawdown_from_high_criterion,
-    make_price_position_criterion,
 )
 from signal_format import (
     SIGNAL_BUY,
@@ -31,8 +27,6 @@ from signal_format import (
     format_data_meta_line,
     join_index_sections,
     log_fetch_done,
-    make_criterion,
-    pct_text,
 )
 
 
@@ -43,7 +37,6 @@ _PRICE_ROW_RE = re.compile(r"^[\u2713\u2717]\s*(?:价格回撤|近252日回撤)\
 def build_intraday_warning(buy_eval, gate):
     """红利 B 闸门的盘中预警：判定仍以日频收盘为准，此处仅供参考。
 
-    股债利差分位 / PE分位取 T-1 日频值，与收盘条目完全一致，不进结论；
     结论只带盘中独有的近252日回撤（实时价推演的 pct_below_high_live）。
     """
     import pandas as pd
@@ -66,48 +59,19 @@ def build_intraday_warning(buy_eval, gate):
     else:
         return None
 
-    spread_pct = buy_eval.get("spread_percentile")
-    pe_pct = buy_eval.get("pe_percentile")
-    spread_valid = spread_pct is not None and not pd.isna(spread_pct)
-    pe_valid = pe_pct is not None and not pd.isna(pe_pct)
-    spread_ok = spread_valid and float(spread_pct) >= gate["spread_floor"]
-    pe_ok = pe_valid and float(pe_pct) <= gate["pe_ceil"]
-
     from indicator_registry import display_name as indicator_display_name
 
     rows = [
-        {
-            "name": indicator_display_name("spread_pct"),
-            "passed": spread_ok,
-            "detail": (
-                f"{pct_text(spread_pct)}（需≥{gate['spread_floor']:.0f}%，T-1 日频）"
-                if spread_valid
-                else "—（T-1 日频缺失）"
-            ),
-        },
-        {
-            "name": indicator_display_name("pe_pct"),
-            "passed": pe_ok,
-            "detail": (
-                f"{pct_text(pe_pct)}（需≤{gate['pe_ceil']:.0f}%，T-1 日频）"
-                if pe_valid
-                else "—（T-1 日频缺失）"
-            ),
-        },
         {
             "name": indicator_display_name("dd_intraday_252"),
             "passed": price_ok,
             "detail": price_text,
         },
     ]
-    all_ok = spread_ok and pe_ok and price_ok
-    if all_ok:
-        conclusion = "盘中三项同时满足，仍需收盘确认后执行"
-    elif not price_ok:
-        # 只带盘中独有的近252日回撤读数：股债利差/PE 是 T-1 日频值，与收盘条目重复。
-        conclusion = f"盘中近252日回撤未达标: {price_text}"
+    if price_ok:
+        conclusion = "盘中近252日回撤已达标，仍需收盘确认后执行"
     else:
-        conclusion = "盘中近252日回撤已达标，收盘判定另看股债利差分位与 PE分位"
+        conclusion = f"盘中近252日回撤未达标: {price_text}"
     return {
         "rows": rows,
         "conclusion": conclusion,
@@ -119,7 +83,7 @@ def build_intraday_warning(buy_eval, gate):
 def drop_intraday_price_row(text, intraday_warning):
     """收盘判定里去掉「近252日回撤」（兼容旧「价格回撤」）行，改由盘中预警承载，避免同名两条读数打架。
 
-    股债利差分位/PE分位是 T-1 日频值，与收盘条目完全相同，故不进盘中预警结论。
+    盘中预警结论只带盘中独有的近252日回撤，不与收盘条目重复。
     """
     if not intraday_warning or intraday_warning.get("price_live") is None:
         return text
@@ -131,7 +95,7 @@ def format_intraday_warning(intraday_warning) -> list[str]:
     """盘中预警段落文本。
 
     只输出结论与提示，不重复 ✓/✗ 明细行——面板会把每行 ✓/✗ 渲染成独立条件，
-    与收盘判定的三项同名同阈值，叠加会出现重复条件行。
+    与收盘判定的近252日回撤同名同阈值，叠加会出现重复条件行。
     """
     if not intraday_warning:
         return []
@@ -145,202 +109,49 @@ def format_intraday_warning(intraday_warning) -> list[str]:
     return lines
 
 
-def build_dividend_signal_eval(index_code, buy_eval, spread, spread_pct, pe_pct):
-    from config import (
-        DIVIDEND_BUY_MAX_YIELD_SPIKE,
-        DIVIDEND_BUY_MIN_PE,
-        DIVIDEND_SUSTAINABILITY_ENABLED,
-        DIVIDEND_YIELD_SPIKE_LOOKBACK_DAYS,
-        DIVIDEND_YIELD_SPIKE_WAIVE_RANGE_PCT,
-    )
-    from dividend_data import dividend_sustainability_ok
-    from price_position import (
-        buy_low_drop_exempt,
-        buy_low_drop_exempt_limit,
-        exempt_pct_above_low,
-        make_low_drop_exempt_criterion,
-    )
-
-    cfg = get_dividend_signal_config(index_code)
-    pct_above_low = buy_eval.get("pct_above_low")
-    exempt_pct = exempt_pct_above_low(buy_eval)
-    low_drop_exempt = buy_low_drop_exempt(exempt_pct)
-    max_above_low = cfg.get("buy_max_above_low_pct")
-    year_range = buy_eval.get("year_range_position")
-    spread_10y_pct = buy_eval.get("spread_10y_percentile")
-    spread_10y_ok, spread_10y_verdict = assess_spread_10y_level(spread_10y_pct)
-    spread_pct_ok = (
-        spread_pct is not None
-        and spread_pct >= cfg["buy_spread_percentile_min"]
-    )
-    spread_abs_ok = spread is not None and spread > cfg["buy_spread_min"]
-    pe_ok = pe_pct is not None and pe_pct <= cfg["buy_pe_percentile_max"]
-    pe_val = buy_eval.get("pe")
-    spike = buy_eval.get("div_yield_spike")
-    sustain_ok = dividend_sustainability_ok(
-        pe_val, spike, year_range_position=year_range
-    )
-
+def build_dividend_signal_eval(index_code, buy_eval):
     from config import describe_dividend_b_gate
 
     gate = describe_dividend_b_gate(index_code)
-    if gate["mode"] == "B":
-        from dividend_data import build_dividend_b_criteria
-
-        # 旧逻辑（非 B 模式）按实时价重算价格位置类字段；B 模式不覆盖，
-        # 判定必须保持日频收盘口径。
-        for legacy_key in ("pct_above_low", "year_range_position"):
-            live_val = buy_eval.get(f"{legacy_key}_live")
-            if live_val is not None:
-                buy_eval[legacy_key] = live_val
-        if buy_eval.get("live_close") is not None:
-            buy_eval["close"] = buy_eval["live_close"]
-
-        b_criteria = build_dividend_b_criteria(
-            index_code,
-            spread_pct,
-            pe_pct,
-            buy_eval.get("pb_percentile"),
-            buy_eval.get("pct_below_high"),
-        )
-        is_buy_b = buy_eval.get("is_buy", False)
-        failed_b = [
-            c["name"] for c in b_criteria if c["applicable"] and not c["passed"]
-        ]
-        if low_drop_exempt:
-            b_criteria = [*b_criteria, make_low_drop_exempt_criterion(exempt_pct)]
-        summary_b = (
-            f"较上次新低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，豁免全部买入条件直接买入"
-            if low_drop_exempt
-            else (
-                "B 闸门达标"
-                if is_buy_b
-                else (f"未达标项: {'、'.join(failed_b)}" if failed_b else "未满足买入条件")
-            )
-        )
+    if gate["mode"] != "B":
         return {
-            "signal_short": SIGNAL_BUY if is_buy_b else SIGNAL_HOLD,
-            "criteria": b_criteria,
-            "summary": summary_b,
-            "is_buy": is_buy_b,
-            "intraday_warning": build_intraday_warning(buy_eval, gate),
+            "signal_short": SIGNAL_HOLD,
+            "criteria": [],
+            "summary": "未满足买入条件",
+            "is_buy": False,
+            "intraday_warning": None,
         }
 
-    buy_criteria = [
-        make_criterion(
-            "股息-国债利差",
-            spread_abs_ok,
-            f"{spread:.2%}（需>{cfg['buy_spread_min']:.2%}）" if spread is not None else "—",
-            "股息率相对国债优势不足",
-            applicable=spread is not None,
-        ),
-        make_criterion(
-            "利差历史分位",
-            spread_pct_ok,
-            f"{pct_text(spread_pct)}（需≥{cfg['buy_spread_percentile_min']:.0f}%）",
-            "利差处于历史中低位",
-            applicable=spread_pct is not None,
-        ),
-        make_criterion(
-            "近10年利差分位",
-            spread_10y_ok if spread_10y_ok is not None else True,
-            (
-                f"{pct_text(spread_10y_pct)}（偏高线≥{DIVIDEND_SPREAD_HIGH_PERCENTILE_MIN:.0f}%）"
-                if spread_10y_pct is not None
-                else "—"
-            ),
-            "股债利差处于近10年偏高位置",
-            applicable=spread_10y_pct is not None,
-        ),
-        make_criterion(
-            "PE分位",
-            pe_ok,
-            f"{pct_text(pe_pct)}（需≤{cfg['buy_pe_percentile_max']:.0f}%）",
-            "市盈率处于历史中高位",
-            applicable=pe_pct is not None,
-        ),
-    ]
-    if DIVIDEND_SUSTAINABILITY_ENABLED:
-        waive_spike = (
-            year_range is not None
-            and year_range <= DIVIDEND_YIELD_SPIKE_WAIVE_RANGE_PCT
-        )
-        if waive_spike:
-            spike_text = (
-                f"{spike:.2f}×（近1年区间≤{DIVIDEND_YIELD_SPIKE_WAIVE_RANGE_PCT * 100:.0f}% 已豁免飙升检查）"
-                if spike is not None
-                else f"近1年区间≤{DIVIDEND_YIELD_SPIKE_WAIVE_RANGE_PCT * 100:.0f}% 已豁免飙升检查"
-            )
-        else:
-            spike_text = (
-                f"{spike:.2f}×（需≤{DIVIDEND_BUY_MAX_YIELD_SPIKE:.2f}×，"
-                f"{DIVIDEND_YIELD_SPIKE_LOOKBACK_DAYS}日）"
-                if spike is not None
-                else "—"
-            )
-        pe_floor_text = (
-            f"PE {pe_val:.1f}（需≥{DIVIDEND_BUY_MIN_PE:.0f}）"
-            if pe_val is not None
-            else "—"
-        )
-        buy_criteria.append(
-            make_criterion(
-                "股息可持续性",
-                sustain_ok,
-                f"{pe_floor_text}；股息率同比 {spike_text}",
-                "股息率暴涨或 PE 过低，警惕盈利恶化",
-                applicable=True,
-            )
-        )
-    if max_above_low is not None:
-        lookback = cfg.get("buy_low_lookback_days", 60)
-        price_criterion = make_price_position_criterion(
-            pct_above_low,
-            max_above_low,
-            lookback,
-            close=buy_eval.get("close"),
-            lookback_low=buy_eval.get("lookback_low_price"),
-        )
-        if price_criterion is not None:
-            buy_criteria.append(price_criterion)
+    from dividend_data import build_dividend_b_criteria
 
-    min_drawdown = effective_drawdown_threshold(
-        cfg.get("buy_min_drawdown_from_high_pct"),
-        year_range,
-        cfg.get("buy_near_year_low_range_pct"),
-    )
-    high_lookback = cfg.get("buy_high_lookback_days", 252)
-    drawdown_criterion = make_drawdown_from_high_criterion(
+    for legacy_key in ("pct_above_low", "year_range_position"):
+        live_val = buy_eval.get(f"{legacy_key}_live")
+        if live_val is not None:
+            buy_eval[legacy_key] = live_val
+    if buy_eval.get("live_close") is not None:
+        buy_eval["close"] = buy_eval["live_close"]
+
+    b_criteria = build_dividend_b_criteria(
+        index_code,
+        buy_eval.get("pb_percentile"),
         buy_eval.get("pct_below_high"),
-        min_drawdown,
-        high_lookback,
-        close=buy_eval.get("close"),
-        lookback_high=buy_eval.get("lookback_high_price"),
     )
-    if drawdown_criterion is not None:
-        buy_criteria.append(drawdown_criterion)
-
-    is_buy = buy_eval.get("is_buy", False)
-    signal_short = SIGNAL_BUY if is_buy else SIGNAL_HOLD
-
-    if low_drop_exempt:
-        buy_criteria.append(make_low_drop_exempt_criterion(exempt_pct))
-    if low_drop_exempt:
-        summary = (
-            f"较上次新低涨幅≤{buy_low_drop_exempt_limit() * 100:g}%，"
-            "豁免全部买入条件直接买入"
-        )
-    elif is_buy:
-        summary = "股息率相对国债有足够优势，且估值处于历史偏低区间"
-    else:
-        failed = [c["name"] for c in buy_criteria if c["applicable"] and not c["passed"]]
-        summary = f"未达标项: {'、'.join(failed)}" if failed else "未满足买入条件"
+    is_buy_b = buy_eval.get("is_buy", False)
+    failed_b = [
+        c["name"] for c in b_criteria if c["applicable"] and not c["passed"]
+    ]
+    summary_b = (
+        "B 闸门达标"
+        if is_buy_b
+        else (f"未达标项: {'、'.join(failed_b)}" if failed_b else "未满足买入条件")
+    )
 
     return {
-        "signal_short": signal_short,
-        "criteria": buy_criteria,
-        "summary": summary,
-        "is_buy": is_buy,
+        "signal_short": SIGNAL_BUY if is_buy_b else SIGNAL_HOLD,
+        "criteria": b_criteria,
+        "summary": summary_b,
+        "is_buy": is_buy_b,
+        "intraday_warning": build_intraday_warning(buy_eval, gate),
     }
 
 
@@ -348,16 +159,15 @@ def build_index_section(
     index_code,
     index_name,
     pe,
-    dividend_yield,
     bond_yield,
     bond_history=None,
     live_quotes=None,
 ):
-    if not all([pe, dividend_yield, bond_yield]):
+    if not all([pe, bond_yield]):
         no_data_eval = {
             "signal_short": SIGNAL_NO_DATA,
             "criteria": [],
-            "summary": "PE、股息率或国债收益率缺失",
+            "summary": "PE 或国债收益率缺失",
         }
         lines = [f"{index_code} {index_name}"]
         append_signal_block(lines, no_data_eval, "dividend")
@@ -369,7 +179,7 @@ def build_index_section(
         }
 
     buy_eval = evaluate_buy_signal(
-        index_code, pe, dividend_yield, bond_yield, bond_history
+        index_code, pe, bond_yield, bond_history
     )
     buy_eval["code"] = index_code
     buy_eval["name"] = index_name
@@ -378,22 +188,10 @@ def build_index_section(
     buy_eval = maybe_apply_live(buy_eval, live_quotes)
 
     panel_pe = buy_eval.get("pe")
-    panel_div = buy_eval.get("dividend_yield")
     if panel_pe is not None:
         pe = panel_pe
-    if panel_div is not None:
-        dividend_yield = panel_div
 
-    spread = buy_eval.get("spread")
-    if spread is None:
-        spread = dividend_yield - bond_yield
-
-    spread_pct = buy_eval.get("spread_percentile")
-    pe_pct = buy_eval.get("pe_percentile")
-
-    signal_eval = build_dividend_signal_eval(
-        index_code, buy_eval, spread, spread_pct, pe_pct
-    )
+    signal_eval = build_dividend_signal_eval(index_code, buy_eval)
     drop, rise_breaks = dividend_drop_to_buy(
         index_code, bond_history, panel=buy_eval.get("panel")
     )
@@ -509,7 +307,6 @@ def build_report(index_results, bond_yield, bond_date, bond_history=None, live_q
             item["code"],
             item["name"],
             item["pe"],
-            item["dividend_yield"],
             bond_yield,
             bond_history,
             live_quotes=live_quotes,

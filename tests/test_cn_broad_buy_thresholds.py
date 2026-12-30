@@ -22,7 +22,6 @@ def _snapshot(
         "year_range_position": year_range_position,
         "pct_above_low": pct_above_low,
         "pct_below_high": 0.30,
-        "ma_slope_pct": -0.01,
         "close": 4500.0,
         "lookback_low_price": 4400.0,
         "lookback_high_price": 6000.0,
@@ -44,11 +43,10 @@ def test_csi_breadth_000852_registered_with_pb_gate_off():
     assert cfg852["buy_pe_abs_max"] == 0.0
     assert cfg852["buy_pb_abs_max"] == 2.0
     assert cfg852["buy_volume_ratio_max"] == 0.0
-    assert cfg852["buy_ma200_slope_enabled"] is False
 
 
 def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
-    """000852 已关闭绝对PE、成交额缩量比与 MA200 斜率三项（2026-12-29）：仅绝对PB 硬门继续拦截。"""
+    """000852 已关闭绝对PE、成交额缩量比（2026-12-29）：仅绝对PB 硬门继续拦截；MA200 斜率已全指数移除。"""
     import pandas as pd
 
     panel = pd.DataFrame(
@@ -58,7 +56,6 @@ def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
             "volume_ratio": [1.4, 1.41, 5.0, 0.9, 1.41, 0.9],
             "spread_percentile": [60.0] * 6,
             "year_range_position": [0.20] * 6,
-            "ma_slope_pct": [-0.01, 0.03, 0.05, -0.01, 0.03, -0.01],
         }
     )
     m852 = vectorized_cn_broad_buy_mask(panel, "000852")
@@ -69,7 +66,7 @@ def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
         ev = evaluate_cn_broad_buy(snap)
         assert ev["is_buy"] is want
         names = {c["name"] for c in ev["criteria"]}
-        assert not {"绝对PE(日频)", "成交额缩量比", "MA200斜率"} & names
+        assert not {"绝对PE(日频)", "成交额缩量比"} & names
         assert "绝对PB(周频)" in names
 
 
@@ -82,8 +79,6 @@ def test_399330_pe_max_override_only_this_index():
     assert get_cn_broad_signal_config("000688")["buy_pb_percentile_max"] == 0.0
     assert get_cn_broad_signal_config("000688")["buy_weekly_pb_pct_max"] == 0.0
     assert get_cn_broad_signal_config("000688")["buy_max_above_low_pct"] is None
-    assert get_cn_broad_signal_config("000688")["buy_ma200_slope_enabled"] is False
-    assert get_cn_broad_signal_config("399330")["buy_ma200_slope_enabled"] is True
 
 
 def test_399330_120d_low_gate_removed():
@@ -109,7 +104,6 @@ def test_399330_vectorized_mask_ignores_above_low():
             "year_range_position": [0.30, 0.30],
             "pct_above_low": [0.01, 0.50],
             "pct_below_high": [0.30, 0.30],
-            "ma_slope_pct": [-0.01, -0.01],
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
@@ -134,7 +128,6 @@ def test_399330_year_range_gate_removed():
             "year_range_position": [0.55, 0.551, 0.80],
             "pct_above_low": [0.01, 0.01, 0.01],
             "pct_below_high": [0.30, 0.30, 0.30],
-            "ma_slope_pct": [-0.01, -0.01, -0.01],
         }
     )
     assert list(vectorized_cn_broad_buy_mask(panel, "399330")) == [True, True, True]
@@ -158,7 +151,6 @@ def test_000688_above_low_boundary_and_relax_when_enabled_by_env(monkeypatch):
             "year_range_position": 0.30,
             "pct_above_low": pct_above_low,
             "pct_below_high": 0.30,
-            "ma_slope_pct": -0.01,
         }
 
     key = "CN_BROAD_000688_BUY_MAX_ABOVE_LOW_PCT"
@@ -179,11 +171,10 @@ def test_000688_above_low_boundary_and_relax_when_enabled_by_env(monkeypatch):
         get_cn_broad_signal_config.cache_clear()
 
 
-def test_000688_above_low_and_ma200_gates_removed():
-    """科创50 移除近120日低点涨幅与 MA200 斜率门：高涨幅、正斜率仍可买且不展示。"""
+def test_000688_above_low_gate_removed():
+    """科创50 移除近120日低点涨幅门：高涨幅仍可买且不展示低点项。"""
     cfg = get_cn_broad_signal_config("000688")
     assert cfg["buy_max_above_low_pct"] is None
-    assert cfg["buy_ma200_slope_enabled"] is False
     snap = {
         "code": "000688",
         "pe": 30.0,
@@ -196,13 +187,11 @@ def test_000688_above_low_and_ma200_gates_removed():
         "year_range_position": 0.30,
         "pct_above_low": 0.50,
         "pct_below_high": 0.30,
-        "ma_slope_pct": 0.05,
     }
     ev = evaluate_cn_broad_buy(snap)
     assert ev["is_buy"] is True
-    assert all(c.get("indicator_id") not in ("above_low", "ma200_slope") for c in ev["criteria"])
+    assert all(c.get("indicator_id") != "above_low" for c in ev["criteria"])
     assert "日低点" not in ev["summary"]
-    assert "MA200斜率" not in ev["summary"]
 
 
 def test_000688_absolute_pe_gate_boundary():
@@ -223,7 +212,6 @@ def test_000688_absolute_pe_gate_boundary():
             "year_range_position": 0.30,
             "pct_above_low": 0.12,
             "pct_below_high": 0.30,
-            "ma_slope_pct": -0.01,
         }
 
     ok = evaluate_cn_broad_buy(_snap(30.0))
@@ -347,7 +335,6 @@ def test_399330_vectorized_mask_matches_scalar_pe():
             "year_range_position": [0.30, 0.30, 0.30, 0.30],
             "pct_above_low": [0.01, 0.01, 0.01, 0.01],
             "pct_below_high": [0.30, 0.30, 0.30, 0.30],
-            "ma_slope_pct": [-0.01] * 4,
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
@@ -412,7 +399,6 @@ def test_000688_valuation_percentile_gates_do_not_block_buy():
         "year_range_position": 0.30,
         "pct_above_low": 0.12,
         "pct_below_high": 0.30,
-        "ma_slope_pct": -0.01,
     }
     ev = evaluate_cn_broad_buy(snap)
     assert ev["is_buy"] is True
@@ -433,7 +419,6 @@ def test_399330_vectorized_mask_matches_scalar_pb():
             "year_range_position": [0.30] * 5,
             "pct_above_low": [0.01] * 5,
             "pct_below_high": [0.30] * 5,
-            "ma_slope_pct": [-0.01] * 5,
         }
     )
     mask = vectorized_cn_broad_buy_mask(panel, "399330")
@@ -450,7 +435,13 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
         "pb": 1.91,
         "volume_ratio": 0.80,
         "spread_percentile": 97.6,
-        "ma_slope_pct": -0.01,
+        "pe_percentile": 10.0,
+        "pb_percentile": 5.0,
+        "pct_above_low": 0.01,
+        "pct_below_high": 0.30,
+        "year_range_position": 0.20,
+        "close": 1000.0,
+        "ma_trend": 1100.0,
     }
     snap = _daily_criteria_snapshot(row, "000852", "cn_broad")
     assert snap["pb"] == 1.91
@@ -464,6 +455,6 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
     live_ev = evaluate_cn_broad_buy(live)
     hard = [
         c for c in live_ev["criteria"]
-        if c["name"] in ("绝对PE(日频)", "绝对PB(周频)", "成交额缩量比", "MA200斜率")
+        if c["name"] in ("绝对PE(日频)", "绝对PB(周频)", "成交额缩量比")
     ]
     assert [c["name"] for c in hard] == ["绝对PB(周频)"]

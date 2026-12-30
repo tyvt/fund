@@ -96,17 +96,17 @@
     return false;
   }
 
-  /** 与 Python 硬门 AND 同口径；MA200点位始终按当日 close vs ma200 动态判定。 */
+  /** 与 Python 硬门 AND 同口径；链高豁免优先，MA200点位按当日 close vs ma200 动态判定。 */
   function evaluateDayBuy(rows, ov, buyMeta, chainHighVal, closeVal, ma200Val, applyMa200Point) {
     rows = rows || [];
     ov = ov || {};
     var close = closeVal != null ? num(closeVal) : (buyMeta && buyMeta.close != null ? num(buyMeta.close) : null);
     var high = chainHighVal != null ? num(chainHighVal) : null;
     var ma200 = ma200Val != null ? num(ma200Val) : null;
+    if (chainHighEnabled(ov) && close != null && high != null && close < high - 1e-9) return true;
     if (applyMa200Point && ma200PointGateEnabled(ov) && !ma200PointPassed(close, ma200, rows, ov[MA200_POINT_NAME])) {
       return false;
     }
-    if (chainHighEnabled(ov) && close != null && high != null && close < high - 1e-9) return true;
     if (!overridesActive(ov) && buyMeta && typeof buyMeta.is_buy === 'boolean') {
       return buyMeta.is_buy;
     }
@@ -244,6 +244,229 @@
       }
     }
     return defs;
+  }
+
+  function collectSellIndicatorDefs(series) {
+    var defs = {};
+    if (series && Array.isArray(series.sell_indicators)) {
+      for (var k = 0; k < series.sell_indicators.length; k++) {
+        var it = series.sell_indicators[k];
+        if (!it || !it.name) continue;
+        var isGate = it.role === 'gate';
+        defs[it.name] = {
+          threshold: isGate ? num(it.threshold) : null,
+          op: it.op || (isGate ? '≥' : ''),
+          unit: it.unit || '',
+          kind: it.kind || '',
+          cfgKey: it.cfgKey || '',
+          sellMode: it.sellMode || '',
+          hint: it.hint || '',
+          role: it.role || 'gate',
+          tip: it.tip || '',
+        };
+      }
+    }
+    return defs;
+  }
+
+  function sellModeFromDefs(defs) {
+    var keys = Object.keys(defs);
+    for (var i = 0; i < keys.length; i++) {
+      var m = defs[keys[i]].sellMode;
+      if (m) return m;
+    }
+    return 'trailing';
+  }
+
+  function sellOverridesActive(ov) {
+    if (!ov || typeof ov !== 'object') return false;
+    var keys = Object.keys(ov);
+    for (var i = 0; i < keys.length; i++) {
+      var o = ov[keys[i]];
+      if (!o || typeof o !== 'object') continue;
+      if (o.enabled === false) return true;
+      if (o.threshold != null && Number(o.threshold) === Number(o.threshold)) return true;
+    }
+    return false;
+  }
+
+  function resolvedSellThreshold(sellOv, name, cfgKey, defaultTh) {
+    var o = sellOv && (sellOv[name] || (cfgKey && sellOv[cfgKey]));
+    if (o && o.enabled === false) return null;
+    if (o && o.threshold != null) return num(o.threshold);
+    return defaultTh;
+  }
+
+  function trailingSellHit(close, cost, peak, minGainPct, ddPct, minHold, daysHeld) {
+    if (close == null || cost == null || cost <= 0 || peak == null || peak <= 0) return false;
+    if (minGainPct == null || ddPct == null) return false;
+    var gain = (close - cost) / cost;
+    if (gain < minGainPct / 100.0 - 1e-9) return false;
+    if (minHold != null && daysHeld != null && daysHeld < minHold) return false;
+    return (peak - close) / peak >= ddPct / 100.0 - 1e-9;
+  }
+
+  /** 卖点重算（当前以移动止盈阈值为主；未调卖门时沿用基线 sells）。 */
+  function recomputeSells(series, buys, sellOverrides, start, end) {
+    var out = [];
+    if (!series || !Array.isArray(series.dates)) return out;
+    var dates = series.dates;
+    var closes = series.closes || [];
+    var baseSells = series.sells || [];
+    var buyArr = buys || series.buys || [];
+    var defs = collectSellIndicatorDefs(series);
+    var sellOv = sellOverrides || {};
+    if (!Object.keys(defs).length || !sellOverridesActive(sellOv)) {
+      for (var z = 0; z < dates.length; z++) out.push(!!baseSells[z]);
+      return out;
+    }
+    var mode = sellModeFromDefs(defs);
+    if (mode === 'pe_clear') {
+      var defPeLine = defs['双PE清仓线'] && defs['双PE清仓线'].threshold;
+      var threshold = resolvedSellThreshold(sellOv, '双PE清仓线', 'DUAL_PE_CLEAR_SELL_PCT', defPeLine);
+      var cbd = series.cond_by_date || {};
+      if (threshold == null || !isFinite(Number(threshold))) {
+        for (var zp2 = 0; zp2 < dates.length; zp2++) out.push(!!baseSells[zp2]);
+        return out;
+      }
+      for (var ip = 0; ip < dates.length; ip++) {
+        var dp = String(dates[ip]);
+        var inRangeP = (!start || dp >= start) && (!end || dp <= end);
+        var dayRows = cbd[dp] || [];
+        var peHit = false;
+        for (var rp = 0; rp < dayRows.length; rp++) {
+          var row = dayRows[rp];
+          if (row && !row.aux && /PE分位/.test(String(row.name || ''))
+              && /触发：|需[≥>]/.test(String(row.detail || ''))) {
+            var reading = /^([0-9.]+)%/.exec(String(row.detail || '').trim());
+            if (reading && Number(reading[1]) > threshold) {
+              peHit = true;
+              break;
+            }
+          }
+        }
+        out.push(inRangeP ? peHit : !!baseSells[ip]);
+      }
+      return out;
+    }
+    if (mode !== 'trailing') {
+      for (var z2 = 0; z2 < dates.length; z2++) out.push(!!baseSells[z2]);
+      return out;
+    }
+    var defGain = (defs['浮盈'] && defs['浮盈'].threshold)
+      || (defs['最低浮盈'] && defs['最低浮盈'].threshold);
+    var defDd = (defs['自买入峰值回撤'] && defs['自买入峰值回撤'].threshold)
+      || (defs['峰值回撤'] && defs['峰值回撤'].threshold);
+    var defHold = (defs['持有天数'] && defs['持有天数'].threshold)
+      || (defs['最短持有'] && defs['最短持有'].threshold);
+    var minGain = resolvedSellThreshold(sellOv, '浮盈', 'sell_min_unrealized_gain_pct', defGain);
+    if (minGain == null) {
+      minGain = resolvedSellThreshold(sellOv, '最低浮盈', 'sell_min_unrealized_gain_pct', defGain);
+    }
+    var ddPct = resolvedSellThreshold(sellOv, '自买入峰值回撤', 'sell_trailing_drawdown_pct', defDd);
+    if (ddPct == null) {
+      ddPct = resolvedSellThreshold(sellOv, '峰值回撤', 'sell_trailing_drawdown_pct', defDd);
+    }
+    var minHold = resolvedSellThreshold(sellOv, '持有天数', 'sell_trailing_min_hold_days', defHold);
+    if (minHold == null) {
+      minHold = resolvedSellThreshold(sellOv, '最短持有', 'sell_trailing_min_hold_days', defHold);
+    }
+    var cost = 0;
+    var peak = 0;
+    var buyDay = null;
+    var soldSince = true;
+    for (var i = 0; i < dates.length; i++) {
+      var d = String(dates[i]);
+      var inRange = (!start || d >= start) && (!end || d <= end);
+      var close = num(closes[i]);
+      var isBuy = !!buyArr[i];
+      if (isBuy && close != null) {
+        if (cost <= 0 || soldSince) {
+          cost = close;
+          peak = close;
+          buyDay = i;
+          soldSince = false;
+        } else {
+          cost = (cost + close) / 2;
+          peak = Math.max(peak, close);
+        }
+      } else if (cost > 0 && close != null) {
+        peak = Math.max(peak, close);
+      }
+      var isSell = false;
+      if (cost > 0 && !soldSince && close != null) {
+        var daysHeld = buyDay != null ? i - buyDay : null;
+        if (trailingSellHit(close, cost, peak, minGain, ddPct, minHold, daysHeld)) {
+          isSell = true;
+          cost = 0;
+          peak = 0;
+          buyDay = null;
+          soldSince = true;
+        }
+      }
+      out.push(inRange ? isSell : !!baseSells[i]);
+    }
+    return out;
+  }
+
+  function formatSellConditionDetail(detail, series, sellOverrides) {
+    if (!detail) return detail;
+    var defs = collectSellIndicatorDefs(series);
+    if (!Object.keys(defs).length) return detail;
+    var sellOv = sellOverrides || {};
+    var s = String(detail);
+    var defGainF = (defs['浮盈'] || defs['最低浮盈'] || {}).threshold;
+    var defDdF = (defs['自买入峰值回撤'] || defs['峰值回撤'] || {}).threshold;
+    var defHoldF = (defs['持有天数'] || defs['最短持有'] || {}).threshold;
+    var gain = resolvedSellThreshold(sellOv, '浮盈', 'sell_min_unrealized_gain_pct', defGainF);
+    if (gain == null) gain = resolvedSellThreshold(sellOv, '最低浮盈', 'sell_min_unrealized_gain_pct', defGainF);
+    var dd = resolvedSellThreshold(sellOv, '自买入峰值回撤', 'sell_trailing_drawdown_pct', defDdF);
+    if (dd == null) dd = resolvedSellThreshold(sellOv, '峰值回撤', 'sell_trailing_drawdown_pct', defDdF);
+    var hold = resolvedSellThreshold(sellOv, '持有天数', 'sell_trailing_min_hold_days', defHoldF);
+    if (hold == null) hold = resolvedSellThreshold(sellOv, '最短持有', 'sell_trailing_min_hold_days', defHoldF);
+    if (gain != null) s = s.replace(/浮盈[≥>]\s*\d+(?:\.\d+)?%/g, '浮盈≥' + Math.round(gain) + '%');
+    if (dd != null) {
+      s = s.replace(/自峰值回撤[≥>]\s*\d+(?:\.\d+)?%/g, '自峰值回撤≥' + Math.round(dd) + '%');
+      s = s.replace(/回撤[≥>]\s*\d+(?:\.\d+)?%/g, '回撤≥' + Math.round(dd) + '%');
+    }
+    if (hold != null) s = s.replace(/持有[≥>]\s*\d+日/g, '持有≥' + Math.round(hold) + '日');
+    if (/触发需浮盈[≥>]\s*\d+(?:\.\d+)?%/.test(s)) {
+      var parts = [];
+      if (gain != null) parts.push('浮盈≥' + Math.round(gain) + '%');
+      if (dd != null) parts.push('自峰值回撤≥' + Math.round(dd) + '%');
+      if (hold != null) parts.push('持有≥' + Math.round(hold) + '日');
+      if (parts.length) s = '触发需' + parts.join('、') + '（当前未触发）';
+    }
+    var peLine = resolvedSellThreshold(sellOv, '双PE清仓线', 'DUAL_PE_CLEAR_SELL_PCT',
+      defs['双PE清仓线'] && defs['双PE清仓线'].threshold);
+    if (peLine != null) {
+      s = s.replace(/PE分位>\d+(?:\.\d+)?%/g, 'PE分位>' + Math.round(peLine) + '%');
+      s = s.replace(/触发：>\s*\d+(?:\.\d+)?%/g, '触发：>' + Math.round(peLine) + '%');
+      if (/全指或自身PE分位>/.test(s)) {
+        s = '全指或自身PE分位>' + Math.round(peLine) + '%';
+      }
+    }
+    var trimPe = resolvedSellThreshold(sellOv, '自身PE分位(日频)·估值高位线', 'sell_momentum_trim_pe_pct',
+      (defs['自身PE分位(日频)·估值高位线'] || defs['减仓PE分位'] || {}).threshold);
+    var confirmDays = resolvedSellThreshold(sellOv, '高位确认天数', 'sell_momentum_confirm_days',
+      (defs['PE高位连续确认'] || defs['高位确认天数'] || {}).threshold);
+    if (confirmDays == null) {
+      confirmDays = resolvedSellThreshold(sellOv, 'PE高位连续确认', 'sell_momentum_confirm_days',
+        (defs['PE高位连续确认'] || {}).threshold);
+    }
+    if (trimPe != null) {
+      s = s.replace(/需≥\d+(?:\.\d+)?%，估值高位线/g, '需≥' + Math.round(trimPe) + '%，估值高位线');
+      s = s.replace(/（需≥\d+(?:\.\d+)?%，高档线）/g, function (m) {
+        var c = resolvedSellThreshold(sellOv, '清仓PE分位', 'sell_momentum_clear_pe_pct',
+          defs['清仓PE分位'] && defs['清仓PE分位'].threshold);
+        return c != null ? '（需≥' + Math.round(c) + '%，高档线）' : m;
+      });
+    }
+    if (confirmDays != null) {
+      s = s.replace(/需≥\d+ 日/g, '需≥' + Math.round(confirmDays) + ' 日');
+      s = s.replace(/（需≥\d+ 日）/g, '（需≥' + Math.round(confirmDays) + ' 日）');
+    }
+    return s;
   }
 
   /** 逐日重算买点；removed/added 始终相对基线 series.buys。 */
@@ -398,6 +621,9 @@
     impliedHigh: impliedHigh,
     collectIndicatorDefs: collectIndicatorDefs,
     recomputeBuys: recomputeBuys,
+    collectSellIndicatorDefs: collectSellIndicatorDefs,
+    recomputeSells: recomputeSells,
+    formatSellConditionDetail: formatSellConditionDetail,
     baselineMismatch: baselineMismatch,
     normalizeCompareSeries: normalizeCompareSeries,
   };

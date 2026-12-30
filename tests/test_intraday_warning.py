@@ -13,8 +13,7 @@ CODE = "H30269"
 def _buy_eval(**overrides):
     base = {
         "code": CODE,
-        "spread_percentile": 40.0,
-        "pe_percentile": 50.0,
+        "pb_percentile": 50.0,
         "pct_below_high": 0.05,
         "live_price": False,
     }
@@ -32,7 +31,7 @@ def test_b_gate_mode_is_b():
 
 
 def test_intraday_live_drawdown_met_but_daily_not(monkeypatch):
-    """日频回撤 5% 不达标、盘中推演 13% 达标：结论为盘中满足，但不改判定。"""
+    """日频回撤 5% 不达标、盘中推演 13% 达标：结论为盘中已达标，但不改判定。"""
     monkeypatch.setattr(
         "config.signal.INTRADAY_WARNING_ENABLED",
         True,
@@ -44,7 +43,7 @@ def test_intraday_live_drawdown_met_but_daily_not(monkeypatch):
     )
     warning = core.build_intraday_warning(buy_eval, _gate())
     assert warning is not None
-    assert "同时满足" in warning["conclusion"]
+    assert "盘中近252日回撤已达标" in warning["conclusion"]
     price_row = [r for r in warning["rows"] if r["name"] == "近252日回撤"][0]
     assert price_row["passed"] is True
     # 日频值与判定字段未被盘中值污染
@@ -107,8 +106,7 @@ def test_judgement_isolated_from_live_keys():
     from dividend_data import is_buy_signal_row
 
     snap = {
-        "spread_percentile": 40.0,
-        "pe_percentile": 50.0,
+        "pb_percentile": 50.0,
         "pct_below_high": 0.05,
         "pct_below_high_live": 0.20,
         "live_price": True,
@@ -153,11 +151,11 @@ def test_daily_price_row_dropped_when_intraday_present(monkeypatch):
     warning = core.build_intraday_warning(
         _buy_eval(pct_below_high_live=0.021, live_price=True), _gate()
     )
-    text = "H30269 红利\n✗ 股债利差分位: 7.3%（需≥30%）\n✗ 近252日回撤: 2.0%（需≥10%）\n建议: 观望"
+    text = "H30269 红利\n✓ PB分位(日频): 45.0%（需≤60%）\n✗ 近252日回撤: 2.0%（需≥10%）\n建议: 观望"
     out = core.drop_intraday_price_row(text, warning)
-    assert "股债利差分位" in out
+    assert "PB分位(日频)" in out
     assert "近252日回撤: 2.0%" not in out
-    legacy = "H30269 红利\n✗ 利差分位: 7.3%（需≥30%）\n✗ 价格回撤: 2.0%（需≥10%）\n建议: 观望"
+    legacy = "H30269 红利\n✓ PB分位(日频): 45.0%（需≤60%）\n✗ 价格回撤: 2.0%（需≥10%）\n建议: 观望"
     assert "价格回撤: 2.0%" not in core.drop_intraday_price_row(legacy, warning)
     # 无盘中推演值时保持原文
     assert core.drop_intraday_price_row(text, None) == text

@@ -192,11 +192,6 @@ _CN_PERF_FIELDS = {
 }
 
 _CYB_MAPPINGS: dict[str, tuple[str, str, dict[str, str]]] = {
-    "cyb_dividend": (
-        "cyb_board",
-        "399006",
-        {"dividend_yield": "dividend_yield"},
-    ),
     "cyb_price": (
         "cyb_index",
         "399006",

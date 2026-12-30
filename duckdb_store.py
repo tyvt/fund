@@ -62,8 +62,6 @@ CREATE TABLE IF NOT EXISTS cn_index_indicator (
     trade_date       DATE NOT NULL,
     pe               DOUBLE,
     pe2              DOUBLE,
-    dividend_yield   DOUBLE,
-    dividend_yield2  DOUBLE,
     PRIMARY KEY (index_code, trade_date)
 );
 
@@ -141,6 +139,8 @@ def ensure_schema(*, path: Path | None = None) -> Path:
     target = db_path(path)
     with get_connection(path=target) as conn:
         conn.execute(_SCHEMA_SQL)
+        for col in ("dividend_yield", "dividend_yield2"):
+            conn.execute(f"ALTER TABLE cn_index_indicator DROP COLUMN IF EXISTS {col}")
     return target
 
 
@@ -404,14 +404,12 @@ def upsert_cn_index_indicator(conn, frame: pd.DataFrame, index_code: str) -> int
         df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce").dt.date
     else:
         return 0
-    for col in ("pe", "pe2", "dividend_yield", "dividend_yield2"):
+    for col in ("pe", "pe2"):
         if col not in df.columns:
             df[col] = None
         else:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-    out = df[["trade_date", "pe", "pe2", "dividend_yield", "dividend_yield2"]].dropna(
-        subset=["trade_date"]
-    )
+    out = df[["trade_date", "pe", "pe2"]].dropna(subset=["trade_date"])
     if out.empty:
         return 0
     out["index_code"] = index_code
@@ -419,7 +417,7 @@ def upsert_cn_index_indicator(conn, frame: pd.DataFrame, index_code: str) -> int
     conn.execute(
         """
         INSERT OR REPLACE INTO cn_index_indicator
-        SELECT index_code, trade_date, pe, pe2, dividend_yield, dividend_yield2
+        SELECT index_code, trade_date, pe, pe2
         FROM _cn_indicator
         """
     )
@@ -430,7 +428,7 @@ def upsert_cn_index_indicator(conn, frame: pd.DataFrame, index_code: str) -> int
 def load_cn_index_indicator(conn, index_code: str) -> pd.DataFrame | None:
     df = conn.execute(
         """
-        SELECT trade_date AS date, pe, pe2, dividend_yield, dividend_yield2
+        SELECT trade_date AS date, pe, pe2
         FROM cn_index_indicator
         WHERE index_code = ?
         ORDER BY trade_date

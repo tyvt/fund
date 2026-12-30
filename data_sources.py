@@ -53,12 +53,6 @@ FRED_US10Y_SERIES = "DGS10"
 """美国 10 年期国债收益率日频序列（1962 年起，百分比数值）"""
 
 
-NASDAQ_ETF_SUMMARY_URL = (
-    "https://api.nasdaq.com/api/quote/{symbol}/summary?assetclass=etf"
-)
-"""纳斯达克 ETF 摘要（用于 QQQ 股息率代理 NDX）"""
-
-
 # ---------------------------------------------------------------------------
 # 新浪财经（A 股 / 美股指数）
 # ---------------------------------------------------------------------------
@@ -79,9 +73,6 @@ LEGULEGU_MARKET_PE_API = "https://legulegu.com/api/stock-data/market-pe"
 
 LEGULEGU_INDEX_PB_API = "https://legulegu.com/api/stockdata/index-basic-pb"
 """板块市净率（日频）。经 akshare stock_market_pb_lg 调用"""
-
-LEGULEGU_DIVIDEND_API = "https://legulegu.com/api/stockdata/guxilv"
-"""A 股板块股息率（日频）。经 akshare stock_a_gxl_lg 调用"""
 
 LEGULEGU_CYB_PE_PAGE = "https://legulegu.com/stockdata/cybPE"
 """深交所创业板平均滚动 PE 页面（marketId=4；经 akshare stock_market_pe_lg 调用）"""
@@ -117,7 +108,7 @@ def fred_csv_url(series_id: str) -> str:
 
 
 def indicator_xls_url(index_code: str) -> str:
-    """中证指数指标文件地址（近约 20 个交易日 PE、股息率）。"""
+    """中证指数指标文件地址（近约 20 个交易日 PE）。"""
     return f"{CSINDEX_INDICATOR_BASE_URL}/{index_code}indicator.xls"
 
 
@@ -146,7 +137,7 @@ DATA_SOURCES = [
         "url": f"{CSINDEX_INDICATOR_BASE_URL}/{{code}}indicator.xls",
         "provider": "中证指数有限公司",
         "frequency": "日频（文件仅保留近约 20 个交易日）",
-        "fields": "PE、股息率",
+        "fields": "PE",
         "used_by": [
             "market_data.read_indicator_history",
             "dividend_data",
@@ -197,7 +188,7 @@ DATA_SOURCES = [
             "cn_broad_data",
         ],
         "env_override": "BOND_YIELD_URL / BOND_YIELD_TOKEN",
-        "notes": "用于股债利差；历史缺口优先用日度分页数据，仍缺失时由 config.BOND_YIELD_FALLBACK_BY_YEAR 按年回填。",
+        "notes": "用于无风险利率与估值参考；历史缺口优先用日度分页数据，仍缺失时由 config.BOND_YIELD_FALLBACK_BY_YEAR 按年回填。",
     },
     {
         "id": "fred_us10y",
@@ -220,28 +211,6 @@ DATA_SOURCES = [
         "used_by": ["us_index_data.fetch_price_history（spx）", "美股宽基回测"],
         "env_override": "FRED_CSV_BASE_URL",
         "notes": "与 akshare 新浪 .INX 拼接；价格指数不含分红再投资。",
-    },
-    {
-        "id": "nasdaq_qqq_summary",
-        "name": "QQQ ETF 摘要",
-        "url": NASDAQ_ETF_SUMMARY_URL.format(symbol="QQQ"),
-        "provider": "Nasdaq.com API",
-        "frequency": "日频",
-        "fields": "股息率（Yield）",
-        "used_by": ["us_index_data.fetch_dividend_yield_proxy（ndx）"],
-        "env_override": "NDX_DIVIDEND_PROXY_SYMBOL",
-        "notes": "以 QQQ 股息率近似 NDX；成长指数分红参考价值有限，仅作辅助展示。",
-    },
-    {
-        "id": "nasdaq_spy_summary",
-        "name": "SPY ETF 摘要",
-        "url": NASDAQ_ETF_SUMMARY_URL.format(symbol="SPY"),
-        "provider": "Nasdaq.com API",
-        "frequency": "日频",
-        "fields": "股息率（Yield）",
-        "used_by": ["us_index_data.fetch_dividend_yield_proxy（spx）"],
-        "env_override": "SPX_DIVIDEND_PROXY_SYMBOL",
-        "notes": "以 SPY 股息率近似 SPX；仅作辅助展示。",
     },
     {
         "id": "fred_nasdaq100",
@@ -333,7 +302,7 @@ DATA_SOURCES = [
             "danjuan_data.fetch_dividend_pb_history",
             "dividend_data.build_signal_history（pb、pb_percentile）",
         ],
-        "notes": "公开无需 Key；周频按交易日前向对齐（merge_asof backward，14天容忍，无前视），756/60 滚动分位与 PE/spread 同口径。",
+        "notes": "公开无需 Key；周频按交易日前向对齐（merge_asof backward，14天容忍，无前视），滚动分位与 PE 同口径。",
     },
     {
         "id": "danjuan_cn_broad_pb",
@@ -358,17 +327,6 @@ DATA_SOURCES = [
         "used_by": [],
         "akshare": "ak.stock_market_pb_lg(symbol='创业板')",
         "notes": "已停用（仅历史参考）；改为蛋卷周频 danjuan_cyb_pb。",
-    },
-    {
-        "id": "legulegu_dividend",
-        "name": "创业板板块股息率",
-        "url": LEGULEGU_DIVIDEND_API,
-        "provider": "乐咕乐股",
-        "frequency": "日频",
-        "fields": "板块股息率（%）",
-        "used_by": ["cyb_data.fetch_cyb_dividend_history"],
-        "akshare": "ak.stock_a_gxl_lg(symbol='创业板')",
-        "notes": "经 akshare 封装，需乐咕 CSRF Cookie。",
     },
     {
         "id": "legulegu_cyb_pe_page",

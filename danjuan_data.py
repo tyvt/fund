@@ -3,14 +3,9 @@
 数据源（公开、无需 Key）：
 - 蛋卷指数估值历史：``GET https://danjuanfunds.com/djapi/index_eva/{pe|pb}_history/{code}?day=all``
   返回 ``data.index_eva_{kind}_growths``（周频 ``[{kind, ts}]``，ts 为毫秒时间戳）。
-- 蛋卷估值详情：``GET https://danjuanfunds.com/djapi/index_eva/detail/{code}``
-  提供当日 ``pe/pb/yeild/roe/pe_percentile/pb_percentile``；``yeild`` 为小数（0.013 = 1.3%）。
 - 价格：深证100 取国证指数（akshare ``index_hist_cni``）；东方财富 push2his 作为可选备源。
 
 口径说明：
-- 现有宽基 ``dividend_yield`` / ``bond_yield`` / ``spread`` 单位为百分数（2.5 = 2.5%）。
-  蛋卷未提供股息率历史，用当日 ``yeild * 100 * pe`` 作为派息率（百分数）代理，
-  再除以历史 PE 还原股息率历史；此为近似，且假设派息率在样本期相对稳定。
 - 无风险利率沿用中国 10 年期国债（与现有宽基同源）。
 - 周频估值按交易日前向对齐（backward merge_asof，容忍上限 14 天），不使用未来数据。
 """
@@ -271,19 +266,12 @@ def _fetch_eva_detail(dj_code, path, *, force=False) -> dict:
         "pe": pd.to_numeric(data.get("pe"), errors="coerce"),
         "pb": pd.to_numeric(data.get("pb"), errors="coerce"),
         "roe": pd.to_numeric(data.get("roe"), errors="coerce"),
-        "yeild": pd.to_numeric(data.get("yeild"), errors="coerce"),
         "pe_percentile": pd.to_numeric(data.get("pe_percentile"), errors="coerce"),
         "pb_percentile": pd.to_numeric(data.get("pb_percentile"), errors="coerce"),
     }
     frame = pd.DataFrame([fields])
     save_dataframe(path, frame)
     return frame.iloc[0].to_dict()
-
-
-def fetch_danjuan_detail(index_code, *, force=False) -> dict:
-    """拉取并缓存蛋卷当日估值详情（399330）。"""
-    dj_code = _danjuan_code(index_code)
-    return _fetch_eva_detail(dj_code, cache_path(f"danjuan_{dj_code}_detail.csv"), force=force)
 
 
 def fetch_dividend_pb_detail(index_code, *, force=False) -> dict:
@@ -412,7 +400,7 @@ def build_danjuan_valuation_history(
 ):
     """构建与 ``build_cn_broad_valuation_history`` 同 schema 的日频估值面板。
 
-    返回列含 ``date / close / pe / pb / dividend_yield / bond_yield / spread``。
+    返回列含 ``date / close / pe / pb / bond_yield``。
     周频估值向后对齐最近交易日，超过 ``MAX_VALUATION_STALE_DAYS`` 的交易日丢弃。
     """
     dj_code = _danjuan_code(index_code)
@@ -471,17 +459,7 @@ def build_danjuan_valuation_history(
     panel.loc[panel["pe"] <= 0, "pe"] = float("nan")
     panel.loc[panel["pb"] <= 0, "pb"] = float("nan")
 
-    detail = fetch_danjuan_detail(dj_code)
-    yeild = pd.to_numeric(detail.get("yeild"), errors="coerce")
-    detail_pe = pd.to_numeric(detail.get("pe"), errors="coerce")
-    if pd.isna(yeild) or pd.isna(detail_pe) or detail_pe <= 0:
-        raise RuntimeError(f"蛋卷 {dj_code} 详情缺少有效 yeild/pe，无法估算股息率")
-    # yeild 为小数，pe 为倍数；派息率（百分数） = yeild * 100 * pe，
-    # 与 dividend_data.calibrate_dividend_ratio 的单位口径一致。
-    payout_pct = float(yeild) * 100.0 * float(detail_pe)
-    panel["dividend_yield"] = payout_pct / panel["pe"]
-    panel["spread"] = panel["dividend_yield"] - panel["bond_yield"]
-    panel = panel.dropna(subset=["pe", "dividend_yield", "bond_yield", "spread"])
+    panel = panel.dropna(subset=["pe", "bond_yield"])
 
     drop_cols = [c for c in (
         "_date_dt", "_val_asof_dt", "val_date", "val_pe", "val_pb"
@@ -494,12 +472,12 @@ def build_danjuan_valuation_history(
     from config.cn_broad import get_cn_broad_signal_config
     from price_position import attach_ma_trend_with_warmup
 
-    cfg = get_cn_broad_signal_config(index_code)
+    cfg_code = DANJUAN_CODE_ALIASES.get(str(index_code), str(index_code))
+    cfg = get_cn_broad_signal_config(cfg_code)
     return attach_ma_trend_with_warmup(
         panel,
         prices,
         ma_days=cfg["buy_trend_ma_days"],
-        slope_lookback=cfg["buy_trend_slope_lookback_days"],
     )
 
 
@@ -516,9 +494,6 @@ def sync_danjuan(force: bool = False, failures: list[str] | None = None) -> list
                 label, lambda code=code, kind=kind: fetch_danjuan_history(code, kind, force=force), failures
             )
             _record_empty(label, value, failures)
-        label = f"{name} 估值详情"
-        value = _sync_step(label, lambda code=code: fetch_danjuan_detail(code, force=force), failures)
-        _record_empty(label, value, failures)
         label = f"{name} 价格"
         value = _sync_step(
             label, lambda code=code: fetch_danjuan_price_history(code, force=force), failures

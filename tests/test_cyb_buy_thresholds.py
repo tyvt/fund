@@ -1,4 +1,4 @@
-"""创业板买入阈值（蛋卷周频 PB≤15、PE 周频闸关闭、距30日低点≤14%）边界单测。"""
+"""创业板买入阈值（蛋卷周频 PB≤15、PE 周频闸关闭；近30日低点涨幅门已移除）边界单测。"""
 
 import config.cyb as cyb_config
 from config.cyb import (
@@ -24,7 +24,6 @@ def _snapshot(
         "year_range_position": year_range_position,
         "close": 2000.0,
         "lookback_low_price": 1980.0,
-        "ma_slope_pct": -0.01,
         "weekly_pe_pct": weekly_pe_pct,
         "weekly_pb_pct": weekly_pb_pct,
     }
@@ -75,29 +74,14 @@ def test_cyb_buy_weekly_pb_boundary_pass():
     assert gate["passed"] is True
 
 
-def test_cyb_buy_above_low_boundary_for_each_range_tier():
-    """距30日低点：常规≤14%；近一年低位（区间≤CYB_NEAR）放宽到 18%（中段收紧已按消融移除）。"""
-    # 常规段：上限 14%
-    ok = evaluate_cyb_signal(_snapshot(pct_above_low=0.14, year_range_position=0.40))
-    assert ok["is_buy"] is True
-    price = next(c for c in ok["criteria"] if "日低点" in c["name"])
-    assert "较该低点涨幅≤14%" in price["detail"]
+def test_cyb_buy_no_above_low_criterion():
+    """近30日低点涨幅门关闭后，判据列表不含「日低点」行，高点涨幅不单独否决买入。"""
+    blocked_by_pb = evaluate_cyb_signal(_snapshot(weekly_pb_pct=15.1))
+    assert blocked_by_pb["is_buy"] is False
+    assert not any("日低点" in (c.get("name") or "") for c in blocked_by_pb["criteria"])
 
-    blocked = evaluate_cyb_signal(_snapshot(pct_above_low=0.141, year_range_position=0.40))
-    assert blocked["is_buy"] is False
-    price_b = next(c for c in blocked["criteria"] if "日低点" in c["name"])
-    assert price_b["passed"] is False
-
-    # 近一年低位（区间 ≤ 0.30）：按全局 +0.04 放宽至 18%
-    near_ok = evaluate_cyb_signal(_snapshot(pct_above_low=0.18, year_range_position=0.10))
-    assert near_ok["is_buy"] is True
-    near_price = next(c for c in near_ok["criteria"] if "日低点" in c["name"])
-    assert "较该低点涨幅≤18%" in near_price["detail"]
-    near_blocked = evaluate_cyb_signal(_snapshot(pct_above_low=0.181, year_range_position=0.10))
-    assert near_blocked["is_buy"] is False
-
-    # 中高位不再单独收紧，仍用 14%
-    mid_ok = evaluate_cyb_signal(_snapshot(pct_above_low=0.14, year_range_position=0.46))
-    assert mid_ok["is_buy"] is True
-    mid_blocked = evaluate_cyb_signal(_snapshot(pct_above_low=0.141, year_range_position=0.46))
-    assert mid_blocked["is_buy"] is False
+    high_above_low = evaluate_cyb_signal(
+        _snapshot(pct_above_low=0.50, year_range_position=0.40)
+    )
+    assert high_above_low["is_buy"] is True
+    assert not any("日低点" in (c.get("name") or "") for c in high_above_low["criteria"])

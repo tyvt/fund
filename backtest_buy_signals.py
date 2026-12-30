@@ -20,7 +20,6 @@ from cn_broad_signal import (
 from config import (
     BUY_RANGE_LOOKBACK_DAYS,
     BUY_TREND_MA_DAYS,
-    BUY_TREND_SLOPE_LOOKBACK_DAYS,
     CN_BROAD_INDICES,
     CYB_BUY_HIGH_LOOKBACK_DAYS,
     CYB_BUY_LOW_LOOKBACK_DAYS,
@@ -247,12 +246,11 @@ class BacktestPanels:
             self._cyb = attach_year_range_position(
                 self._cyb, lookback_days=BUY_RANGE_LOOKBACK_DAYS, date_col="date"
             )
-            # 估值/分位起点不变；MA200 斜率用更早的真实创业板收盘价预热。
+            # 估值/分位起点不变；MA200 用更早的真实创业板收盘价预热。
             self._cyb = attach_ma_trend_with_warmup(
                 self._cyb,
                 full_prices,
                 ma_days=BUY_TREND_MA_DAYS,
-                slope_lookback=BUY_TREND_SLOPE_LOOKBACK_DAYS,
             )
             from price_position import attach_since_buy_low_column
 
@@ -547,17 +545,13 @@ def cn_broad_row_snapshot(row, index_code):
         "volume_ratio": row_field(row, "volume_ratio"),
         "pe_percentile": row_field(row, "pe_percentile"),
         "pb_percentile": row_field(row, "pb_percentile"),
-        "dividend_percentile": row_field(row, "dividend_percentile"),
-        "spread_percentile": row_field(row, "spread_percentile"),
         "market_pe_percentile": row_field(row, "market_pe_percentile"),
         "weekly_pe_pct": row_field(row, "weekly_pe_pct"),
         "weekly_pb_pct": row_field(row, "weekly_pb_pct"),
-        "dividend_yield": row_field(row, "dividend_yield"),
         "pct_above_low": row_field(row, "pct_above_low"),
         "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),
-        "ma_slope_pct": row_field(row, "ma_slope_pct"),
         "ma_trend": row_field(row, "ma_trend"),
         "close": row_field(row, "close"),
         LAST_BUY_CHAIN_HIGH_FIELD: row_field(row, LAST_BUY_CHAIN_HIGH_FIELD),
@@ -593,7 +587,6 @@ def _us_buy_snapshot(key, row):
         "pct_above_low_since_buy": row_field(row, "pct_above_low_since_buy"),
         "pct_below_high": row_field(row, "pct_below_high"),
         "year_range_position": row_field(row, "year_range_position"),
-        "ma_slope_pct": row_field(row, "ma_slope_pct"),
     }
     snapshot["expected_growth"] = resolve_expected_growth(key, snapshot)
     return is_us_index_buy(key, snapshot)
@@ -613,9 +606,6 @@ def _daily_criteria_snapshot(row, code, kind):
         "volume_ratio": _f("volume_ratio"),
         "pe_percentile": _f("pe_percentile"),
         "pb_percentile": _f("pb_percentile"),
-        "dividend_percentile": _f("dividend_percentile"),
-        "spread": _f("spread"),
-        "spread_percentile": _f("spread_percentile"),
         "market_pe_percentile": _f("market_pe_percentile"),
         "weekly_pe_pct": _f("weekly_pe_pct"),
         "weekly_pb_pct": _f("weekly_pb_pct"),
@@ -624,7 +614,6 @@ def _daily_criteria_snapshot(row, code, kind):
         "last_buy_chain_high": _f("last_buy_chain_high"),
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
-        "ma_slope_pct": _f("ma_slope_pct"),
         "ma_trend": _f("ma_trend") if "ma_trend" in row else None,
         "close": _f("close"),
         "lookback_low_price": _f("lookback_low_price"),
@@ -638,7 +627,6 @@ def _daily_criteria_snapshot(row, code, kind):
         "dd60": _f("dd60"),
         "us10y_percentile": _f("us10y_percentile"),
         "us10y_slope": _f("us10y_slope"),
-        "div_yield_spike": _f("div_yield_spike"),
     }
     if kind == "us":
         snap["expected_growth"] = resolve_expected_growth(code, snap)
@@ -802,11 +790,11 @@ def _evaluate_day_buy_python(rows, buy_meta=None, *, close=None, ma_trend=None):
     from price_position import ma200_point_ok
 
     ma_eff = _ma_trend_for_baseline(rows, ma_trend)
+    if buy_meta is not None and buy_meta.get("chain_high_exempt"):
+        return True
     if _has_ma200_point_rows(rows):
         if not ma200_point_ok(close, ma_eff):
             return False
-    if buy_meta is not None and buy_meta.get("chain_high_exempt"):
-        return True
     if buy_meta is not None and isinstance(buy_meta.get("is_buy"), bool):
         return bool(buy_meta["is_buy"])
     gates = [r for r in (rows or []) if _gate_row_python(r) and r.get("indicator_id") != "ma200_point" and r.get("name") != "MA200点位"]
@@ -1578,7 +1566,6 @@ def _cyb_row_snapshot(row):
         "pct_above_low_since_buy": row.get("pct_above_low_since_buy"),
         "pct_below_high": row.get("pct_below_high"),
         "year_range_position": row.get("year_range_position"),
-        "ma_slope_pct": row.get("ma_slope_pct"),
         "weekly_pe_pct": row.get("weekly_pe_pct"),
         "weekly_pb_pct": row.get("weekly_pb_pct"),
         "close": row.get("close"),

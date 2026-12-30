@@ -5,16 +5,13 @@ from config import (
     CYB_BUY_HIGH_LOOKBACK_DAYS,
     CYB_BUY_LOW_LOOKBACK_DAYS,
     CYB_BUY_TREND_MA_DAYS,
-    CYB_BUY_TREND_SLOPE_LOOKBACK_DAYS,
     CYB_PERCENTILE_MIN_DAYS,
     CYB_PERCENTILE_WINDOW,
-    DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
-    DIVIDEND_SPREAD_PERCENTILE_WINDOW,
     get_cn_broad_signal_config,
 )
 from market_data import compute_percentile
 from price_position import (
-    ma_slope_for_simulated_close,
+    ma_for_simulated_close,
     pct_above_low_for_simulated_close,
     pct_below_high_for_simulated_close,
     range_position_for_simulated_close,
@@ -198,53 +195,24 @@ def dividend_drop_to_buy(index_code, bond_history=None, panel=None):
 
     idx = len(panel) - 1
     row = panel.iloc[-1]
-    if row["pe"] is None or row["dividend_yield"] is None or row["bond_yield"] is None:
+    if row["pe"] is None or row["bond_yield"] is None:
         return None
 
     cfg = get_dividend_signal_config(index_code)
-    lookback = cfg.get("buy_low_lookback_days", 60)
     high_lookback = cfg.get("buy_high_lookback_days", 252)
-    max_above_low = cfg.get("buy_max_above_low_pct")
     min_drawdown = cfg.get("buy_min_drawdown_from_high_pct")
 
     def check_factor(factor):
         if factor <= 0:
             return False
-        pe = row["pe"] * factor
-        div = row["dividend_yield"] / factor
-        spread = div - row["bond_yield"]
-        pe_pct = rolling_percentile(
-            panel["pe"],
-            idx,
-            pe,
-            DIVIDEND_SPREAD_PERCENTILE_WINDOW,
-            DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
-        )
-        spread_pct = rolling_percentile(
-            panel["spread"],
-            idx,
-            spread,
-            DIVIDEND_SPREAD_PERCENTILE_WINDOW,
-            DIVIDEND_SPREAD_PERCENTILE_MIN_DAYS,
-        )
-        pct_above_low = None
         pct_below_high = None
-        if max_above_low is not None or min_drawdown is not None:
+        if min_drawdown is not None:
             new_close = row["close"] * factor
-            if max_above_low is not None:
-                pct_above_low = pct_above_low_for_simulated_close(
-                    panel, idx, new_close, lookback
-                )
-            if min_drawdown is not None:
-                pct_below_high = pct_below_high_for_simulated_close(
-                    panel, idx, new_close, high_lookback
-                )
+            pct_below_high = pct_below_high_for_simulated_close(
+                panel, idx, new_close, high_lookback
+            )
         return is_buy_signal(
-            spread,
-            spread_pct,
-            pe_pct,
             index_code,
-            pct_above_low=pct_above_low,
             pct_below_high=pct_below_high,
         )
 
@@ -268,22 +236,14 @@ def cn_broad_drop_to_buy(snapshot):
 
     idx = len(panel) - 1
     row = panel.iloc[-1]
-    if row["pe"] is None or row["dividend_yield"] is None or row["bond_yield"] is None:
+    if row["pe"] is None or row["bond_yield"] is None:
         return None
 
     def check_factor(factor):
         if factor <= 0:
             return False
         pe = row["pe"] * factor
-        div = row["dividend_yield"] / factor
-        spread = div - row["bond_yield"]
         pe_pct = rolling_percentile(panel["pe"], idx, pe, window, min_days)
-        div_pct = rolling_percentile(
-            panel["dividend_yield"], idx, div, window, min_days
-        )
-        spread_pct = rolling_percentile(
-            panel["spread"], idx, spread, window, min_days
-        )
         new_close = row["close"] * factor
         pct_above_low = pct_above_low_for_simulated_close(
             panel, idx, new_close, lookback_days
@@ -298,26 +258,21 @@ def cn_broad_drop_to_buy(snapshot):
         year_range = range_position_for_simulated_close(
             panel, idx, new_close, BUY_RANGE_LOOKBACK_DAYS
         )
-        ma_slope = ma_slope_for_simulated_close(
-            panel,
-            idx,
-            new_close,
-            cfg.get("buy_trend_ma_days"),
-            cfg.get("buy_trend_slope_lookback_days"),
-        )
-        return evaluate_cn_broad_buy(
-            {
-                "code": index_code,
-                "pe_percentile": pe_pct,
-                "pb_percentile": snapshot.get("pb_percentile"),
-                "dividend_percentile": div_pct,
-                "spread_percentile": spread_pct,
-                "pct_above_low": pct_above_low,
-                "pct_below_high": pct_below_high,
-                "year_range_position": year_range,
-                "ma_slope_pct": ma_slope,
-            }
-        )["is_buy"]
+        ma_days = cfg.get("buy_trend_ma_days")
+        snap = {
+            "code": index_code,
+            "pe_percentile": pe_pct,
+            "pb_percentile": snapshot.get("pb_percentile"),
+            "pct_above_low": pct_above_low,
+            "pct_below_high": pct_below_high,
+            "year_range_position": year_range,
+            "close": new_close,
+        }
+        if "ma_trend" in panel.columns and ma_days:
+            snap["ma_trend"] = ma_for_simulated_close(
+                panel, idx, new_close, ma_days,
+            )
+        return evaluate_cn_broad_buy(snap)["is_buy"]
 
     return _estimate_buy_trigger(check_factor)
 
@@ -334,7 +289,6 @@ def us_index_drop_to_buy(key, snapshot):
     low_lookback = _cfg_us(key, "BUY_LOW_LOOKBACK_DAYS")
     high_lookback = _cfg_us(key, "BUY_HIGH_LOOKBACK_DAYS")
     trend_ma_days = _cfg_us(key, "BUY_TREND_MA_DAYS")
-    trend_slope_days = _cfg_us(key, "BUY_TREND_SLOPE_LOOKBACK_DAYS")
 
     def check_factor(factor):
         if factor <= 0:
@@ -350,9 +304,6 @@ def us_index_drop_to_buy(key, snapshot):
             )
             snap["year_range_position"] = range_position_for_simulated_close(
                 panel, idx, new_close, BUY_RANGE_LOOKBACK_DAYS
-            )
-            snap["ma_slope_pct"] = ma_slope_for_simulated_close(
-                panel, idx, new_close, trend_ma_days, trend_slope_days
             )
         return evaluate_signal(key, snap)["is_buy"]
 
@@ -394,19 +345,19 @@ def cyb_drop_to_buy(snapshot):
         year_range = range_position_for_simulated_close(
             panel, idx, new_close, BUY_RANGE_LOOKBACK_DAYS
         )
-        ma_slope = ma_slope_for_simulated_close(
-            panel, idx, new_close, CYB_BUY_TREND_MA_DAYS, CYB_BUY_TREND_SLOPE_LOOKBACK_DAYS
-        )
-        return evaluate_cyb_signal(
-            {
-                "pe": pe,
-                "pe_percentile": pe_pct,
-                "pct_above_low": pct_above_low,
-                "pct_below_high": pct_below_high,
-                "year_range_position": year_range,
-                "ma_slope_pct": ma_slope,
-            }
-        )["is_buy"]
+        snap = {
+            "pe": pe,
+            "pe_percentile": pe_pct,
+            "pct_above_low": pct_above_low,
+            "pct_below_high": pct_below_high,
+            "year_range_position": year_range,
+            "close": new_close,
+        }
+        if "ma_trend" in panel.columns:
+            snap["ma_trend"] = ma_for_simulated_close(
+                panel, idx, new_close, CYB_BUY_TREND_MA_DAYS,
+            )
+        return evaluate_cyb_signal(snap)["is_buy"]
 
     return _estimate_buy_trigger(check_factor)
 
@@ -452,7 +403,6 @@ def cn_broad_sell_trigger(snapshot):
                 "code": index_code,
                 "pe_percentile": pe_pct,
                 "pb_percentile": snapshot.get("pb_percentile"),
-                "spread_percentile": snapshot.get("spread_percentile"),
                 "pct_above_low": pct_above_low,
                 "close": new_close,
                 "lookback_low_price": snapshot.get("lookback_low_price"),

@@ -18,8 +18,12 @@ from backtest_html import (
     DAILY_ADVICE_END,
     DAILY_ADVICE_START,
     _advice_change_and_amount,
+    _panel_sell_indicators_from_cfg,
+    panel_sell_indicators_merged,
     _parse_conditions,
+    _resolve_cn_broad_sell_mode,
     _sell_metrics_from_conditions,
+    _sell_panel_cfg_keys_for_mode,
     _table_to_series,
     _write_block,
     build_advice_by_code,
@@ -27,6 +31,53 @@ from backtest_html import (
     render_backtest_html,
     render_daily_advice_block,
 )
+
+
+def test_panel_sell_indicators_trailing_excludes_momentum_pe_rows():
+    from config import get_cn_broad_signal_config
+
+    code = "000852"
+    cfg = dict(get_cn_broad_signal_config(code))
+    cfg["DUAL_PE_CLEAR_SELL_PCT"] = 95.0
+    assert _resolve_cn_broad_sell_mode(code, cfg) == "trailing"
+    names = [x["name"] for x in _panel_sell_indicators_from_cfg(code, cfg)]
+    assert "减仓PE分位" not in names
+    assert "清仓PE分位" not in names
+    assert "高位确认天数" not in names
+    assert "双PE清仓线" not in names
+    assert names == ["自买入峰值回撤", "浮盈", "持有天数"]
+
+
+def test_panel_sell_indicators_momentum_includes_weak_and_trail_rows(monkeypatch):
+    monkeypatch.setattr(
+        "config.DUAL_PE_CLEAR_SELL_ENABLED",
+        False,
+        raising=False,
+    )
+    from config import get_cn_broad_signal_config
+
+    code = "000688"
+    cfg = dict(get_cn_broad_signal_config(code))
+    cfg["DUAL_PE_CLEAR_SELL_PCT"] = 90.0
+    sell_mode = _resolve_cn_broad_sell_mode(code, cfg)
+    assert sell_mode == "momentum", sell_mode
+    names = [x["name"] for x in _panel_sell_indicators_from_cfg(code, cfg)]
+    assert "自身PE分位(日频)·估值高位线" in names
+    assert "自买入峰值回撤" in names
+    assert "路径A·20日收益" in names
+    assert "路径B·60日回撤" in names
+    merged = panel_sell_indicators_merged(
+        code,
+        cfg,
+        [{"name": "转弱判定规则", "detail": "路径A或路径B", "passed": False}],
+    )
+    assert all(x.get("role") != "info" for x in merged)
+    assert not any(x.get("name") == "转弱判定规则" for x in merged)
+
+
+def test_sell_panel_cfg_keys_for_mode_pe_clear_only_dual_pe():
+    assert _sell_panel_cfg_keys_for_mode("pe_clear") == frozenset({"DUAL_PE_CLEAR_SELL_PCT"})
+    assert _sell_panel_cfg_keys_for_mode("extreme") == frozenset()
 
 
 def test_build_advice_by_code_parses_realtime():
@@ -685,6 +736,7 @@ def test_advice_card_renders_conditions():
     """建议卡逐条渲染条件（✓/✗ + 名称 + 当前读数 + 信号徽标），旧金额/理由行已移除。"""
     html = _rendered_html()
     assert "advice-conditions" in html
+    assert "advice-card-row" in html
     assert "cond-row" in html
     assert "cond-mark" in html
     assert "cond-name" in html
@@ -712,15 +764,15 @@ def test_parse_conditions_from_text():
     """从 section 文本解析逐条判定：✓/✗ 名称: 当前读数（含阈值）。"""
     text = chr(10).join([
         "实时 2,292.20 -1.20% 093000",
-        "✓ 股息-国债利差: 2.35%（需>0.50%）",
+        "✓ 全指PE分位: 2.35%（需>0.50%）",
         "✗ PE 分位：85%（需<70%）",
         "噪声行不解析",
     ])
     conds = _parse_conditions(text)
     assert conds == [
         {
-            "name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）",
-            "tip": "股息率减去10年期国债收益率；衡量红利资产相对无风险收益的补偿。",
+            "name": "全指PE分位", "passed": True, "detail": "2.35%（需>0.50%）",
+            "tip": "全市场宽基 PE 历史分位（日频）；与自身 PE 分位配合判断系统性高估。",
         },
         {"name": "PE 分位", "passed": False, "detail": "85%（需<70%）"},
     ]
@@ -730,13 +782,13 @@ def test_build_advice_by_code_has_conditions():
     """byCode 每条建议带 conditions 字段，供卡片逐条渲染。"""
     section = {
         "code": "H30269", "name": "中证红利低波动", "signal_short": "买入",
-        "text": "✓ 股息-国债利差: 2.35%（需>0.50%）",
+        "text": "✓ 全指PE分位: 2.35%（需>0.50%）",
     }
     by = build_advice_by_code([section])
     assert by["H30269"]["conditions"] == [
         {
-            "name": "股息-国债利差", "passed": True, "detail": "2.35%（需>0.50%）",
-            "tip": "股息率减去10年期国债收益率；衡量红利资产相对无风险收益的补偿。",
+            "name": "全指PE分位", "passed": True, "detail": "2.35%（需>0.50%）",
+            "tip": "全市场宽基 PE 历史分位（日频）；与自身 PE 分位配合判断系统性高估。",
         },
     ]
 
@@ -1078,7 +1130,11 @@ def test_render_html_advice_tooltip_hooks_by_date():
     assert "onSelectDay: function (date)" in html
     assert "dates: filtered.dates," in html
     assert "—— 卖出指标 ——" not in html
-    assert "<p class=\"advice-sell-title\">" not in html
+    assert "indicatorSellPanel" in html
+    assert "recomputeSells" in html
+    assert 'class="advice-head-brief"' not in html
+    assert 'class="advice-buy-brief"' not in html
+    assert 'class="advice-sell-brief"' not in html
     assert "card.isSell" in html or "card.sellMetrics" in html
     assert "if (isChartDaySelected()) return;" in html
     assert "AE.getCurrentCard" not in html
@@ -1514,10 +1570,6 @@ def test_parse_indicator_metric_variants():
         "k": "high_dd", "v": None, "t": 14.0, "o": "≥", "u": "%",
         "l": None, "h": 4000.0, "c": 3400.0,
     }
-    assert _parse_indicator_metric("MA200斜率", "近60日MA斜率 -0.13%（需≤0%）") == {
-        "k": "compare", "v": -0.13, "t": 0.0, "o": "≤", "u": "%", "l": None, "h": None, "c": None,
-    }
-    assert _parse_indicator_metric("MA200斜率", "近60日MA斜率 +0.05%（需≤0%）")["v"] == 0.05
     assert _parse_indicator_metric("买入链内低点涨幅", "+3.2%（需≤10%）")["k"] == "compare"
     assert _parse_indicator_metric("PE高位连续确认", "连续 3 个交易日≥90%（需≥3 日）") == {
         "k": "compare", "v": None, "t": 3.0, "o": "≥", "u": "", "l": None, "h": None, "c": None,
@@ -1604,7 +1656,6 @@ def test_panel_indicators_follow_basis_order_and_roles():
 
 
 @pytest.mark.parametrize("name,detail,kind,threshold,op,unit", [
-    ("股债利差分位(日频)", "17.3%（需≥30%）", "compare", 30.0, "≥", "%"),
     ("PE分位(日频)", "96.2%（需≤80%）", "compare", 80.0, "≤", "%"),
     ("PB分位(日频)", "90.1%（需≤60%）", "compare", 60.0, "≤", "%"),
     ("近252日回撤", "2.0%（需≥10%）", "compare", 10.0, "≥", "%"),
@@ -1630,7 +1681,7 @@ def test_panel_indicators_follow_basis_order_and_roles():
     ("趋势熔断", "4.96%（需≥5%）", "compare", 5.0, "≥", "%"),
 ])
 def test_panel_indicators_all_real_core_formats_are_gates(name, detail, kind, threshold, op, unit):
-    """当前 7 指数 basis 的 18 条 core 行全部可调，不降级。"""
+    """当前 7 指数 basis 的 17 条 core 行全部可调，不降级。"""
     from backtest_html import _panel_indicators_from_basis
 
     items = _panel_indicators_from_basis({"conditions": [{"name": name, "detail": detail}]})
@@ -1663,6 +1714,27 @@ def test_panel_indicators_info_sell_degrade_and_bad_input(capsys):
     assert _panel_indicators_from_basis(None) == []
     assert _panel_indicators_from_basis({}) == []
     assert _panel_indicators_from_basis({"conditions": "bad"}) == []
+
+
+def test_panel_indicators_ma200_point_is_toggle_not_spinbutton():
+    from backtest_html import _panel_indicators_from_basis
+
+    items = _panel_indicators_from_basis({
+        "conditions": [
+            {
+                "name": "MA200点位",
+                "detail": "收盘 4,067.65（MA200 4,263.31，需≤4,263.31点）",
+                "tip": "收盘低于MA200买点",
+            },
+        ],
+    })
+    assert len(items) == 1
+    item = items[0]
+    assert item["id"] == "ma200_point"
+    assert item["role"] == "toggle"
+    assert item["kind"] == "ma200_point"
+    assert item["threshold"] is None
+    assert "逐日" in item["hint"]
 
 
 def test_panel_indicators_no_chain_low_exempt_gate():

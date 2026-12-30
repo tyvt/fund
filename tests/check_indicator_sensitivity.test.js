@@ -59,15 +59,4 @@ test('回测 HTML 所有可调买入门均具备买点敏感度', () => {
       assert.ok(up !== 0 || down !== 0, code + ' / ' + name + ' 调大或调小应改变买点');
     }
   }
-  // MA200 斜率读数（带「近60日MA斜率 ±x%」前缀）必须解析为数值，不能因正则漏读而失效
-  const slope = (data['399330'].cond_by_date || {});
-  let slopeCount = 0;
-  for (const rows of Object.values(slope)) {
-    for (const r of rows || []) {
-      if (r.name !== 'MA200斜率' || !r.metric) continue;
-      slopeCount++;
-      assert.equal(typeof r.metric.v, 'number', 'MA200 斜率读数应为数值: ' + r.detail);
-    }
-  }
-  assert.ok(slopeCount > 0);
 });

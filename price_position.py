@@ -343,16 +343,12 @@ def attach_year_range_position(
     return out
 
 
-def attach_ma_trend(panel, ma_days=200, slope_lookback=60, close_col="close"):
-    """为面板增加均线趋势列：ma_slope_pct（N日MA变化率）、below_ma。"""
+def attach_ma_trend(panel, ma_days=200, close_col="close"):
+    """为面板增加均线趋势列：ma_trend（MA200）、below_ma。"""
     out = panel.copy()
     min_periods = min(ma_days // 2, max(20, ma_days // 3))
     ma = out[close_col].rolling(ma_days, min_periods=min_periods).mean()
-    ma_lag = ma.shift(slope_lookback)
     out["ma_trend"] = ma
-    out["ma_slope_pct"] = pd.to_numeric(
-        (ma - ma_lag) / ma_lag.replace(0, pd.NA), errors="coerce"
-    )
     out["below_ma"] = out[close_col].astype(float) < ma
     return out
 
@@ -361,22 +357,19 @@ def attach_ma_trend_with_warmup(
     panel,
     price_history,
     ma_days=200,
-    slope_lookback=60,
     date_col="date",
     close_col="close",
 ):
     """用更早的真实收盘价预热 MA 后，仅回贴 panel 原有日期行的趋势列。
 
-    不改 panel 行集合、估值与分位起点；MA/斜率公式与 attach_ma_trend 一致。
+    不改 panel 行集合、估值与分位起点；MA 公式与 attach_ma_trend 一致。
     """
     if panel is None or panel.empty:
         return panel
     out = panel.copy()
     dt_key = "__ma_warmup_dt"
     if price_history is None or price_history.empty or date_col not in price_history:
-        return attach_ma_trend(
-            out, ma_days=ma_days, slope_lookback=slope_lookback, close_col=close_col
-        )
+        return attach_ma_trend(out, ma_days=ma_days, close_col=close_col)
 
     out[dt_key] = pd.to_datetime(out[date_col], errors="coerce")
     hist = price_history[[date_col, close_col]].copy()
@@ -392,122 +385,82 @@ def attach_ma_trend_with_warmup(
         .drop_duplicates(subset=dt_key, keep="last")
         .reset_index(drop=True)
     )
-    trend = attach_ma_trend(
-        combined, ma_days=ma_days, slope_lookback=slope_lookback, close_col=close_col
-    )
-    warm = trend.loc[combined[dt_key] >= first_dt, ["ma_trend", "ma_slope_pct", "below_ma"]]
+    trend = attach_ma_trend(combined, ma_days=ma_days, close_col=close_col)
+    warm = trend.loc[combined[dt_key] >= first_dt, ["ma_trend", "below_ma"]]
     if len(warm) != len(out):
         return attach_ma_trend(
-            out.drop(columns=dt_key),
-            ma_days=ma_days,
-            slope_lookback=slope_lookback,
-            close_col=close_col,
+            out.drop(columns=dt_key), ma_days=ma_days, close_col=close_col
         )
     out["ma_trend"] = warm["ma_trend"].to_numpy()
-    out["ma_slope_pct"] = warm["ma_slope_pct"].to_numpy()
     out["below_ma"] = warm["below_ma"].to_numpy()
     return out.drop(columns=dt_key)
 
 
-def ma_slope_for_simulated_close(
-    panel, idx, new_close, ma_days, slope_lookback, close_col="close"
-):
-    """推演价格变动后的 MA 斜率。"""
-    need = ma_days + slope_lookback
-    start = max(0, idx - need + 1)
-    window = panel[close_col].iloc[start : idx + 1].astype(float).tolist()
-    if len(window) < ma_days:
+def ma_for_simulated_close(panel, idx, new_close, ma_days, close_col="close"):
+    """推演价格变动后的 MA 点位值。"""
+    if not ma_days:
         return None
-    window[-1] = new_close
-
-    def _ma(closes, end_idx):
-        seg = closes[max(0, end_idx - ma_days) : end_idx]
-        if len(seg) < ma_days:
-            return None
-        return sum(seg) / len(seg)
-
-    ma_now = _ma(window, len(window))
-    lag_end = len(window) - slope_lookback
-    ma_lag = _ma(window, lag_end)
-    if ma_now is None or ma_lag is None or ma_lag <= 0:
+    start = max(0, idx - ma_days + 1)
+    seg = panel[close_col].iloc[start : idx + 1].astype(float).tolist()
+    if len(seg) < ma_days:
         return None
-    return (ma_now - ma_lag) / ma_lag
+    seg[-1] = new_close
+    return sum(seg) / len(seg)
 
 
-def ma200_slope_limit(max_slope_pct=None):
-    """返回 MA200 斜率禁买阈值（默认取全局配置）。"""
-    from config import BUY_MA200_SLOPE_MAX_PCT
-
-    return BUY_MA200_SLOPE_MAX_PCT if max_slope_pct is None else float(max_slope_pct)
-
-
-def ma200_slope_ok(slope_pct, max_slope_pct=None):
-    """MA200 斜率 > 阈值则禁买；缺失/NaN 一律 fail-closed 禁买。"""
-    limit = ma200_slope_limit(max_slope_pct)
-    if slope_pct is None or pd.isna(slope_pct):
+def ma200_point_ok(close, ma_trend):
+    """收盘是否未高于 MA200 点位（含容差）；缺失数据 fail-closed。"""
+    c = _positive_float(close)
+    ma = _positive_float(ma_trend)
+    if c is None or ma is None:
         return False
-    try:
-        return float(slope_pct) <= limit
-    except (TypeError, ValueError):
-        return False
+    return c <= ma + 1e-9
 
 
-def ma200_slope_missing(slope_pct):
-    """MA200 斜率或均线未就绪（None/NaN）。"""
-    if slope_pct is None:
-        return True
-    try:
-        return bool(pd.isna(slope_pct))
-    except (TypeError, ValueError):
-        return True
+def ma200_point_missing(close, ma_trend):
+    """点位门所需读数是否缺失。"""
+    return _positive_float(close) is None or _positive_float(ma_trend) is None
 
 
-def ma200_buy_block_summary(slope_pct, max_slope_pct=None):
-    """买入被 MA200 硬门拒绝时的摘要文案。"""
-    if ma200_slope_missing(slope_pct):
-        return "MA200数据不足，禁止买入"
-    if ma200_slope_ok(slope_pct, max_slope_pct):
+def ma200_point_block_summary(close, ma_trend):
+    """买入被 MA200 点位硬门拒绝时的摘要文案。"""
+    if ma200_point_missing(close, ma_trend):
+        return "MA200点位数据不足，禁止买入"
+    if ma200_point_ok(close, ma_trend):
         return ""
-    return "MA200斜率向上，禁止买入"
+    return "收盘高于MA200点位，禁止买入"
 
 
-def ma200_slope_mask(series, max_slope_pct=None):
-    """向量化 MA200 斜率硬门；缺失/NaN 一律 fail-closed 禁买。"""
-    limit = ma200_slope_limit(max_slope_pct)
-    s = pd.to_numeric(series, errors="coerce")
-    return s.notna() & (s <= limit)
+def ma200_point_mask(close_series, ma_trend_series):
+    """向量化 MA200 点位硬门；缺失/NaN 一律 fail-closed 禁买。"""
+    close = pd.to_numeric(close_series, errors="coerce")
+    ma = pd.to_numeric(ma_trend_series, errors="coerce")
+    return close.notna() & ma.notna() & (close <= ma + 1e-9)
 
 
-def make_ma200_slope_criterion(
-    slope_pct, max_slope_pct=None, *, display_only=True, passed_override=None
+def make_ma200_point_criterion(
+    close, ma_trend, *, display_only=True, passed_override=None
 ):
-    """生成 MA200 斜率硬门展示行（默认仅展示，不参与评分）。"""
-    from config import BUY_TREND_SLOPE_LOOKBACK_DAYS
-
-    limit = ma200_slope_limit(max_slope_pct)
+    """生成 MA200 点位硬门展示行（默认仅展示，不参与评分）。"""
     ok = (
         bool(passed_override)
         if passed_override is not None
-        else ma200_slope_ok(slope_pct, limit)
+        else ma200_point_ok(close, ma_trend)
     )
-    if slope_pct is None or pd.isna(slope_pct):
-        detail = f"MA200/斜率数据不足（需≤{_format_pct_threshold(limit)}）"
+    close_fmt = format_index_price(close)
+    ma_fmt = format_index_price(ma_trend)
+    if ma200_point_missing(close, ma_trend):
+        detail = "MA200/收盘数据不足（需≤MA200点位）"
     else:
-        try:
-            detail = (
-                f"近{BUY_TREND_SLOPE_LOOKBACK_DAYS}日MA斜率 "
-                f"{float(slope_pct) * 100:+.2f}%（需≤{_format_pct_threshold(limit)}）"
-            )
-        except (TypeError, ValueError):
-            detail = f"—（需≤{_format_pct_threshold(limit)}）"
-    block_msg = ma200_buy_block_summary(slope_pct, limit) or "MA200斜率向上，禁止买入"
+        detail = f"收盘 {close_fmt}（MA200 {ma_fmt}，需≤{ma_fmt}点）"
+    block_msg = ma200_point_block_summary(close, ma_trend) or "收盘高于MA200点位，禁止买入"
     return make_criterion(
         None,
         ok,
         detail,
         block_msg,
         applicable=True,
-        indicator_id="ma200_slope",
+        indicator_id="ma200_point",
         display_only=display_only,
     )
 

@@ -26,6 +26,7 @@ from signal_format import (
     strength_tier_label,
 )
 from signal_scoring import compute_signal_strength, detect_near_buy
+from price_position import chain_high_exempt_active
 
 
 def enrich_signal_eval(
@@ -95,6 +96,12 @@ def enrich_signal_eval(
         out["is_buy"] = False
         return out
 
+    if chain_high_exempt_active(snapshot):
+        out["criteria_met"] = True
+        out["signal_short"] = SIGNAL_BUY
+        out["is_buy"] = True
+        return out
+
     strong = (
         criteria_met
         and cooldown_ok
@@ -152,13 +159,10 @@ def build_section_dict(snapshot: dict, signal_eval: dict, lines: list[str]) -> d
 _LIVE_DECISION_SNAPSHOT_KEYS = (
     "pe_percentile",
     "pb_percentile",
-    "spread_percentile",
-    "dividend_yield_percentile",
     "us10y_percentile",
     "year_range_position",
     "pct_above_low",
     "pct_below_high",
-    "ma_slope_pct",
     "lookback_low_price",
     "lookback_high_price",
     "range_low_price",

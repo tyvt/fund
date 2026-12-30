@@ -11,7 +11,6 @@ from data_cache import offline_mode_enabled
 from danjuan_data import sync_cn_broad_pb, sync_danjuan, sync_dividend_pb
 from cyb_data import (
     build_cyb_valuation_panel,
-    fetch_cyb_dividend_history,
     fetch_cyb_pb_history,
     fetch_cyb_pe_history,
     fetch_cyb_price_history,
@@ -26,7 +25,6 @@ from market_data import (
 )
 from us_index_data import (
     build_daily_valuation_panel,
-    fetch_dividend_yield_proxy,
     fetch_price_history,
     fetch_us10y_history,
     trim_us_index_cache,
@@ -138,7 +136,6 @@ def sync_cyb(force: bool = False, failures: list[str] | None = None) -> list[str
     for label, fetch in (
         ("创业板 PE", fetch_cyb_pe_history),
         ("创业板 PB", fetch_cyb_pb_history),
-        ("创业板股息率", fetch_cyb_dividend_history),
         ("创业板价格", fetch_cyb_price_history),
     ):
         value = _sync_step(label, fetch, failures)
@@ -161,10 +158,6 @@ def sync_us(force: bool = False, failures: list[str] | None = None) -> list[str]
             f"{upper} 10Y", lambda key=key: fetch_us10y_history(key=key), failures
         )
         _record_empty(f"{upper} 10Y", bond, failures)
-        dividends = _sync_step(
-            f"{upper} 股息率", lambda key=key: fetch_dividend_yield_proxy(key), failures
-        )
-        _record_empty(f"{upper} 股息率", dividends, failures)
         panel = _sync_step(
             f"{upper} 日频面板",
             lambda key=key: _from_data_start(build_daily_valuation_panel(key)),

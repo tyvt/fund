@@ -40,7 +40,6 @@ def _us_snapshot(monkeypatch, key="ndx"):
         "_load_us_valuation_sources",
         lambda _key: (prices.copy(), us10y.copy()),
     )
-    monkeypatch.setattr(us_index_data, "fetch_dividend_yield_proxy", lambda _key: None)
     return us_index_data._fetch_snapshot_uncached(key)
 
 
@@ -54,9 +53,12 @@ def test_removed_sources_not_registered_and_gate_sources_kept():
         "multpl_sp500_pe",
         "yardeni_forward_pe",
         "barrons_forward_pe",
+        "nasdaq_qqq_summary",
+        "nasdaq_spy_summary",
+        "legulegu_dividend",
     }
     assert ids.isdisjoint(removed)
-    assert {"danjuan_cn_broad_pb", "danjuan_cyb_pe", "danjuan_cyb_pb", "danjuan_dividend_pb", "fred_us10y"} <= ids
+    assert {"danjuan_cn_broad_pb", "danjuan_cyb_pe", "danjuan_cyb_pb", "fred_us10y"} <= ids
     assert "legulegu_pe" in ids and "legulegu_pb" in ids  # 仅作历史参考，已不在 used_by
     assert not hasattr(__import__("config"), "NDX_FORWARD_PE_URL")
     assert not hasattr(__import__("config"), "SHILLER_IE_DATA_URL")
@@ -126,7 +128,6 @@ def test_cyb_weekly_pb_only_keeps_weighted_field(monkeypatch):
             "date": dates,
             "pe": np.linspace(30.0, 20.0, len(dates)),
             "pb": np.linspace(4.0, 3.0, len(dates)),
-            "dividend_yield": np.linspace(1.0, 1.5, len(dates)),
         }
     )
     monkeypatch.setattr(cyb_data, "_market_pe_percentile_by_date", lambda: {})
@@ -135,7 +136,7 @@ def test_cyb_weekly_pb_only_keeps_weighted_field(monkeypatch):
         "attach_weekly_valuation_percentiles",
         lambda out, _code, **_kwargs: out.assign(weekly_pe_pct=20.0, weekly_pb_pct=30.0),
     )
-    out = cyb_data.attach_percentiles(panel, window=20, div_window=20, min_days=5)
+    out = cyb_data.attach_percentiles(panel, window=20, min_days=5)
     assert "pb" in out.columns and "pb_percentile" in out.columns
     pd.testing.assert_series_equal(out["pb"], panel["pb"])
     assert out["pb_percentile"].notna().sum() > 0
@@ -177,13 +178,13 @@ def test_danjuan_roe_removed_but_weekly_pe_pb_kept(monkeypatch):
     monkeypatch.setattr(danjuan_data, "fetch_danjuan_price_history", lambda _code: prices.copy())
     monkeypatch.setattr(danjuan_data, "attach_bond_yield", lambda frame, _bond: frame.assign(bond_yield=2.0))
     monkeypatch.setattr(danjuan_data, "fetch_danjuan_history", fake_history)
-    monkeypatch.setattr(danjuan_data, "fetch_danjuan_detail", lambda _code: {"yeild": 0.02, "pe": 10.0})
     out = danjuan_data.build_danjuan_valuation_history(
-        "SZ399330", start_date="2026-01-01", end_date="2026-01-31", bond_history=object()
+        "399330", start_date="2026-01-01", end_date="2026-01-31", bond_history=object()
     )
-    assert calls == [("SZ399330", "pe"), ("SZ399330", "pb")]
+    assert calls == [("SZ399330", "pe"), ("SZ399330", "pb")]  # dj 内部代码
     assert "roe" not in out.columns and "val_roe" not in out.columns
-    assert {"pe", "pb", "dividend_yield", "spread"} <= set(out.columns)
+    assert {"pe", "pb", "bond_yield"} <= set(out.columns)
+    assert not {"dividend_yield", "spread"} & set(out.columns)
     assert len(out) == len(prices)
 
 
@@ -206,7 +207,6 @@ def test_weekly_pe_pb_percentiles_remain_available(monkeypatch):
 def test_cyb_panel_weekly_asof_no_lookahead(monkeypatch):
     dates = pd.bdate_range("2016-12-19", "2017-01-20")
     prices = pd.DataFrame({"date": dates, "close": np.linspace(100.0, 130.0, len(dates))})
-    dividend = pd.DataFrame({"date": dates, "dividend_yield": 0.01})
     weekly = pd.DataFrame(
         {
             "date": pd.to_datetime(
@@ -217,7 +217,6 @@ def test_cyb_panel_weekly_asof_no_lookahead(monkeypatch):
         }
     )
     monkeypatch.setattr(cyb_data, "fetch_cyb_price_history", lambda: prices.copy())
-    monkeypatch.setattr(cyb_data, "fetch_cyb_dividend_history", lambda: dividend.copy())
     monkeypatch.setattr(cyb_data, "fetch_cyb_pe_history", lambda: weekly[["date", "pe"]].copy())
     monkeypatch.setattr(cyb_data, "fetch_cyb_pb_history", lambda: weekly[["date", "pb"]].copy())
 
@@ -264,7 +263,6 @@ def test_strength_without_forward_pe_matches_python_and_node():
         "year_range_position": 0.3,
         "pct_above_low": 0.1,
         "pct_below_high": 0.12,
-        "ma_slope_pct": 0.005,
     }
     conditions = [
         {"name": "估值", "passed": True},
@@ -273,7 +271,7 @@ def test_strength_without_forward_pe_matches_python_and_node():
     signal_eval = {"score": 1, "total": 2, "criteria": conditions}
     python_strength = signal_scoring.compute_signal_strength(snapshot, signal_eval)
     assert isinstance(python_strength, int) and 0 <= python_strength <= 100
-    assert python_strength == 59
+    assert python_strength == 58
 
     script = "\n".join(
         [

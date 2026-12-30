@@ -377,6 +377,37 @@ test('MA200点位开关：收盘高于当日MA200时不买，关闭开关则移�
   assert.deepEqual(off.added.map((p) => p[0]), ['2024-06-01']);
 });
 
+test('链高豁免优先于MA200点位门：收盘高于MA200时豁免日仍买，非豁免日禁买', () => {
+  const maRow = metricRow('MA200点位', false, '收盘 110（MA200 100，需≤100点）', {
+    k: 'compare', v: 110, t: 100, o: '≤', u: '点', c: 110,
+  });
+  maRow.indicator_id = 'ma200_point';
+  maRow.hard_gate = true;
+  const peRow = metricRow('PE分位(日频)', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' });
+  const chainRow = metricRow('上次连续买入最高点', true, '收盘 110（需<上次连续买入最高点 120）', {
+    k: 'chain_high', v: 110, t: 120,
+  });
+  const mk = (high, buy) => ({
+    dates: ['2024-06-01'],
+    closes: [110],
+    ma200: [100],
+    buys: [buy],
+    sells: [false],
+    indicators: [{ name: 'MA200点位', role: 'toggle', kind: 'ma200_point', hint: '收盘≤当日MA200', op: '≤', unit: '点' }],
+    cond_by_date: { '2024-06-01': [peRow, maRow, chainRow] },
+    buy_meta_by_date: { '2024-06-01': { is_buy: buy, close: 110 } },
+    chain_high_by_date: { '2024-06-01': high },
+  });
+  // 链高 120 > 收盘 110：豁免成立，MA200 点位门不得拦截基线买点
+  const exempt = mk(120, true);
+  assert.equal(E.baselineMismatch(exempt), 0);
+  assert.deepEqual(E.recomputeBuys(exempt, {}).buys, [true]);
+  // 链高 100 < 收盘 110：非豁免日仍受 MA200 点位门约束
+  const blocked = mk(100, false);
+  assert.equal(E.baselineMismatch(blocked), 0);
+  assert.deepEqual(E.recomputeBuys(blocked, { 'MA200点位': { enabled: false } }).buys, [true]);
+});
+
 test('阈值覆盖移除建仓买入后，动态重放的链高豁免同步失效', () => {
   const peRow = (v, passed) => metricRow('绝对PE(日频)', passed, v + '倍（需≤25倍）', {
     k: 'compare', v, t: 25, o: '≤', u: '倍',
@@ -410,4 +441,58 @@ test('阈值覆盖移除建仓买入后，动态重放的链高豁免同步失�
   // 区间筛选也必须从全序列首日重放买入链，不能继承基线静态链高
   assert.deepEqual(E.recomputeBuys(s, strict, '2024-06-02').buys, [false, false]);
   assert.deepEqual(E.recomputeBuys(s, {}, '2024-06-02').buys, [true, true]);
+});
+
+test('recomputeSells 未调卖门时沿用基线 sells', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03'],
+    closes: [100, 110, 105],
+    buys: [true, false, false],
+    sells: [false, true, false],
+    sell_indicators: [
+      { name: '最低浮盈', role: 'threshold', threshold: 50, op: '≥', unit: '%',
+        cfgKey: 'sell_min_unrealized_gain_pct', sellMode: 'trailing' },
+      { name: '峰值回撤', role: 'threshold', threshold: 10, op: '≥', unit: '%',
+        cfgKey: 'sell_trailing_drawdown_pct', sellMode: 'trailing' },
+    ],
+  };
+  assert.deepEqual(E.recomputeSells(s, s.buys, {}), [false, true, false]);
+});
+
+test('recomputeSells 调高最低浮盈可消除卖点', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03'],
+    closes: [100, 120, 108],
+    buys: [true, false, false],
+    sells: [false, false, true],
+    sell_indicators: [
+      { name: '最低浮盈', role: 'threshold', threshold: 50, op: '≥', unit: '%',
+        cfgKey: 'sell_min_unrealized_gain_pct', sellMode: 'trailing' },
+      { name: '峰值回撤', role: 'threshold', threshold: 10, op: '≥', unit: '%',
+        cfgKey: 'sell_trailing_drawdown_pct', sellMode: 'trailing' },
+    ],
+  };
+  const out = E.recomputeSells(s, s.buys, { '最低浮盈': { threshold: 80 } });
+  assert.deepEqual(out, [false, false, false]);
+});
+
+test('recomputeSells pe_clear 调高清仓线可消除卖点', () => {
+  const s = {
+    dates: ['2024-01-01', '2024-01-02'],
+    closes: [100, 100],
+    buys: [true, false],
+    sells: [false, true],
+    sell_indicators: [
+      { name: '双PE清仓', role: 'toggle', sellMode: 'pe_clear' },
+      { name: '双PE清仓线', role: 'gate', threshold: 90, op: '≥', unit: '%',
+        cfgKey: 'DUAL_PE_CLEAR_SELL_PCT', sellMode: 'pe_clear' },
+    ],
+    cond_by_date: {
+      '2024-01-02': [
+        { name: '自身PE分位(日频)', detail: '95.0%（触发：>90%）' },
+      ],
+    },
+  };
+  assert.deepEqual(E.recomputeSells(s, s.buys, {}), [false, true]);
+  assert.deepEqual(E.recomputeSells(s, s.buys, { '双PE清仓线': { threshold: 99 } }), [false, false]);
 });

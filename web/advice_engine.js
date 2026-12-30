@@ -301,16 +301,12 @@
         var v = num(snap[k]);
         if (v != null) valuationScores.push(clamp(100 - v));
       });
-    ['spread_percentile', 'dividend_yield_percentile'].forEach(function (k) {
-      var v = num(snap[k]);
-      if (v != null) valuationScores.push(clamp(v));
-    });
     var us10y = num(snap.us10y_percentile);
     if (us10y != null) valuationScores.push(clamp(100 - us10y));
     var valAvg = avgOf(valuationScores);
     if (valAvg == null) {
       var valConds = conditions.filter(function (c) {
-        return !c.aux && /PE|PB|利差|股息|利率/.test(c.name || '');
+        return !c.aux && /PE|PB|利率/.test(c.name || '');
       });
       valAvg = valConds.length
         ? valConds.filter(function (c) { return c.passed; }).length / valConds.length * 100
@@ -323,8 +319,7 @@
     if (yr != null) positionScores.push((1 - clamp(yr, 0, 1)) * 100);
     if (above != null) positionScores.push(clamp((0.5 - above) / 0.5 * 100));
     if (below != null) positionScores.push(clamp(below / 0.40 * 100));
-    var slope = num(snap.ma_slope_pct);
-    var trendBase = slope == null ? 50 : clamp((slope + 0.03) / 0.06 * 100);
+    var trendBase = 50;
     if (yr != null && yr <= 0.25) trendBase = Math.max(trendBase, 60);
 
     var gates = conditions.filter(function (c) { return !c.aux; });
@@ -377,6 +372,10 @@
       return signalResult(criteriaMet ? '买入' : '观望');
     }
     if (decision.is_sell) return signalResult('波段卖出');
+    var chainHigh = conditions.filter(function (c) {
+      return c.name === '上次连续买入最高点' || c.indicator_id === 'chain_high_exempt';
+    })[0];
+    if (chainHigh && chainHigh.passed) return signalResult('买入');
     var strength = computeStrength(base, conditions, livePrice, decision);
     var cooldownOk = decision.cooldown_ok !== false;
     var strongMin = num(decision.strong_min) != null ? num(decision.strong_min) : 60;
@@ -412,6 +411,10 @@
       if (c.name === '回撤加码') return true;
       return !c.showIfBuy || isBuy;
     });
+    var sellOv = readSellOverrides(code);
+    var sellMetrics = mapSellConditions(base, code, sellOv);
+    var isSellCard = decided.signal === '波段卖出' || decided.signal === '卖出'
+      || decided.signalClass === 'sig-sell';
     return {
       code: code,
       name: base.name,
@@ -424,7 +427,8 @@
       changePct: pct,
       mult: Math.round(mult * 100) / 100,
       amount: amount,
-      conditions: conditions,
+      conditions: isSellCard ? sellMetrics : conditions,
+      sellMetrics: sellMetrics,
       intraday: base.intraday
     };
   }
@@ -438,14 +442,49 @@
         return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
       });
     }
-    var conds = (data.conditions || []).map(function (c) {
+    var isSellCard = data.signal === '卖出' || data.signal === '波段卖出'
+      || data.signalClass === 'sig-sell';
+    var mainConds = isSellCard
+      ? (data.sellMetrics && data.sellMetrics.length ? data.sellMetrics : (data.conditions || []))
+      : (data.conditions || []);
+    var sellMetrics = Array.isArray(data.sellMetrics) ? data.sellMetrics : [];
+    function condRowHtml(c) {
       var ok = !!c.passed;
       return '<li class="cond-row ' + (ok ? 'cond-ok' : 'cond-fail') + '">' +
         '<span class="cond-mark">' + (ok ? '✓' : '✗') + '</span>' +
         '<span class="cond-name">' + esc(c.name) + '</span>' +
         (c.tip ? '<span class="cond-info" data-tip="' + esc(c.tip) + '">ⓘ</span>' : '') +
         '<span class="cond-detail">' + esc(c.detail) + '</span></li>';
-    }).join('');
+    }
+    var conds = mainConds.map(condRowHtml).join('');
+    var title = esc(data.title || data.name || data.code);
+    var condList = function (html) {
+      return html ? '<ul class="advice-conditions">' + html + '</ul>'
+        : '<p class="advice-empty">暂无条件明细</p>';
+    };
+    function article(sigCls, sigLabel, rowsHtml) {
+      return '<article class="advice-card ' + sigCls + '">' +
+        '<div class="advice-head"><span class="advice-title">' + title + '</span>' +
+        '<span class="advice-signal">' + esc(sigLabel) + '</span></div>' +
+        condList(rowsHtml) + '</article>';
+    }
+    var bodyHtml = '';
+    if (isSellCard) {
+      bodyHtml = article(data.signalClass || 'sig-sell', data.signal || '卖出', conds);
+    } else {
+      if (sellMetrics.length) {
+        var sellRows = sellMetrics.map(condRowHtml).join('');
+        var sellTriggered = sellMetrics.some(function (c) { return c.passed; });
+        var sellSig = sellTriggered ? '卖出' : '持有';
+        var sellCls = sellTriggered ? 'sig-sell' : 'sig-hold';
+        bodyHtml = '<div class="advice-card-row">' +
+          article(data.signalClass || 'sig-hold', data.signal || '观望', conds) +
+          article(sellCls, sellSig, sellRows) +
+          '</div>';
+      } else {
+        bodyHtml = article(data.signalClass || 'sig-hold', data.signal || '观望', conds);
+      }
+    }
     var intraday = data.intraday;
     var intradayHtml = '';
     if (intraday && intraday.conclusion) {
@@ -453,10 +492,7 @@
         '<span class="intraday-label">盘中预警（仅供参考）</span>' +
         '<span class="intraday-text">' + esc(intraday.conclusion) + '</span></p>';
     }
-    host.innerHTML = '<article class="advice-card ' + (data.signalClass || 'sig-hold') + '">' +
-      '<div class="advice-head"><span class="advice-title">' + esc(data.title || data.name || data.code) + '</span>' +
-      '<span class="advice-signal">' + esc(data.signal || '—') + '</span></div>' +
-      '<ul class="advice-conditions">' + conds + '</ul>' + intradayHtml + '</article>';
+    host.innerHTML = bodyHtml + intradayHtml;
   }
 
   function setLiveLine(text) {
@@ -486,6 +522,38 @@
   function readOverrides(code) {
     return typeof window.getIndicatorOverrides === 'function'
       ? window.getIndicatorOverrides(code) : null;
+  }
+
+  function readSellOverrides(code) {
+    return typeof window.getSellIndicatorOverrides === 'function'
+      ? window.getSellIndicatorOverrides(code) : {};
+  }
+
+  function mapSellConditions(base, code, sellOv) {
+    var list = (base && base.sellConditions) || [];
+    if (!list.length) return [];
+    var series = (typeof window.ALL_DATA !== 'undefined' && window.ALL_DATA)
+      ? window.ALL_DATA[code] : null;
+    var E = window.IndicatorEngine;
+    return list.map(function (c) {
+      var row = { name: c.name, passed: !!c.passed, detail: c.detail || '', tip: c.tip };
+      if (E && series && typeof E.formatSellConditionDetail === 'function') {
+        row.detail = E.formatSellConditionDetail(c.detail, series, sellOv || {});
+      }
+      return row;
+    });
+  }
+
+  function collectBuyBrief(conditions) {
+    var gates = (conditions || []).filter(function (c) { return !c.aux; });
+    if (!gates.length) return '';
+    return gates.map(function (c) { return (c.passed ? '✓' : '✗') + ' ' + (c.name || ''); }).join(' · ');
+  }
+
+  function collectSellBrief(items) {
+    var rows = items || [];
+    if (!rows.length) return '';
+    return rows.map(function (c) { return (c.passed ? '✓' : '✗') + ' ' + (c.name || ''); }).join(' · ');
   }
 
   function hasManualOverrides(ov) {
@@ -532,7 +600,9 @@
           signal: base.signal, signalClass: base.signalClass, reason: base.reason,
           priceDisplay: '—', changePct: null, mult: 1,
           amount: Number((state.config || {}).BUY_AMOUNT_DEFAULT) || 50,
-          conditions: base.conditions || [], intraday: base.intraday
+          conditions: base.conditions || [],
+          sellMetrics: mapSellConditions(base, code, readSellOverrides(code)),
+          intraday: base.intraday
         };
       }
       renderCard(card);
