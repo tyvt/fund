@@ -63,9 +63,11 @@ def test_panel_sell_indicators_momentum_includes_weak_and_trail_rows(monkeypatch
     assert sell_mode == "momentum", sell_mode
     names = [x["name"] for x in _panel_sell_indicators_from_cfg(code, cfg)]
     assert "自身PE分位(日频)·估值高位线" in names
-    assert "自买入峰值回撤" in names
+    assert "PE高位连续确认" in names
     assert "路径A·20日收益" in names
-    assert "路径B·60日回撤" in names
+    assert "自身PE分位(日频)·高档清仓线" not in names
+    assert "自买入峰值回撤" not in names
+    assert "路径B·60日回撤" not in names
     merged = panel_sell_indicators_merged(
         code,
         cfg,
@@ -1915,7 +1917,13 @@ def test_trailing_sell_fallback_rows_and_advice_projection():
     assert rows["2024-01-03"][1]["detail"] == "-3.33%（触发：≤-3%）"
     assert rows["2024-01-03"][2]["detail"] == "2日（触发：≥1日）"
     advice = build_advice_by_date({"000852": series}, basis)
-    assert advice["000852"]["2024-01-03"]["sellMetrics"] == rows["2024-01-03"]
+    sell_m = advice["000852"]["2024-01-03"]["sellMetrics"]
+    assert [r["name"] for r in sell_m] == [
+        "自买入峰值回撤", "浮盈", "持有天数"
+    ]
+    by_name = {r["name"]: r for r in sell_m}
+    for name, row in {r["name"]: r for r in rows["2024-01-03"]}.items():
+        assert by_name[name]["detail"] == row["detail"]
 
     # 与 JS recomputeSellCriteria 同源：同一买入链/收盘序列下数值格式一致
     import json

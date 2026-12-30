@@ -529,19 +529,61 @@
       ? window.getSellIndicatorOverrides(code) : {};
   }
 
+  function sellCondMatchesPanelGate(cond, gateName, gateRow) {
+    var cname = (cond && cond.name) ? String(cond.name).trim() : '';
+    if (!cname || !gateName) return false;
+    if (cname === gateName) return true;
+    var detail = String((cond && cond.detail) || '');
+    if (gateName === '自身PE分位(日频)·估值高位线') {
+      return (cname === '自身PE分位(日频)' || cname === 'PE分位(日频)') &&
+        (detail.indexOf('估值高位线') >= 0 || detail.indexOf('估值高位') >= 0);
+    }
+    if (gateName === '自身PE分位(日频)·高档清仓线') {
+      return (cname === '自身PE分位(日频)' || cname === 'PE分位(日频)') &&
+        (detail.indexOf('高档线') >= 0 || detail.indexOf('高档清仓') >= 0);
+    }
+    return false;
+  }
+
+  function projectSellDisplayRows(list, panelSell) {
+    var rows = Array.isArray(list) ? list.slice() : [];
+    var gates = (panelSell || []).filter(function (g) {
+      return g && g.role === 'gate';
+    });
+    if (!gates.length) return rows;
+    var out = [];
+    var used = {};
+    gates.forEach(function (gate) {
+      var gname = String(gate.name || '').trim();
+      if (!gname) return;
+      for (var i = 0; i < rows.length; i++) {
+        if (used[i]) continue;
+        if (sellCondMatchesPanelGate(rows[i], gname, gate)) {
+          var projected = Object.assign({}, rows[i]);
+          projected.name = gname;
+          out.push(projected);
+          used[i] = true;
+          break;
+        }
+      }
+    });
+    return out;
+  }
+
   function mapSellConditions(base, code, sellOv) {
     var list = (base && base.sellConditions) || [];
     if (!list.length) return [];
     var series = (typeof window.ALL_DATA !== 'undefined' && window.ALL_DATA)
       ? window.ALL_DATA[code] : null;
     var E = window.IndicatorEngine;
-    return list.map(function (c) {
+    var mapped = list.map(function (c) {
       var row = { name: c.name, passed: !!c.passed, detail: c.detail || '', tip: c.tip };
       if (E && series && typeof E.formatSellConditionDetail === 'function') {
         row.detail = E.formatSellConditionDetail(c.detail, series, sellOv || {});
       }
       return row;
     });
+    return projectSellDisplayRows(mapped, base.panelSellIndicators);
   }
 
   function collectBuyBrief(conditions) {
@@ -644,6 +686,8 @@
     load: loadDb,
     refresh: refresh,
     refreshCard: refreshCard,
+    projectSellDisplayRows: projectSellDisplayRows,
+    mapSellConditions: mapSellConditions,
     parseTencentLine: parseTencentLine,
     computeCard: computeCard,
     getCurrentCard: function () {

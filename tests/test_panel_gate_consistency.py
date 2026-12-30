@@ -150,3 +150,85 @@ def test_generated_html_hover_matches_basis_all_indices():
         basis_names = {c["name"] for c in basis}
         hover = [as_line(c) for c in (dates[last_date].get("conditions") or []) if c["name"] in basis_names]
         assert hover == [as_line(c) for c in basis], f"{code} {last_date} 悬停与建议卡必须逐行严格一致"
+
+
+def _sell_panel_gate_names(card):
+    return {
+        str(p.get("name") or "").strip()
+        for p in (card.get("panelSellIndicators") or [])
+        if p.get("role") == "gate" and p.get("name")
+    }
+
+
+def test_inline_sell_panel_names_subset_of_sell_conditions():
+    from backtest_html import project_sell_display_rows
+    from config import get_cn_broad_signal_config
+    from backtest_html import panel_sell_indicators_merged, _template_sell_conditions_for_section
+    from export_advice_sqlite import _condition_payload
+
+    code = "000688"
+    section = {
+        "code": code,
+        "snapshot": {
+            "pe_percentile": 72.0,
+            "pe_confirm_streak": 1,
+            "ret20": 0.05,
+            "ma20": 1000.0,
+            "dd60": -0.03,
+            "close": 980.0,
+        },
+    }
+    sell_rows = [
+        _condition_payload(section, c)
+        for c in (_template_sell_conditions_for_section(section) or [])
+    ]
+    cfg = dict(get_cn_broad_signal_config(code))
+    panel = panel_sell_indicators_merged(code, cfg, sell_rows)
+    card = {"sellConditions": sell_rows, "panelSellIndicators": panel}
+    payload = {"basis": {code: card}}
+    for code, card in payload["basis"].items():
+        sell_rows = card.get("sellConditions") or []
+        panel = card.get("panelSellIndicators") or []
+        gate_names = _sell_panel_gate_names(card)
+        if not gate_names:
+            continue
+        sell_names = {str(c.get("name") or "").strip() for c in sell_rows}
+        for g in gate_names:
+            assert g in sell_names or any(
+                g.startswith("自身PE分位") and "自身PE分位" in n for n in sell_names
+            ), f"{code} panel gate {g!r} 无对应 sellConditions 行"
+        projected = project_sell_display_rows(sell_rows, panel)
+        assert [c["name"] for c in projected] == [
+            p["name"] for p in panel if p.get("role") == "gate"
+        ], f"{code} 投影顺序须与 panel gate 一致"
+
+
+def test_generated_html_last_day_sell_card_matches_panel_and_hover():
+    """末日卖出侧：basis 投影与悬停 sellMetrics 与 panelSellIndicators gate 逐行一致。"""
+    from backtest_html import project_sell_display_rows
+
+    html = pathlib.Path("output/backtest/trade_inception_present.html")
+    if not html.exists():
+        pytest.skip("回测 HTML 未生成")
+    text = html.read_text(encoding="utf-8")
+    inline = json.loads(re.search(r"window\.__ADVICE_INLINE__=(\{.*?\});</script>", text, re.S).group(1))
+    by_date = json.loads(re.search(r"const ADVICE_BY_DATE = (\{.*?\});\s*\n", text, re.S).group(1))
+
+    def as_line(c):
+        return ("✓" if c["passed"] else "✗") + " " + c["name"] + "  " + str(c.get("detail") or "")
+
+    for code, dates in by_date.items():
+        basis_card = inline["basis"].get(code) or {}
+        panel = basis_card.get("panelSellIndicators") or []
+        gate_names = _sell_panel_gate_names(basis_card)
+        if not gate_names:
+            continue
+        last_date = sorted(dates)[-1]
+        expected = project_sell_display_rows(
+            basis_card.get("sellConditions") or [], panel
+        )
+        expected_lines = [as_line(c) for c in expected]
+        day = dates[last_date]
+        sell_hover = [as_line(c) for c in (day.get("sellMetrics") or [])]
+        if day.get("isSell") and sell_hover:
+            assert sell_hover == expected_lines, f"{code} {last_date} 卖出悬停"

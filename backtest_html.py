@@ -915,15 +915,103 @@ def _panel_sell_indicators_from_cfg(code: str, cfg: dict | None) -> list[dict]:
         if len(pe_rows) == 2:
             out[pe_rows[0]]["name"] = "自身PE分位(日频)·估值高位线"
             out[pe_rows[1]]["name"] = "自身PE分位(日频)·高档清仓线"
+    # 动量/分档族：单指标消融判冗余的项可从面板隐藏；纯移动止盈须完整展示三门槛（AND 共同生效）。
+    if sell_mode != "trailing":
+        try:
+            from config.sell_panel_ablation import sell_panel_redundant_ids
+
+            drop = sell_panel_redundant_ids(code)
+            if drop:
+                out = [row for row in out if row.get("id") not in drop]
+        except ImportError:
+            pass
+    return out
+
+
+def _sell_cond_matches_panel_gate(
+    cond: dict, gate_name: str, panel_row: dict | None = None
+) -> bool:
+    """卖出条件行名与 panel gate 名对齐（含动量 PE 双行别名）。"""
+    cname = str(cond.get("name") or "").strip()
+    if not cname or not gate_name:
+        return False
+    if cname == gate_name:
+        return True
+    detail = str(cond.get("detail") or "")
+    if gate_name == "自身PE分位(日频)·估值高位线":
+        return cname in ("自身PE分位(日频)", "PE分位(日频)") and (
+            "估值高位线" in detail or "估值高位" in detail
+        )
+    if gate_name == "自身PE分位(日频)·高档清仓线":
+        return cname in ("自身PE分位(日频)", "PE分位(日频)") and (
+            "高档线" in detail or "高档清仓" in detail
+        )
+    if panel_row and panel_row.get("cfgKey"):
+        # 路径 A/B 等 cfg 键与展示名一一对应
+        key = str(panel_row.get("cfgKey") or "")
+        _label_by_key = dict((k, lbl) for k, lbl, *_ in _SELL_PANEL_SPECS)
+        if _label_by_key.get(key) == cname:
+            return True
+    return False
+
+
+def project_sell_display_rows(
+    sell_rows: list[dict] | None, panel_sell: list[dict] | None
+) -> list[dict]:
+    """卡片/悬停：仅展示与 panelSellIndicators 同名的 gate 行，顺序与 panel 一致。"""
+    if not sell_rows:
+        return []
+    gates = [
+        g for g in (panel_sell or []) if isinstance(g, dict) and g.get("role") == "gate"
+    ]
+    if not gates:
+        return [dict(r) for r in sell_rows if isinstance(r, dict)]
+    out: list[dict] = []
+    used: set[int] = set()
+    rows = [dict(r) for r in sell_rows if isinstance(r, dict)]
+    for gate in gates:
+        gname = str(gate.get("name") or "").strip()
+        if not gname:
+            continue
+        for i, row in enumerate(rows):
+            if i in used:
+                continue
+            if _sell_cond_matches_panel_gate(row, gname, gate):
+                projected = dict(row)
+                projected["name"] = gname
+                out.append(projected)
+                used.add(i)
+                break
     return out
 
 
 def panel_sell_indicators_merged(
     code: str, cfg: dict | None, sell_conditions: list[dict] | None
 ) -> list[dict]:
-    """卖出门槛控制：仅与卡片同名的可调门槛，不追加只读行。"""
-    del sell_conditions  # 保留参数以兼容调用方
-    return _panel_sell_indicators_from_cfg(code, cfg)
+    """卖出门槛控制：cfg 阈值 + sellConditions 顺序，不含只读 info 行。"""
+    cfg_rows = _panel_sell_indicators_from_cfg(code, cfg)
+    if not sell_conditions or not cfg_rows:
+        return cfg_rows
+    gate_by_name = {str(r.get("name") or ""): r for r in cfg_rows}
+    ordered: list[dict] = []
+    seen_ids: set[str] = set()
+    for cond in sell_conditions:
+        if not isinstance(cond, dict):
+            continue
+        for gname, row in gate_by_name.items():
+            rid = str(row.get("id") or gname)
+            if rid in seen_ids:
+                continue
+            if _sell_cond_matches_panel_gate(cond, gname, row):
+                ordered.append(row)
+                seen_ids.add(rid)
+                break
+    for row in cfg_rows:
+        rid = str(row.get("id") or row.get("name") or "")
+        if rid not in seen_ids:
+            ordered.append(row)
+            seen_ids.add(rid)
+    return ordered
 
 
 def _template_sell_conditions_for_section(section: dict) -> list[dict]:
@@ -1289,6 +1377,27 @@ def _advice_recompute_condition(cond: dict, closes: list, live) -> dict:
 _SELL_METRIC_NAME_RE = re.compile(r"卖出|止盈|清仓")
 
 
+def _daily_rows_are_sell_criteria(rows: list) -> bool:
+    sell_markers = {
+        "浮盈",
+        "自买入峰值回撤",
+        "持有天数",
+        "PE高位连续确认",
+        "转弱判定规则",
+        "趋势转弱",
+        "路径A·20日收益",
+        "路径B·60日回撤",
+        "路径B·收盘vs MA20",
+        "卖出触发",
+    }
+    names = {str(c.get("name") or "").strip() for c in rows if isinstance(c, dict)}
+    if not (names & sell_markers):
+        return False
+    # 仅「卖出触发」占位时仍用回放/回落逻辑补全三项读数
+    substantive = names - {"卖出触发"}
+    return bool(substantive)
+
+
 def _day_signal_short(is_buy: bool, is_sell: bool) -> str:
     if is_sell:
         return "卖出"
@@ -1428,6 +1537,9 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
             _trailing_sell_fallback_rows_by_date(series, inline_by_code.get(code))
             if any(sells) else {}
         )
+        basis_card = inline_by_code.get(code) or {}
+        panel_sell = basis_card.get("panelSellIndicators") or []
+        sell_template = basis_card.get("sellConditions") or []
         per_date = {}
         for i, d in enumerate(dates):
             if not d:
@@ -1460,9 +1572,37 @@ def build_advice_by_date(chart_payload: dict, inline_by_code: dict) -> dict:
                 ]
             is_buy = i < len(buys) and bool(buys[i])
             is_sell = i < len(sells) and bool(sells[i])
-            sell_metrics = _sell_metrics_from_conditions(day_conds, is_sell=is_sell)
-            if is_sell and not _sell_metrics_have_readings(sell_metrics):
-                sell_metrics = fb_sell_rows.get(str(d)) or sell_metrics
+            if is_sell:
+                daily = cond_by_date.get(str(d))
+                if daily and _daily_rows_are_sell_criteria(daily):
+                    sell_raw = [
+                        {
+                            "name": c.get("name"),
+                            "passed": bool(c.get("passed")),
+                            "detail": c.get("detail"),
+                            **({"tip": c["tip"]} if c.get("tip") else {}),
+                        }
+                        for c in daily
+                        if isinstance(c, dict) and c.get("name")
+                    ]
+                else:
+                    sell_raw = _sell_metrics_from_conditions(day_conds, is_sell=True)
+                    if not _sell_metrics_have_readings(sell_raw):
+                        sell_raw = fb_sell_rows.get(str(d)) or sell_raw
+                if not sell_raw and sell_template:
+                    sell_raw = [
+                        {
+                            "name": c.get("name"),
+                            "passed": bool(c.get("passed")),
+                            "detail": c.get("detail"),
+                            **({"tip": c["tip"]} if c.get("tip") else {}),
+                        }
+                        for c in sell_template
+                        if isinstance(c, dict) and c.get("name")
+                    ]
+                sell_metrics = project_sell_display_rows(sell_raw, panel_sell)
+            else:
+                sell_metrics = []
             day_card = {
                 "date": str(d),
                 "close": float(live) if valid_live else None,
@@ -1932,13 +2072,17 @@ def render_backtest_html(
       const list = (base && base.sellConditions) || [];
       if (!list.length) return [];
       const engine = window.IndicatorEngine;
-      return list.map((c) => {{
+      const mapped = list.map((c) => {{
         const row = Object.assign({{}}, c);
         if (engine && series && typeof engine.formatSellConditionDetail === 'function') {{
           row.detail = engine.formatSellConditionDetail(c.detail, series, sellOv);
         }}
         return row;
       }});
+      if (typeof AdviceEngine !== 'undefined' && AdviceEngine.projectSellDisplayRows) {{
+        return AdviceEngine.projectSellDisplayRows(mapped, base.panelSellIndicators);
+      }}
+      return mapped;
     }}
 
     function syncIndexCards() {{
