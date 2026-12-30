@@ -34,7 +34,7 @@ def _raise_missing_offline_cache(kind: str, key: str, path: Path) -> None:
         f"FUND_OFFLINE=1: missing {kind} cache '{key}' at {path}"
     )
 
-# 单次报告/推送进程内的 snapshot 记忆，避免额度分配与报告重复构建
+# 单次进程内的 snapshot 记忆，避免额度分配与报告重复构建
 _RUN_MEMO: dict[str, object] = {}
 _RUN_MEMO_LOCK = threading.Lock()
 

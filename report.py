@@ -237,7 +237,7 @@ def append_comparison_table(report: str, sections: list) -> str:
 
 def main(argv=None):
     configure_stdout_utf8()
-    parser = argparse.ArgumentParser(description="投资信号报告（本地查看，不推送）")
+    parser = argparse.ArgumentParser(description="投资信号报告（本地查看）")
     parser.add_argument(
         "-m",
         "--module",

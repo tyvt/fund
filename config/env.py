@@ -1,4 +1,4 @@
-"""环境变量读取与 push.env 加载。"""
+"""环境变量读取与 fund.env 加载。"""
 
 import os
 
@@ -6,7 +6,7 @@ ENV_BOOL_TRUE = {"1", "true", "yes", "on"}
 
 def _load_env_files():
     from config.paths import CONFIG_FILE
-    """将 push.env 中的配置写入环境变量（不覆盖已有环境变量）。"""
+    """将 fund.env 中的配置写入环境变量（不覆盖已有环境变量）。"""
     for path in [CONFIG_FILE]:
         if not path.exists():
             continue

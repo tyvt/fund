@@ -22,13 +22,11 @@ flowchart LR
     Tencent[腾讯财经]
     Akshare[akshare 封装层]
   end
-  subgraph local [本地服务]
-    StockDB[StockDB :7899]
+  subgraph local [本地存储]
     DuckDB[(data/market.duckdb)]
     CSV[(cache/)]
   end
   public --> CSV
-  StockDB --> DuckDB
   CSV --> DuckDB
   DuckDB --> Report[report.py / 回测]
   CSV --> Report
@@ -39,9 +37,8 @@ flowchart LR
 
 | 阶段 | 脚本 | 说明 |
 |------|------|------|
-| 1 | `sync_data_cache.py` | 公网 → `cache/` CSV/JSON |
-| 2 | `duckdb_cache.py` | CSV → DuckDB |
-| 3 | `sync_stockdb_to_duckdb.py` | 本地 StockDB → DuckDB（收盘后） |
+| 1 | `sync_data_cache.py` / `sync_market_duckdb.py` | 公网 → `cache/` CSV/JSON |
+| 2 | `duckdb_cache.py` | CSV → `data/market.duckdb` |
 
 ## 指数定投本地缓存
 
@@ -145,20 +142,7 @@ flowchart LR
 
 ---
 
-## 六、本地 StockDB
-
-| 项 | 值 |
-|----|-----|
-| 地址 | `127.0.0.1:7899`（TCP，非公网 HTTP） |
-| SDK | `D:\repository\stockdb\pybao`（`config.paths.STOCKDB_SDK_PATH`） |
-| 同步 | `python sync_stockdb_to_duckdb.py`（建议收盘后 17:30 定时任务） |
-| 写入 | `data/market.duckdb`（`stock_daily`、`stock_qfq`、交易日历、股票列表） |
-
-StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 K 线与流动性** 的本地加速层。
-
----
-
-## 七、交叉校验 / 诊断（非生产主路径）
+## 六、交叉校验 / 诊断（非生产主路径）
 
 | ID | 数据 | 地址 | 脚本 |
 |----|------|------|------|
@@ -167,17 +151,7 @@ StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 
 
 ---
 
-## 八、推送（非行情）
-
-| ID | 数据 | 地址 | 用途 |
-|----|------|------|------|
-| `serverchan` | 微信推送 | `https://sctapi.ftqq.com/{SendKey}.send` | `notify.send_wechat` |
-
-注册 SendKey：https://sct.ftqq.com
-
----
-
-## 九、回测 HTML 图表依赖
+## 七、回测 HTML 图表依赖
 
 回测折线图由 `web/chart_canvas.js` 纯 Canvas 自绘，内联进 HTML，不依赖任何外部 CDN。
 
@@ -196,11 +170,9 @@ StockDB 本身从市场源采集数据；本项目将其作为 **A 股全市场 
 | `CSINDEX_INDICATOR_BASE_URL` | 中证指标 Excel |
 | `TENCENT_QUOTE_URL` | 腾讯行情 |
 | `FRED_CSV_BASE_URL` | FRED CSV |
-| `SERVERCHAN_API_URL` | Server 酱 |
-| `STOCKDB_HOST` / `STOCKDB_PORT` | 本地 StockDB |
 | `BOND_YIELD_TOKEN` | 东财国债 API 可选 token |
 
-完整列表见 `push.example.env` 与 [`config/network.py`](config/network.py)。
+完整列表见 `fund.example.env` 与 [`config/network.py`](config/network.py)。
 
 ---
 

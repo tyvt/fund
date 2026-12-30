@@ -1,6 +1,6 @@
 # 指数定投策略
 
-本项目基于估值分位、价格位置等指标，对 **5 只指数**（宽基 2 + 创业板 1 + 美股 2）生成买入/观望/卖出信号，支持本地报告、微信定时推送和回测。这里的“定投”是估值与价格条件驱动的分批投入，不是固定日期无条件扣款。
+本项目基于估值分位、价格位置等指标，对 **5 只指数**（宽基 2 + 创业板 1 + 美股 2）生成买入/观望/卖出信号，支持本地报告与回测。这里的“定投”是估值与价格条件驱动的分批投入，不是固定日期无条件扣款。
 
 ## 覆盖指数（3 只）
 
@@ -27,13 +27,13 @@ pip install pandas akshare requests beautifulsoup4 curl_cffi lxml duckdb pyarrow
 
 ## 快速开始
 
-### 1. 配置推送密钥（仅需微信推送时）
+### 1. 可选：本地环境变量覆盖
 
 ```bash
-copy push.example.env push.env
+copy fund.example.env config\fund.env
 ```
 
-编辑 `push.env`，填入 [Server酱](https://sct.ftqq.com) 的 `SERVERCHAN_SENDKEY`。
+编辑 `config/fund.env` 覆盖阈值/金额等配置（本文件已加入 `.gitignore`）。
 
 ### 2. 本地查看报告
 
@@ -41,17 +41,7 @@ copy push.example.env push.env
 python report.py
 ```
 
-### 3. 微信推送（手动测试）
-
-```bash
-python push.py
-```
-
-### 4. 注册 Windows 定时任务
-
-右键「以管理员身份运行」`setup_task.bat`，将在工作日 14:00 自动执行 `run_push.bat` 推送微信。
-
-### 5. 首次同步指数数据并离线运行
+### 3. 首次同步指数数据并离线运行
 
 先拉取六只指数及其估值所需历史数据到 `cache/`：
 
@@ -150,7 +140,7 @@ display(nav.tail(), trades.tail(), holdings)
 
 ### 报告（`report.py`）
 
-本地输出，不推送微信。
+本地输出信号报告。
 
 ```bash
 # 全部模块（A股宽基 + 创业板 + 美股）
@@ -174,22 +164,13 @@ python report.py -m us --us-growth 0.15
 | `--growth` | 创业板：机构预期净利润增速（小数） |
 | `--us-growth` | 美股：预期盈利增速（小数，纳指） |
 
-### 推送（`push.py`）
+### 当日建议面板自动刷新
 
-参数与 `report.py` 相同，额外支持 `--quiet`（不打印报告正文，仅推送）。
-
-```bash
-python push.py
-python push.py --quiet
-```
-
-定时任务通过 `run_push.bat` 调用，日志写入 `logs/push.log`。
-
-**自动刷新面板**：每次通过 `backtest.py` 跑回测成功后，都会自动刷新当日建议卡片到 `trade_inception_present.html`（等价于执行一次 `push.py` 的面板刷新），无需再单独运行 `push.py`，也不再提供跳过开关。面板刷新失败仅告警、不影响回测结果。独立手动刷新仍用 `python push.py`。
+每次通过 `backtest.py` 跑回测成功后，都会自动刷新当日建议卡片到 `trade_inception_present.html`，无需单独运行刷新命令，也不提供跳过开关。面板刷新失败仅告警、不影响回测结果；重新执行 `python backtest.py --mode trade` 即可手动刷新。
 
 ### 数据同步（`sync_market_duckdb.py`）
 
-推荐统一入口：公网行情 → CSV 缓存 → StockDB → DuckDB。
+推荐统一入口：公网行情 → `cache/` → `data/market.duckdb`。
 
 ```bash
 python sync_market_duckdb.py
@@ -306,7 +287,7 @@ python backtest.py -m trade --start 2015-01-01
 
 #### 默认：位置分配（实盘 + 回测）
 
-默认启用 `BUY_AMOUNT_POSITION_ALLOC_ENABLED=true`（可用 `push.env` 关闭，退回固定基准 100）：
+默认启用 `BUY_AMOUNT_POSITION_ALLOC_ENABLED=true`（可用 `config/fund.env` 关闭，退回固定基准 100）：
 
 - **实盘**（`buy_amount_allocation.py`）：按各指数**当前区间位置**（越低权重越高）、**买入就绪度**（强度分或条件达标比例）、**历史策略收益**加权，在**当年剩余可用额度**内分配单次买入金额；结果按日缓存至 `cache/position_allocation.json`。
 - **回测**（`compute_backtest_position_allocation`）：按各指数历史买入日的**平均区间位置**与买入频次分配固定基准（**无未来函数**），再叠加年度预算缩放与涨跌系数。
@@ -345,7 +326,7 @@ python backtest.py -m trade --start 2015-01-01
 
 金额随区间位置、就绪度与剩余额度每日变化；上表为最近一次全量回测的参考值。美股 QDII 若日限约 100 元，单日两市合计可能触及限购；回测按信号全额计入，实盘请自行控制。
 
-#### 环境变量（`push.env`）
+#### 环境变量（`config/fund.env`）
 
 | 变量 | 默认 | 说明 |
 |------|------|------|
@@ -361,7 +342,7 @@ python backtest.py -m trade --start 2015-01-01
 | `BUY_AMOUNT_CHANGE_SENSITIVITY` | `10` | 敏感度 |
 | `BUY_AMOUNT_CHANGE_MIN_MULT` / `MAX_MULT` | `0.5` / `2.0` | 系数上下限 |
 
-#### 卖出开关（`push.env`）
+#### 卖出开关（`config/fund.env`）
 
 | 变量 | 默认 | 说明 |
 |------|------|------|
@@ -395,22 +376,11 @@ python backtest_trade_signals.py
 
 | 文件 | 作用 |
 |------|------|
-| `report.py` | **本地报告入口**。按模块拉取数据、评估信号、打印报告，不推送。 |
-| `push.py` | **微信推送入口**。调用 `report.generate_reports()` 生成报告，经 Server酱 推送。 |
-| `sync_market_duckdb.py` | **推荐**：统一同步公网缓存、策略数据、StockDB 到 DuckDB。 |
+| `report.py` | **本地报告入口**。按模块拉取数据、评估信号、打印报告。 |
+| `sync_market_duckdb.py` | **推荐**：统一同步公网缓存到 DuckDB。 |
 | `sync_data_cache.py` | 仅预拉/增量更新公网 CSV 缓存（不写入 DuckDB）。 |
 | `backtest.py` | **统一回测入口**（`-m trade/inception`，默认 trade）。 |
 | `backtest_trade_signals.py` 等 | 各模式实现模块（由 `backtest.py` 调用，也可直接运行）。 |
-
-### 批处理
-
-| 文件 | 作用 |
-|------|------|
-| `run_report.bat` | 本地运行 `report.py`。 |
-| `run_push.bat` | 定时任务执行脚本：调用 `push.py`，输出追加到 `logs/push.log`。 |
-| `run_sync_market_duckdb.bat` | 调用 `sync_market_duckdb.py`，日志写入 `logs/sync_market_duckdb.log`。 |
-| `setup_task.bat` | 一键注册 Windows 计划任务（工作日 14:00 推送），并清理旧版单指数任务。 |
-| `setup_sync_task.bat` | 注册每天 09:30 数据同步任务（`sync_market_duckdb.py`）。 |
 
 ### 研究 / 验证脚本（`scripts/`）
 
@@ -446,7 +416,7 @@ python backtest_trade_signals.py
 
 | 文件 | 作用 |
 |------|------|
-| `config/` | 配置包：指数列表、买卖阈值、环境变量读取、路径以及 `push.env` 加载。 |
+| `config/` | 配置包：指数列表、买卖阈值、环境变量读取、路径以及 `fund.env` 加载。 |
 | `index_meta.py` | 各指数基日与缓存/回测拉取范围。 |
 | `data_cache.py` | 历史数据本地缓存（A 股 / 美股分目录，按日刷新）。 |
 | `data_sources.py` | 数据源 URL 注册表与接口说明（中证、东财、FRED、新浪等）。**完整清单见 [`DATA_SOURCES.md`](DATA_SOURCES.md)**。 |
@@ -460,22 +430,21 @@ python backtest_trade_signals.py
 | `buy_amount_allocation.py` / `buy_amount_ranking.py` | 位置分配（默认）与收益率排名分配（对比用） |
 | `backtest_metrics.py` | 风险指标 |
 | `backtest_html.py` | 回测 HTML 图表 |
-| `notify.py` | Server酱 微信推送封装，与报告生成解耦。 |
 
 ### 配置文件
 
 | 文件 | 作用 |
 |------|------|
-| `push.env` | 实际配置（含 SendKey），**勿提交版本库**（已加入 `.gitignore`） |
-| `push.example.env` | 配置模板，可复制为 `push.env`。 |
+| `config/fund.env` | 本地配置覆盖，**勿提交版本库**（已加入 `.gitignore`） |
+| `fund.example.env` | 配置模板，可复制为 `config/fund.env`。 |
 
-阈值默认值在 `config/` 各模块中，可通过 `push.env` 覆盖，详见 `push.example.env` 注释。
+阈值默认值在 `config/` 各模块中，可通过 `config/fund.env` 覆盖，详见 `fund.example.env` 注释。
 
 ### 运行时目录
 
 | 路径 | 作用 |
 |------|------|
-| `logs/` | **仅运行时日志**（如 `push.log`、`sync_cache.log`，由定时任务追加写入）。 |
+| `logs/` | **仅运行时日志**（如 `sync_cache.log`）。 |
 | `cache/` | 外部数据本地缓存：A 股（`cache/cn/`）、创业板（`cache/cyb/`）、美股（`cache/us/`），及 `position_allocation.json`（当日买入额度分配），按日刷新。 |
 | `output/backtest/` | 回测输出（买卖口径 `trade_inception_present.md/html`；`inception_present` 为历史遗留产物，不再生成）。 |
 | `output/_archive/` | 历史回测输出归档（可安全删除后重跑回测再生）。 |
@@ -495,7 +464,7 @@ python backtest_trade_signals.py
 | 距低点涨幅 | `pct_above_low` | 收盘价 / 近 N 日低点 − 1（N 默认 252，见各指数 `buy_low_lookback_days`） |
 | 距高点回撤 | `pct_below_high` | 1 − 收盘价 / 近 252 日高点 |
 
-**分层规则**（`config/price_position.py` 全局默认，可通过 `push.env` 覆盖）：
+**分层规则**（`config/price_position.py` 全局默认，可通过 `config/fund.env` 覆盖）：
 
 - **近1年低位**（区间位置 ≤ `BUY_NEAR_YEAR_LOW_RANGE_PCT`，默认 20%）：放宽估值门槛（PE/利率/PEG 等），豁免距高点回撤要求（仅当区间 ≤ `BUY_NEAR_YEAR_LOW_DRAWDOWN_WAIVE_PCT`，默认 12%），并放宽距低点涨幅上限。
 - **近1年中高位**（区间位置 > `BUY_MID_RANGE_POSITION_PCT`，默认 45%）：收紧距低点涨幅（上限降至 `BUY_MID_RANGE_MAX_ABOVE_LOW_PCT`，默认 6%），避免反弹途中追高。
@@ -515,7 +484,7 @@ python backtest_trade_signals.py
 
 ## 模块与策略概要
 
-各指数完整买卖标准如下（默认阈值见 `config/`，可通过 `push.env` 覆盖）。**价格位置**指近 252 交易日（约 1 年）的区间位置、距低点涨幅、距高点回撤及 MA200 趋势过滤，详见上文「价格位置指标」。
+各指数完整买卖标准如下（默认阈值见 `config/`，可通过 `config/fund.env` 覆盖）。**价格位置**指近 252 交易日（约 1 年）的区间位置、距低点涨幅、距高点回撤及 MA200 趋势过滤，详见上文「价格位置指标」。
 
 ### A 股宽基（cn_broad）— 移动止盈
 
@@ -571,8 +540,8 @@ python backtest_trade_signals.py
 ## 项目结构
 
 ```
-投资推送/
-├── report.py / push.py / sync_market_duckdb.py / sync_data_cache.py
+fund/
+├── report.py / sync_market_duckdb.py / sync_data_cache.py
 ├── cn_broad_data.py / cn_broad_signal.py
 ├── cyb_data.py / cyb_signal.py
 ├── us_index_data.py / us_index_signal.py
@@ -585,14 +554,11 @@ python backtest_trade_signals.py
 ├── buy_amount_allocation.py / buy_amount_ranking.py
 ├── index_meta.py / data_sources.py / data_cache.py
 ├── backtest_html.py / backtest_metrics.py
-├── notify.py
 ├── factor_loader.py / factor_snapshot_loader.py  # 因子查询兼容入口
 ├── scripts/               # 研究、验证与因子集市工具
-├── run_report.bat / run_push.bat / run_sync_market_duckdb.bat
-├── setup_task.bat / setup_sync_task.bat
-├── push.example.env
+├── fund.example.env
 ├── .gitignore
-├── push.env               # 本地配置（勿提交）
+├── config/fund.env        # 本地配置（勿提交）
 ├── logs/                  # 运行时日志
 ├── cache/                 # 外部数据缓存（cn / cyb / us / position_allocation.json）
 ├── data/parquet/factors/  # 长表因子集市与 snapshots/ 宽表
@@ -603,8 +569,8 @@ python backtest_trade_signals.py
 
 ## 开发说明
 
-- 调试时**仅运行** `python report.py` 查看输出，避免频繁触发微信推送。
-- 修改阈值优先改 `config/` 对应模块的默认值，或通过 `push.env` 覆盖。
+- 调试时**仅运行** `python report.py` 查看输出。
+- 修改阈值优先改 `config/` 对应模块的默认值，或通过 `config/fund.env` 覆盖。
 - 数据源变更查阅 [`DATA_SOURCES.md`](DATA_SOURCES.md)（完整清单）与 [`data_sources.py`](data_sources.py)（URL 注册表）。
 
 ---
@@ -715,23 +681,11 @@ python backtest_trade_signals.py
 
 
 
-## 共享 Parquet 数据基础设施（`data/parquet/`）
+## 研究用 Parquet（可选）
 
-本地 Parquet 数据湖将 StockDB 日 K 与 RQAlpha bundle 的交易日历、涨跌停、分红送转、停牌和 ST 等元数据合并，供研究脚本、因子集市及 RQAlpha 数据源使用；它不依赖 `market.duckdb`。
+`data/parquet/` 可用于已落盘的因子集市与 RQAlpha 研究；**回测 HTML 面板只读 `data/market.duckdb`**。原依赖本地 StockDB 的全市场日 K 导出已移除。
 
-```text
-StockDB（日 K、估值、股票列表）       RQAlpha bundle（事件、日历、指数）
-                  └──────────┬──────────┘
-                             ▼
-                scripts/export_to_parquet.py
-                             ▼
-                      data/parquet/
-               ┌─────────────┼──────────────┐
-               ▼             ▼              ▼
-        研究查询/因子集市  ParquetDataSource  DuckDB/Polars
-```
-
-### 数据湖目录与口径
+### 数据湖目录与口径（历史参考）
 
 ```text
 data/parquet/
@@ -749,9 +703,7 @@ data/parquet/
 └── factors/                    # 长表因子及 snapshots/ 横截面宽表
 ```
 
-- `stock_daily` 以 StockDB 的 OHLCV、估值和 `is_st` 为主，使用 RQAlpha 补充涨跌停以及仅 bundle 存在的交易日；每个 `(trade_date, symbol)` 应只有一行。
-- 股票 `symbol` 始终是 6 位代码，不使用 `.XSHG/.XSHE` 后缀。`index_daily` 的 `000001`、`000688` 是上交所指数，导出时必须使用显式 `INDEX_ORDER_BOOK_IDS`，不能套用股票代码映射。
-- `--scope all` 包含 StockDB 分类 `0/1/3/5/6/9`；`--scope a_share` 仅包含 `0/3/6/9`。ETF、LOF、REIT 可归档到日 K，但不保证 RQAlpha 可交易。
+- 股票 `symbol` 为 6 位代码；`index_daily` 的指数代码与股票映射不同，需单独维护。
 - Hive 分区格式为 `{domain}/year=YYYY/part_NNNN.parquet`；每批默认约 500 个代码。
 
 `stock_daily` 主要字段：
@@ -763,59 +715,6 @@ data/parquet/
 | 衍生行情 | `turnover`, `pct_chg`, `amplitude`, `vol_ratio` |
 | 估值/规模 | `pe_ttm`, `pb`, `total_mv`, `float_mv`, `total_share`, `float_share` |
 | 状态 | `is_st`, `limit_up`, `limit_down`, `data_source` |
-
-### 数据湖同步与断点恢复
-
-```bat
-REM 默认全范围增量同步
-scripts\sync_parquet.bat --resume
-
-python scripts\export_to_parquet.py --scope all --resume --start 2000-01-01
-
-REM 仅 A 股
-python scripts\export_to_parquet.py --scope a_share --resume
-
-REM 强制重导 bundle 元数据
-python scripts\export_to_parquet.py --force-meta
-```
-
-前置条件是 StockDB `127.0.0.1:7899` 可用，并已准备 RQAlpha bundle。`sync_manifest.json` 是断点账本，不是行情数据：
-
-- `stock_daily[symbol].status == "ok"` 时，`--resume` 整只跳过，不拉取也不重写分区。
-- `empty` 表示该代码无日 K，不创建数据分区。
-- 判断是否就绪应以当前 `stock_codes.json` 中所有代码是否都进入 `stock_daily ok` 为准，不能直接比较 manifest 的历史累计键数。
-- 当前恢复粒度是 symbol；若未来改为按年度重导，必须处理旧、新 `part_*` 重叠造成的重复主键。
-
-快速查询：
-
-```sql
-SELECT *
-FROM read_parquet(
-  'data/parquet/stock_daily/year=*/part_*.parquet',
-  hive_partitioning=true
-)
-WHERE symbol = '600000'
-  AND trade_date >= '2020-01-01'
-ORDER BY trade_date;
-```
-
-### RQAlpha 数据源
-
-相关入口：
-
-| 路径 | 作用 |
-|------|------|
-| `scripts/export_to_parquet.py` | 导出、`--scope` 与 `--resume` |
-| `scripts/sync_parquet.bat` | Windows 同步入口 |
-| `data/parquet_constants.py` | 路径与 Schema 常量 |
-| `data/parquet_loader.py` | 按 symbol 查询，不回退 StockDB |
-| `data/parquet_data_source/` | RQAlpha `ParquetDataSource` |
-
-| 环境变量 | 说明 |
-|----------|------|
-| `DLV_PARQUET_ROOT` | 覆盖 Parquet 根目录 |
-
-数据湖当前不包含分钟线、期货或期权；bundle 的 `instruments.pkl` 也不覆盖 StockDB 的全部 ETF 等代码。
 
 # AlphaPurify 因子诊断
 

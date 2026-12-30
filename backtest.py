@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     # 每次回测成功后自动刷新当日建议面板；失败仅告警，不影响回测结果
     if rc == 0:
         try:
-            from push import refresh_panel
+            from backtest_html import refresh_panel
 
             path = refresh_panel()
             print(f"\n已自动刷新当日建议面板：{path}")

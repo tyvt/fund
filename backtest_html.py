@@ -345,7 +345,7 @@ def render_daily_advice_block(sections=None, generated_at=None, error=None) -> s
         script = f"<script>window.__ADVICE_INLINE__={data_json};</script>"
     else:
         script = ""
-        inner = '<p class="advice-empty">当日建议待刷新（运行 push.py 更新本区块）。</p>'
+        inner = '<p class="advice-empty">当日建议待刷新（回测成功后自动更新本区块）。</p>'
     return (
         f"{DAILY_ADVICE_START}\n"
         f"{script}"
@@ -452,6 +452,31 @@ def refresh_daily_advice(path, modules=None, *, generate=None):
     before = target.read_text(encoding="utf-8") if target.exists() else ""
     _write_block(target, block, strict=False, original=before)
     return target
+
+
+def refresh_panel(modules=None):
+    """刷新买卖面板的当日建议卡片并断言有效；供回测入口共用。"""
+    from config import BACKTEST_OUTPUT_DIR, BACKTEST_TRADE_PRESENT_LABEL
+
+    path = refresh_daily_advice(
+        BACKTEST_OUTPUT_DIR / f"{BACKTEST_TRADE_PRESENT_LABEL}.html",
+        modules=modules,
+    )
+    content = path.read_text(encoding="utf-8")
+    if (
+        DAILY_ADVICE_START not in content
+        or DAILY_ADVICE_END not in content
+        or (
+            "advice-card" not in content
+            and "advice-card-host" not in content
+            and "DAILY_ADVICE_BY_CODE" not in content
+        )
+        or "生成失败" in content
+    ):
+        raise RuntimeError(
+            f"面板 {path} 未包含有效的当日建议卡片（缺标记/空卡片/生成失败）"
+        )
+    return path
 
 
 def _write_block(target: Path, block: str, *, strict: bool, original: str | None = None):

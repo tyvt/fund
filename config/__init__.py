@@ -1,4 +1,4 @@
-"""项目公共配置：默认值、环境变量与 push.env 覆盖。"""
+"""项目公共配置：默认值、环境变量与 fund.env 覆盖。"""
 
 from config.paths import *  # noqa: F403
 from config.env import *  # noqa: F403

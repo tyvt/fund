@@ -1,11 +1,11 @@
 """项目数据源地址注册表与说明。
 
-本文件汇总所有脚本用到的行情、估值、推送接口地址。
+本文件汇总所有脚本用到的行情、估值接口地址。
 业务阈值、策略参数仍在 config.py；本文件仅负责数据源元信息与 URL 模板。
 
 使用方式
 --------
-- 脚本通过 config.py 导入 URL 常量（config 默认值来自本文件，可被 push.env 覆盖）
+- 脚本通过 config.py 导入 URL 常量（config 默认值来自本文件，可被 fund.env 覆盖）
 - 查阅 DATA_SOURCES 可了解每个接口的提供方、用途与调用入口
 """
 
@@ -83,20 +83,6 @@ LEGULEGU_CYB_PE_PAGE = "https://legulegu.com/stockdata/cybPE"
 # ---------------------------------------------------------------------------
 TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q="
 """腾讯证券实时行情接口前缀。完整地址：{URL}{sh|sz}{code} 或批量逗号分隔"""
-
-
-# ---------------------------------------------------------------------------
-# Server 酱（微信推送）
-# ---------------------------------------------------------------------------
-SERVERCHAN_API_URL = "https://sctapi.ftqq.com"
-"""Server 酱消息推送 API 根路径。完整地址：{BASE}/{SendKey}.send"""
-
-# ---------------------------------------------------------------------------
-# 本地 StockDB（收盘后行情服务，非公网 HTTP）
-# ---------------------------------------------------------------------------
-STOCKDB_DEFAULT_HOST = "127.0.0.1"
-STOCKDB_DEFAULT_PORT = 7899
-"""本地 StockDB TCP 服务（SDK：D:\\repository\\stockdb\\pybao）。由 sync_stockdb_to_duckdb 写入 DuckDB。"""
 
 
 # ---------------------------------------------------------------------------
@@ -354,17 +340,6 @@ DATA_SOURCES = [
         "notes": "免费、无需 API Key；指数代码见 realtime_quote.TENCENT_SYMBOL_BY_INDEX。",
     },
     {
-        "id": "stockdb",
-        "name": "本地 StockDB 行情服务",
-        "url": f"tcp://{STOCKDB_DEFAULT_HOST}:{STOCKDB_DEFAULT_PORT}",
-        "provider": "本地 StockDB（pybao SDK）",
-        "frequency": "日频（收盘后同步）",
-        "fields": "A 股日 K、交易日历、股票列表、市值/成交额",
-        "used_by": ["sync_stockdb_to_duckdb.sync_all"],
-        "env_override": "STOCKDB_HOST / STOCKDB_PORT / STOCKDB_SDK_PATH",
-        "notes": "非公网 HTTP；需本机运行 StockDB 服务。同步脚本：python sync_stockdb_to_duckdb.py。",
-    },
-    {
         "id": "baostock_kline",
         "name": "Baostock 日 K 线",
         "url": "baostock: bs.query_history_k_data_plus()",
@@ -372,7 +347,7 @@ DATA_SOURCES = [
         "frequency": "日频",
         "fields": "开高低收、成交量",
         "used_by": [],
-        "notes": "bs.query_history_k_data_plus(...)；业务回测 K 线优先 DuckDB/StockDB；原交叉验证脚本已清理。",
+        "notes": "bs.query_history_k_data_plus(...)；业务回测 K 线来自 DuckDB 指数时序；原交叉验证脚本已清理。",
     },
     {
         "id": "akshare_etf_sina",
@@ -395,17 +370,6 @@ DATA_SOURCES = [
         "used_by": ["us_index_data.fetch_us10y_history（FRED 失败时回退）"],
         "akshare": "ak.bond_zh_us_rate()",
         "notes": "字段单位为 %；FRED DGS10 不可用时启用。",
-    },
-    {
-        "id": "serverchan",
-        "name": "Server 酱微信推送",
-        "url": f"{SERVERCHAN_API_URL}/{{SendKey}}.send",
-        "provider": "方糖 Server 酱",
-        "frequency": "按需",
-        "fields": "推送标题与正文",
-        "used_by": ["notify.send_wechat"],
-        "env_override": "SERVERCHAN_API_URL",
-        "notes": "非行情数据；注册 https://sct.ftqq.com 获取 SendKey。",
     },
 ]
 
