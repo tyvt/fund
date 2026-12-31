@@ -187,6 +187,16 @@ python sync_data_cache.py --force
 
 注册 Windows 定时任务：右键「以管理员身份运行」`setup_sync_task.bat`，将在每天 09:30（上海时区）自动执行 `run_sync_market_duckdb.bat`，日志写入 `logs/sync_market_duckdb.log`。
 
+### GitHub Actions 每日自动更新并发布 Pages
+
+[daily-update-pages.yml](.github/workflows/daily-update-pages.yml) 每个自然日在北京时间 06:00（cron `0 22 * * *`，UTC）以及手动 `workflow_dispatch` 时运行：在全新 Ubuntu runner 上 `python sync_market_duckdb.py` 同步行情、`python backtest.py --mode trade` 重生成回测页，再把 `output/backtest/trade_inception_present.html` 与同名 `_advice.json` 组装为 `_site/index.html`、`_site/index_advice.json` 并用官方 `actions/upload-pages-artifact` / `actions/deploy-pages` 发布。
+
+- 启用：仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**（不是在分支里放 HTML）。
+- 首次/手动验证：**Actions → Daily update and deploy GitHub Pages → Run workflow**。
+- 产物地址：`https://tyvt.github.io/fund/`（仓库公开时；私有仓库需 GitHub Pro/Team 等支持 Pages 的套餐）。
+- 同步或回测失败会让 workflow 失败且不部署，线上保留上一次已发布的版本；页面数据为公开可读。
+- Fork 他人仓库时 Actions 默认关闭（或定时任务可能不触发）；不打算维护请在其 Settings 里禁用 Actions，或改为私有仓库。
+
 ### 横截面因子宽表
 
 宽表层只读 `data/parquet/factors/` 下的因子集市，将六个长表因子合并为按交易日分区的 Parquet：

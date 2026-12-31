@@ -1,0 +1,113 @@
+name: Daily update and deploy GitHub Pages
+
+on:
+  schedule:
+    # UTC 22:00 = 北京时间 06:00（次日）
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          set -o pipefail
+          python -m pip install --upgrade pip
+          python -m pip install \
+            "pandas==2.3.3" \
+            "numpy==2.2.6" \
+            "akshare==1.18.74" \
+            "requests==2.34.2" \
+            "beautifulsoup4==4.14.3" \
+            "curl_cffi==0.15.0" \
+            "lxml==6.1.3" \
+            "duckdb==1.5.5" \
+            "pyarrow==25.0.1"
+
+      - name: Sync market data
+        shell: bash
+        run: |
+          set -o pipefail
+          python sync_market_duckdb.py 2>&1 | tee sync.log
+          {
+            echo "### 数据同步（sync_market_duckdb.py）"
+            echo '```'
+            tail -n 40 sync.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run trade backtest and generate HTML
+        shell: bash
+        run: |
+          set -o pipefail
+          python backtest.py --mode trade 2>&1 | tee backtest.log
+          {
+            echo "### 回测与 HTML 生成（backtest.py --mode trade）"
+            echo '```'
+            tail -n 40 backtest.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assemble GitHub Pages site
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          out = Path("output/backtest")
+          html = out / "trade_inception_present.html"
+          advice = out / "trade_inception_present_advice.json"
+          if not html.is_file():
+              raise SystemExit(f"missing HTML: {html}")
+          text = html.read_text(encoding="utf-8")
+          if "</html>" not in text.lower():
+              raise SystemExit("HTML is incomplete (no </html>)")
+          if not advice.is_file():
+              raise SystemExit(f"missing advice sidecar: {advice}")
+          payload = json.loads(advice.read_text(encoding="utf-8"))
+          if not payload.get("byCode"):
+              raise SystemExit("advice sidecar has empty byCode")
+
+          site = Path("_site")
+          if site.exists():
+              shutil.rmtree(site)
+          site.mkdir()
+          shutil.copyfile(html, site / "index.html")
+          shutil.copyfile(advice, site / "index_advice.json")
+          print("assembled", site / "index.html", (site / "index.html").stat().st_size, "bytes")
+          print("assembled", site / "index_advice.json", (site / "index_advice.json").stat().st_size, "bytes")
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
