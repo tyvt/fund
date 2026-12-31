@@ -41,7 +41,7 @@ def test_csi_breadth_000852_registered_with_pb_gate_off():
     assert cfg852["buy_pe_percentile_max"] == 0.0
     assert cfg852["buy_pb_percentile_max"] == 0.0
     assert cfg852["buy_pe_abs_max"] == 0.0
-    assert cfg852["buy_pb_abs_max"] == 2.0
+    assert cfg852["buy_pb_abs_max"] == 1.9
     assert cfg852["buy_volume_ratio_max"] == 0.0
 
 
@@ -68,6 +68,25 @@ def test_abs_valuation_and_volume_ratio_gates_scalar_vector_consistent():
         names = {c["name"] for c in ev["criteria"]}
         assert not {"绝对PE(日频)", "成交额缩量比"} & names
         assert "绝对PB(周频)" in names
+
+
+def test_000852_pb_abs_boundary_1_9():
+    """000852 绝对PB(周频) 1.9 边界：1.9 放行、1.91 拒绝，标量与向量一致。"""
+    import pandas as pd
+
+    panel = pd.DataFrame(
+        {
+            "pe": [30.0, 30.0],
+            "pb": [1.9, 1.91],
+            "volume_ratio": [1.0, 1.0],
+            "spread_percentile": [60.0, 60.0],
+            "year_range_position": [0.20, 0.20],
+        }
+    )
+    assert [bool(x) for x in vectorized_cn_broad_buy_mask(panel, "000852")] == [True, False]
+    for pb, want in ((1.9, True), (1.91, False)):
+        snap = {**panel.iloc[0].to_dict(), "pb": pb, "code": "000852"}
+        assert evaluate_cn_broad_buy(snap)["is_buy"] is want
 
 
 def test_399330_pe_max_override_only_this_index():
@@ -432,7 +451,7 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
 
     row = {
         "pe": 24.5,
-        "pb": 1.91,
+        "pb": 1.89,
         "volume_ratio": 0.80,
         "spread_percentile": 97.6,
         "pe_percentile": 10.0,
@@ -444,7 +463,7 @@ def test_daily_criteria_snapshot_and_live_snapshot_include_hard_gate_fields():
         "ma_trend": 1100.0,
     }
     snap = _daily_criteria_snapshot(row, "000852", "cn_broad")
-    assert snap["pb"] == 1.91
+    assert snap["pb"] == 1.89
     assert snap["volume_ratio"] == 0.80
     ev = evaluate_cn_broad_buy(snap, buy_only=True)
     assert ev["is_buy"] is True

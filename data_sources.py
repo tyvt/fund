@@ -299,7 +299,7 @@ DATA_SOURCES = [
         "fields": "000852 市净率 PB",
         "used_by": [
             "danjuan_data.fetch_cn_broad_pb_history",
-            "cn_broad_data.build_cn_broad_valuation_history（pb、buy_pb_abs_max=2.0）",
+            "cn_broad_data.build_cn_broad_valuation_history（pb、buy_pb_abs_max=1.9）",
         ],
         "notes": "公开无需 Key；替代原乐咕月频 PB，按交易日前向对齐（merge_asof backward，14天容忍，无前视）。",
     },

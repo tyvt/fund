@@ -213,7 +213,7 @@ _CN_BROAD_PER_INDEX_DEFAULTS = {
 
 # 中证1000 等宽基：消融校准起点（scripts/ablation_csi_breadth.py），达标后写回注释证据
 _CSI_CALIBRATION_DEFAULTS = {
-    # 中证1000：绝对PE≤25 + 绝对PB≤2.0 + 成交额缩量比≤1.4 + 评分门2 + 移动止盈浮盈60%/回撤3%/持有15日
+    # 中证1000：绝对PB≤1.9 + 评分门2 + 移动止盈浮盈60%/回撤3%/持有15日
     # 2026-12-26 按用户要求收紧绝对 PE 硬门 40→25（仅本指数，其余门槛不变）。
     # 2026-12-26 按用户要求放宽成交额缩量比硬门 1.0→1.4（仅本指数，其余门槛不变）。
     # 以下校准数字为移除前旧口径（2015起，涨跌缩放金额，截至 2026-12-25）：272 买 / 2 卖 / 收益 +53.33% /
@@ -223,7 +223,8 @@ _CSI_CALIBRATION_DEFAULTS = {
         buy_pb_percentile_max=0.0,
         # 2026-12-29 按用户要求关闭绝对 PE 硬门（原 40→25→关闭，仅本指数）。
         buy_pe_abs_max=0.0,
-        buy_pb_abs_max=2.0,
+        # 2026-12-31 按用户要求收紧绝对PB(周频)硬门 2.0→1.9（仅本指数）。
+        buy_pb_abs_max=1.9,
         buy_volume_ratio_max=0.0,
         buy_near_year_low_drawdown_waive_pct=0.0,
         buy_max_above_low_pct=None,
