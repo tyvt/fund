@@ -108,7 +108,7 @@ def test_threshold_fragment_strips_live_reading():
 
 
 def test_inline_payload_has_no_chain_low_exempt():
-    """买入链内低点涨幅豁免已全指数移除；上次连续买入最高点豁免保留。"""
+    """买入链内低点涨幅与上次连续买入最高点豁免均已全指数移除。"""
     from export_advice_sqlite import build_inline_payload
     from export_advice_sqlite import _recompute_meta
 
@@ -118,7 +118,7 @@ def test_inline_payload_has_no_chain_low_exempt():
     for card in payload["basis"].values():
         panel = card.get("panelIndicators") or []
         assert all(p.get("id") != "chain_low_exempt" for p in panel)
-        assert any(p.get("id") == "chain_high_exempt" for p in panel)
+        assert all(p.get("id") != "chain_high_exempt" for p in panel)
     old_meta = _recompute_meta(
         {"snapshot": {"close": 1000.0, "lookback_low_price": 900.0}},
         {"name": "买入链内低点涨幅"},

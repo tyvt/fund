@@ -3,7 +3,7 @@
 import math
 
 import config
-from price_position import chain_high_exempt_active, format_index_price
+from price_position import format_index_price
 from signal_format import (
     SIGNAL_BUY,
     SIGNAL_HOLD,
@@ -58,8 +58,6 @@ def evaluate_signal(key: str, snapshot):
     valid = _pct_below_high_valid(below_high)
     pct = float(below_high) if valid else None
     is_buy = valid and pct >= threshold
-    if chain_high_exempt_active(snapshot):
-        is_buy = True
     close = snapshot.get("close")
     high = snapshot.get("lookback_high_price")
     recover_price = high * (1 - threshold) if high is not None else None

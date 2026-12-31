@@ -27,7 +27,6 @@ from price_position import (
     make_price_position_criterion,
     ma200_point_ok,
     price_position_ok,
-    chain_high_exempt_active,
 )
 from sell_trailing import (
     rebuy_allowed_after_take_profit,
@@ -157,17 +156,13 @@ def evaluate_cyb_signal(snapshot):
     gates_before_ma200 = price_position_ok(
         snapshot.get("pct_above_low"), max_above_low
     ) and weekly_ok
-    chain_high_free = chain_high_exempt_active(snapshot)
     point_enabled = BUY_MA200_POINT_ENABLED
     has_ma_trend = "ma_trend" in snapshot
     if point_enabled and has_ma_trend:
         point_gate = ma200_point_ok(snapshot.get("close"), snapshot.get("ma_trend"))
     else:
         point_gate = True
-    is_buy = bool(
-        chain_high_free
-        or (gates_before_ma200 and point_gate)
-    )
+    is_buy = bool(gates_before_ma200 and point_gate)
     if point_enabled and has_ma_trend:
         criteria.append(
             make_ma200_point_criterion(
@@ -186,9 +181,6 @@ def evaluate_cyb_signal(snapshot):
         gate_enabled=SELL_REBUY_GATE_ENABLED,
     ):
         is_buy = False
-    if chain_high_free:
-        is_buy = True
-
     is_sell, sell_reasons = cyb_valuation_sell_decision(snapshot)
     if is_sell:
         is_buy = False

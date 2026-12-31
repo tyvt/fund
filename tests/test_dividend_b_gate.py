@@ -76,9 +76,9 @@ def test_b_gate_nan_and_none_boundaries(code):
     assert is_buy_signal(code, pct_below_high=None, pb_percentile=s["pb"]) is False
 
 
-def test_chain_high_exempt_and_non_dividend():
-    """连续买入高点豁免直接放行；非 B 白名单指数一律不买。"""
-    assert is_buy_signal("H30269", pct_below_high=None, chain_high_exempt=True) is True
+def test_non_dividend_and_nan_no_buy():
+    """价格回撤 NaN/None 停投；非 B 白名单指数一律不买。"""
+    assert is_buy_signal("H30269", pct_below_high=None) is False
     assert is_buy_signal("000688", pct_below_high=0.30, pb_percentile=1.0) is False
     assert is_buy_signal_row({"pct_below_high": 0.30, "pb_percentile": 1.0}, "000688") is False
 
@@ -292,4 +292,3 @@ def test_h30269_env_price_floor_override_valid_and_invalid(monkeypatch):
     for raw in ("abc", "0", "-0.1", "1.5", "nan", "inf", ""):
         monkeypatch.setenv(name, raw)
         assert _env_ratio_or((name,), 0.10) == 0.10
-

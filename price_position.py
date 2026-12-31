@@ -90,7 +90,6 @@ def attach_pct_above_low(panel, lookback_days=60, close_col="close"):
 
 
 SINCE_BUY_LOW_PCT_FIELD = "pct_above_low_since_buy"
-LAST_BUY_CHAIN_HIGH_FIELD = "last_buy_chain_high"
 
 
 def _positive_float(value):
@@ -199,74 +198,6 @@ def attach_since_buy_low_column(
     return out
 
 
-def attach_last_buy_chain_high_column(
-    panel,
-    buy_fn=None,
-    *,
-    close_col="close",
-    sell_fn=None,
-):
-    """给面板附加 ``last_buy_chain_high``：本轮未清仓连续买入链中买入日的最高收盘。
-
-    仅由基础买信号（不含本豁免）回放：豁免买点必然低于链内最高买点，不会抬高该值，
-    因此与最终买信号回放结果完全一致；卖出（清仓）后链重置。
-    """
-    if panel is None or panel.empty or close_col not in panel.columns:
-        return panel
-    out = panel.copy()
-    if buy_fn is None:
-        out[LAST_BUY_CHAIN_HIGH_FIELD] = None
-        return out
-    tracker = PostBuyChainHighTracker(close_col=close_col)
-    highs = []
-    for _, row in out.iterrows():
-        if sell_fn is not None:
-            try:
-                if sell_fn(row):
-                    tracker.clear_chain()
-            except Exception:  # noqa: BLE001 - 单行卖出判据异常不中断回放
-                pass
-        try:
-            if buy_fn(row):
-                tracker.on_buy(row)
-        except Exception:  # noqa: BLE001 - 单行买入判据异常不中断回放
-            pass
-        highs.append(tracker.decorate(row).get(LAST_BUY_CHAIN_HIGH_FIELD))
-    out[LAST_BUY_CHAIN_HIGH_FIELD] = highs
-    return out
-
-
-class PostBuyChainHighTracker:
-    """连续买入链：仅记录买入日收盘价的最高值；清仓后清空。"""
-
-    def __init__(self, close_col="close"):
-        self.close_col = close_col
-        self._chain_active = False
-        self._high = None
-
-    def clear_chain(self):
-        self._chain_active = False
-        self._high = None
-
-    def on_buy(self, row):
-        close = _positive_float(row.get(self.close_col) if hasattr(row, "get") else None)
-        if close is None:
-            return
-        if not self._chain_active:
-            self._chain_active = True
-            self._high = close
-        else:
-            self._high = max(self._high, close)
-
-    def decorate(self, row):
-        high = self._high if self._chain_active else None
-        if isinstance(row, dict):
-            return {**row, LAST_BUY_CHAIN_HIGH_FIELD: high}
-        out = row.copy()
-        out[LAST_BUY_CHAIN_HIGH_FIELD] = high
-        return out
-
-
 class PostBuyLowTracker:
     """买入链内：记录自链起（含买入日）的最低收盘；未在链上时读数为 NaN。"""
 
@@ -301,15 +232,6 @@ class PostBuyLowTracker:
         out = row.copy()
         out[SINCE_BUY_LOW_PCT_FIELD] = pct
         return out
-
-
-def chain_high_exempt_active(snapshot, *, index_code=None) -> bool:
-    """所有指数通用：当前收盘严格小于本轮未清仓连续买入链最高买点时豁免买入。"""
-    if not isinstance(snapshot, dict):
-        return False
-    close = _positive_float(snapshot.get("close"))
-    high = _positive_float(snapshot.get(LAST_BUY_CHAIN_HIGH_FIELD))
-    return close is not None and high is not None and close < high - 1e-9
 
 
 def attach_pct_below_high(panel, lookback_days=252, close_col="close"):
@@ -683,27 +605,6 @@ def make_price_position_criterion(
     )
 
 
-def make_chain_high_exempt_criterion(snapshot, *, index_code=None):
-    """「低于上次连续买入最高点」展示门（display_only；短路逻辑见 chain_high_exempt_active）。"""
-    if not isinstance(snapshot, dict):
-        return None
-    close = _positive_float(snapshot.get("close"))
-    high = _positive_float(snapshot.get(LAST_BUY_CHAIN_HIGH_FIELD))
-    passed = close is not None and high is not None and close < high - 1e-9
-    if high is not None:
-        detail = f"收盘 {format_index_price(close)}（需<上次连续买入最高点 {format_index_price(high)}）"
-    else:
-        detail = "—（需<上次连续买入最高点；未在买入链）"
-    return make_criterion(
-        None,
-        passed,
-        detail,
-        applicable=True,
-        display_only=True,
-        indicator_id="chain_high_exempt",
-    )
-
-
 def price_position_sell_hit(pct_above_low, min_above_low_pct):
     """距低点涨幅是否达到卖出门槛。"""
     if min_above_low_pct is None:
@@ -774,97 +675,3 @@ def format_price_bound_summary(bounds, bound_kind="上限"):
         text += "；" + "；".join(extras)
     return text
 
-
-def _live_base_buy_fn(code):
-    """按指数类型取回测基础买点判定函数（不含本次最高点豁免）。"""
-    from backtest_trade_signals import (
-        _cn_broad_signal_fns,
-        _cyb_signal_fns,
-        _us_buy_snapshot,
-    )
-    from config.indices import INDICES
-    from config.indices import CYB_INDEX
-    from backtest_buy_signals import CN_BROAD_BACKTEST_INDICES, US_INDEX_META
-
-    if any(item["code"] == code for item in INDICES):
-        from dividend_data import is_buy_signal_row
-
-        return lambda row: is_buy_signal_row(row, code)
-    if any(item["code"] == code for item in CN_BROAD_BACKTEST_INDICES):
-        return _cn_broad_signal_fns(code)[0]
-    if code == CYB_INDEX["code"]:
-        return _cyb_signal_fns()[0]
-    for key, meta in US_INDEX_META.items():
-        if meta["code"] == code:
-            return lambda row, k=key: _us_buy_snapshot(k, row)
-    return None
-
-
-def decorate_live_sections_chain_high(sections, sell_dates_by_code=None):
-    """为当日建议 section 补齐 last_buy_chain_high 与对应展示条件行。
-
-    与逐日 cond_json 共用 PostBuyChainHighTracker，确保当日建议卡与回测末日悬停一致。
-    """
-    from backtest_buy_signals import (
-        CN_BROAD_BACKTEST_INDICES,
-        US_INDEX_META,
-        get_panels,
-    )
-    from backtest_trade_signals import resolve_chart_sell_dates
-    from config.indices import CYB_INDEX, INDICES
-
-    panels = None
-    sell_dates_by_code = sell_dates_by_code or {}
-    for section in sections or []:
-        snap = section.get("snapshot")
-        if not isinstance(snap, dict):
-            continue
-        code = section.get("code") or snap.get("code")
-        panel = snap.get("panel")
-        if panel is None or getattr(panel, "empty", True):
-            if panels is None:
-                panels = get_panels()
-            if code in ("H30269",):
-                panel = panels.dividend_panel(code)
-            elif any(item["code"] == code for item in CN_BROAD_BACKTEST_INDICES):
-                panel = panels.cn_broad_panel(code)
-            elif code == CYB_INDEX["code"]:
-                panel = panels.cyb_panel()
-            elif code in {meta["code"] for meta in US_INDEX_META.values()}:
-                key = next(k for k, m in US_INDEX_META.items() if m["code"] == code)
-                panel = panels.us_index_panel(key)
-            else:
-                continue
-        buy_fn = _live_base_buy_fn(code)
-        if buy_fn is None:
-            continue
-        sell_dates = sell_dates_by_code.get(code)
-        if sell_dates is None and code not in {item["code"] for item in INDICES}:
-            try:
-                sell_dates = resolve_chart_sell_dates(
-                    code, panel, None, None, None, buy_fn
-                )
-            except Exception:  # noqa: BLE001 - 卖出日期解析失败时按未清仓回放
-                sell_dates = []
-        sell_set = {str(d)[:10] for d in (sell_dates or [])}
-        sell_fn = (
-            (lambda row, s=sell_set: str(row.get("date") or row.get("date_only") or "")[:10] in s)
-            if sell_set
-            else None
-        )
-        decorated = attach_last_buy_chain_high_column(
-            panel,
-            buy_fn=buy_fn,
-            sell_fn=sell_fn,
-        )
-        high = decorated[LAST_BUY_CHAIN_HIGH_FIELD].iloc[-1] if len(decorated) else None
-        snap[LAST_BUY_CHAIN_HIGH_FIELD] = (
-            None if high is None or pd.isna(high) else float(high)
-        )
-        criteria = list(section.get("criteria") or [])
-        if not any(
-            c.get("indicator_id") == "chain_high_exempt" or c.get("name") == "上次连续买入最高点"
-            for c in criteria
-        ):
-            criteria.append(make_chain_high_exempt_criterion(snap, index_code=code))
-            section["criteria"] = criteria

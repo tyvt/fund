@@ -1261,18 +1261,14 @@ def test_indicator_panel_hides_us_buy_ceiling_only(tmp_path):
     us_panel = [
         {"name": "趋势熔断", "role": "gate", "kind": "compare", "op": "≥",
          "threshold": 5, "unit": "%", "hint": "需≥5%"},
-        {"name": "买入上限", "role": "info", "detail": "27,477.54（收盘≤此价方可定投）",
-         "tip": "由近252日高点与熔断阈值换算"},
-        {"name": "上次连续买入最高点", "role": "toggle", "kind": "chain_high",
-         "op": "<", "unit": "点", "hint": "低于上次连续买入最高点"},
+         {"name": "买入上限", "role": "info", "detail": "27,477.54（收盘≤此价方可定投）",
+          "tip": "由近252日高点与熔断阈值换算"},
     ]
     cn_panel = [
         {"name": "近30日低点涨幅", "role": "gate", "kind": "low_pct", "op": "≤",
          "threshold": 14, "unit": "%", "hint": "需≤14%"},
-        {"name": "买入上限", "role": "info", "detail": "对照项",
-         "tip": "仅用于验证隐藏范围不越过两个美股"},
-        {"name": "上次连续买入最高点", "role": "toggle", "kind": "chain_high",
-         "op": "<", "unit": "点", "hint": "低于上次连续买入最高点"},
+         {"name": "买入上限", "role": "info", "detail": "对照项",
+          "tip": "仅用于验证隐藏范围不越过两个美股"},
     ]
     inline_basis = {
         "NDX": {"panelIndicators": us_panel},
@@ -1296,10 +1292,10 @@ def test_indicator_panel_hides_us_buy_ceiling_only(tmp_path):
         tmp_path, html, inline_basis, ["NDX", "SPX", "399006"]
     )
     for code in ("NDX", "SPX"):
-        assert [x["name"] for x in out[code]] == ["趋势熔断", "上次连续买入最高点"]
+        assert [x["name"] for x in out[code]] == ["趋势熔断"]
         assert all(x["cls"].startswith("ind-item") for x in out[code])
     assert [x["name"] for x in out["399006"]] == [
-        "近30日低点涨幅", "买入上限", "上次连续买入最高点",
+        "近30日低点涨幅", "买入上限",
     ]
 
 
@@ -1769,10 +1765,10 @@ def test_build_inline_payload_attaches_panel_indicators(monkeypatch):
     payload = eas.build_inline_payload()
     assert payload["config"] == {"demo": True}
     assert [x["name"] for x in payload["basis"]["399330"]["panelIndicators"]] == [
-        "自身PE分位(日频)", "回撤加码", "上次连续买入最高点",
+        "自身PE分位(日频)", "回撤加码",
     ]
     assert [x["role"] for x in payload["basis"]["399330"]["panelIndicators"]] == [
-        "gate", "info", "toggle",
+        "gate", "info",
     ]
     assert payload["basis"]["BROKEN"] is None
 

@@ -32,7 +32,6 @@ from price_position import (
     ma200_point_mask,
     ma200_point_ok,
     price_position_ok,
-    chain_high_exempt_active,
     year_range_ok,
 )
 from sell_trailing import pe_clear_sell_hit
@@ -592,17 +591,13 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
         and pb_abs_ok
         and vr_ok
     )
-    chain_high_free = chain_high_exempt_active(snapshot)
     point_enabled = cfg.get("buy_ma200_point_enabled", True)
     has_ma_trend = "ma_trend" in snapshot
     if point_enabled and has_ma_trend:
         point_gate = ma200_point_ok(snapshot.get("close"), snapshot.get("ma_trend"))
     else:
         point_gate = True
-    is_buy = bool(
-        chain_high_free
-        or (gates_before_ma200 and point_gate)
-    )
+    is_buy = bool(gates_before_ma200 and point_gate)
 
     if is_buy and not buy_only:
         from config import SELL_REBUY_GATE_ENABLED, SELL_REBUY_MAX_GAIN_PCT
@@ -618,9 +613,6 @@ def evaluate_cn_broad_buy(snapshot, *, buy_only=False):
             gate_enabled=SELL_REBUY_GATE_ENABLED,
         ):
             is_buy = False
-    if chain_high_free:
-        is_buy = True
-
     if buy_only:
         return {"is_buy": is_buy}
 

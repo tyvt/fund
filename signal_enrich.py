@@ -26,7 +26,6 @@ from signal_format import (
     strength_tier_label,
 )
 from signal_scoring import compute_signal_strength, detect_near_buy
-from price_position import chain_high_exempt_active
 
 
 def enrich_signal_eval(
@@ -94,12 +93,6 @@ def enrich_signal_eval(
     if is_sell:
         out["signal_short"] = SIGNAL_SELL
         out["is_buy"] = False
-        return out
-
-    if chain_high_exempt_active(snapshot):
-        out["criteria_met"] = True
-        out["signal_short"] = SIGNAL_BUY
-        out["is_buy"] = True
         return out
 
     strong = (

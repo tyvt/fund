@@ -40,7 +40,7 @@ function hoverLines(hoverRows) {
   return tipLines(hoverRows);
 }
 
-test('建议卡不再包含买入链内低点涨幅豁免，且保留上次连续买入最高点豁免', () => {
+test('建议卡不再包含买入链内低点涨幅与上次连续买入最高点豁免', () => {
   const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
   if (!fs.existsSync(htmlPath)) return;
   const html = fs.readFileSync(htmlPath, 'utf8');
@@ -49,7 +49,7 @@ test('建议卡不再包含买入链内低点涨幅豁免，且保留上次连�
   for (const [code, basis] of Object.entries(inline.basis)) {
     const panel = basis.panelIndicators || [];
     assert.ok(!panel.some((p) => p.id === 'chain_low_exempt' || (p.recompute || {}).kind === 'chain_exempt'), code);
-    assert.ok(panel.some((p) => p.id === 'chain_high_exempt'), code);
+    assert.ok(!panel.some((p) => p.id === 'chain_high_exempt' || (p.recompute || {}).kind === 'chain_high'), code);
   }
   const engine = loadEngine(inline);
   const card = engine.computeCard('399006', { price: inline.basis['399006'].baseClose, pct: 0 }, {});
@@ -72,7 +72,7 @@ test('旧 chain_exempt 重算退化为静态读数，不再按实时价重算豁
   assert.equal(card.conditions[0].detail, '5%（需≤10%）');
 });
 
-test('链高豁免通过时顶栏为买入（不受 PB/MA200 未过影响）', () => {
+test('旧链高豁免字段不再放行硬门未过的买入', () => {
   const basis = {
     code: '399006',
     baseClose: 2199,
@@ -100,7 +100,7 @@ test('链高豁免通过时顶栏为买入（不受 PB/MA200 未过影响）', (
   };
   const engine = loadEngine({ basis: { '399006': basis }, config: { BUY_AMOUNT_DEFAULT: 50 } });
   const card = engine.computeCard('399006', { price: 2199, pct: 0 }, {});
-  assert.equal(card.signal, '买入');
+  assert.equal(card.signal, '观望');
 });
 
 test('趋势熔断小数精度与 Python signal_format.pct_text 一致（含 half 边界）', () => {
@@ -144,14 +144,17 @@ test('7 指数基准收盘下卡片与悬停弹窗逐行严格一致', () => {
 });
 
 test('近30日低点涨幅保留收盘前缀并随实时价更新', () => {
-  const htmlPath = path.join(__dirname, '..', 'output', 'backtest', 'trade_inception_present.html');
-  if (!fs.existsSync(htmlPath)) return;
-  const html = fs.readFileSync(htmlPath, 'utf8');
-  const inline = JSON.parse(html.match(/window\.__ADVICE_INLINE__=(\{.*?\});<\/script>/s)[1]);
-  const engine = loadEngine(inline);
-  const base = inline.basis['399006'];
-  const card = engine.computeCard('399006', { price: base.baseClose, pct: 0 }, {});
-  assert.equal(card.conditions[0].detail, base.conditions[0].detail);
+  const condition = {
+    name: '近30日低点涨幅', passed: true,
+    detail: '收盘 2,195.34（近30日低 1,900.00，买入需≤2,100.00，较该低点涨幅≤10.5%）',
+    recompute: { kind: 'low', low: 1900, lookback: 30, threshold: 10.5 },
+  };
+  const engine = loadEngine({
+    basis: { '399006': { code: '399006', baseClose: 2195.336, conditions: [condition], buyConditions: [], panelIndicators: [] } },
+    config: { BUY_AMOUNT_DEFAULT: 50 },
+  });
+  const card = engine.computeCard('399006', { price: 2195.336, pct: 0 }, {});
+  assert.equal(card.conditions[0].detail, condition.detail);
   const moved = engine.computeCard('399006', { price: 2200.123, pct: 0 }, {});
   assert.ok(moved.conditions[0].detail.startsWith('收盘 2,200.12（近30日低 '));
 });

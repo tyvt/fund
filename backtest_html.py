@@ -716,20 +716,6 @@ def _panel_indicators_from_basis(basis: dict | None) -> list[dict]:
                 "tip": tip or spec.tip or "",
             })
             continue
-        if iid == "chain_high_exempt":
-            out.append({
-                "id": iid,
-                "name": show_name,
-                "role": "toggle",
-                "kind": "chain_high",
-                "op": "<",
-                "threshold": None,
-                "unit": "点",
-                "hint": "低于上次连续买入最高点",
-                "detail": detail,
-                "tip": tip or spec.tip or "",
-            })
-            continue
         if iid == "ma200_point":
             out.append({
                 "id": iid,
@@ -1126,7 +1112,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
             "ma200": [],
             "cond_by_date": {},
             "buy_meta_by_date": {},
-            "chain_high_by_date": {},
         }
 
     import json
@@ -1134,7 +1119,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     has_amount = "buy_amount" in table.columns
     has_cond = "cond_json" in table.columns
     has_valuation = "valuation_close" in table.columns
-    has_chain_high = "last_buy_chain_high" in table.columns
     dates = []
     closes = []
     buys = []
@@ -1143,7 +1127,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
     valuation_closes = []
     cond_by_date = {}
     buy_meta_by_date = {}
-    chain_high_by_date = {}
     for _, row in table.iterrows():
         d = str(row["date"])
         dates.append(d)
@@ -1171,10 +1154,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
                     pass
         close_val = row.get("close")
         closes.append(float(close_val) if pd.notna(close_val) else None)
-        if has_chain_high:
-            ch = row.get("last_buy_chain_high")
-            if ch is not None and pd.notna(ch):
-                chain_high_by_date[d] = float(ch)
         if has_valuation:
             val = row.get("valuation_close")
             valuation_closes.append(float(val) if pd.notna(val) else None)
@@ -1202,7 +1181,6 @@ def _table_to_series(table: pd.DataFrame) -> dict:
         "ma200": ma200,
         "cond_by_date": cond_by_date,
         "buy_meta_by_date": buy_meta_by_date,
-        "chain_high_by_date": chain_high_by_date,
     }
 
 

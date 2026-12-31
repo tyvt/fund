@@ -344,6 +344,7 @@ def _cyb_signals(row):
             "pct_below_high": row_field(row, "pct_below_high"),
             "year_range_position": row_field(row, "year_range_position"),
             "below_ma": row_field(row, "below_ma"),
+            "ma_trend": row_field(row, "ma_trend"),
             "close": row_field(row, "close"),
             "recent_signal_buy_avg": row_field(row, "recent_signal_buy_avg"),
             "peak_since_last_buy": row_field(row, "peak_since_last_buy"),
@@ -993,82 +994,7 @@ def collect_trade_chart_tables(
         sell_replay_state_fn=None,
     ):
         from backtest_buy_signals import BacktestRange, _chart_simulate_amount
-        from price_position import LAST_BUY_CHAIN_HIGH_FIELD, chain_high_exempt_active
-        from sell_trailing import row_field
-
-        # 用「基础买信号 + 真实卖出日」回放本轮未清仓连续买入链的最高买点；
-        # 豁免买点必然低于该最高点，不会抬高它，故与最终买信号回放一致。
-        base_buy_fn = buy_fn
         sell_dates = sell_dates_fn() if sell_dates_fn else []
-        sell_set = {str(d)[:10] for d in sell_dates}
-        date_strs = (
-            pd.to_datetime(panel[date_col]).dt.strftime("%Y-%m-%d").tolist()
-            if date_col in panel.columns and not panel.empty
-            else []
-        )
-        chain_high_by_date = {}
-        chain_active = False
-        chain_high = None
-        for ds, (_, row) in zip(date_strs, panel.iterrows()):
-            if ds in sell_set:
-                chain_active = False
-                chain_high = None
-            try:
-                base_is_buy = bool(base_buy_fn(row))
-            except Exception:  # noqa: BLE001 - 单行判据异常按非买处理
-                base_is_buy = False
-            if base_is_buy:
-                c = row_field(row, price_col) or row_field(row, "close")
-                if isinstance(c, (int, float)) and c > 0:
-                    if not chain_active:
-                        chain_active = True
-                        chain_high = float(c)
-                    else:
-                        chain_high = max(chain_high, float(c))
-            chain_high_by_date[ds] = chain_high if chain_active else None
-        panel_aug = panel.copy()
-        panel_aug[LAST_BUY_CHAIN_HIGH_FIELD] = [
-            chain_high_by_date.get(ds) for ds in date_strs
-        ] if len(date_strs) == len(panel_aug) else None
-
-        def _buy_with_chain_high(
-            r,
-            bf=base_buy_fn,
-            highs=chain_high_by_date,
-            dcol=date_col,
-            ck=cond_kind,
-            ic=code,
-        ):
-            from sell_trailing import row_field
-
-            d = r[dcol] if hasattr(r, "__getitem__") else None
-            ds = str(d)[:10] if d is not None else ""
-            extra = {
-                "close": row_field(r, "close"),
-                LAST_BUY_CHAIN_HIGH_FIELD: highs.get(ds),
-                "ma_trend": row_field(r, "ma_trend"),
-            }
-            try:
-                if ck == "cn_broad":
-                    from backtest_buy_signals import cn_broad_row_snapshot
-
-                    snap = cn_broad_row_snapshot(r, ic)
-                    snap.update(extra)
-                    return bool(evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"])
-                if ck == "cyb":
-                    from backtest_buy_signals import _cyb_row_snapshot
-
-                    snap = dict(_cyb_row_snapshot(r))
-                    snap.update(extra)
-                    return bool(evaluate_cyb_signal(snap)["is_buy"])
-                if chain_high_exempt_active(extra):
-                    return True
-                return bool(bf(r))
-            except Exception:  # noqa: BLE001
-                return False
-
-        panel = panel_aug
-        buy_fn = _buy_with_chain_high
         if amounts is not None:
             date_range = BacktestRange(
                 start=start_date,

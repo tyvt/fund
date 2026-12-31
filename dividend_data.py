@@ -24,7 +24,6 @@ from price_position import (
     attach_pct_above_low,
     attach_pct_below_high,
     attach_year_range_position,
-    chain_high_exempt_active,
     row_price_position_fields,
 )
 from signal_format import panel_history_meta
@@ -124,7 +123,6 @@ def is_buy_signal(
     index_code,
     pct_below_high=None,
     pb_percentile=None,
-    chain_high_exempt=False,
 ):
     """买入条件须全部满足：PB分位(日频) ≤ 上限，且近252日回撤 ≥ 下限。
 
@@ -132,8 +130,6 @@ def is_buy_signal(
     pct_below_high<回撤下限（默认 10%；可用 env 覆盖）停投；
     PB 分位 NaN 不触发，价格回撤 NaN 停投（与消融回测口径一致）。
     """
-    if chain_high_exempt:
-        return True
     gate = describe_dividend_b_gate(index_code)
     if gate["mode"] != "B":
         return False
@@ -158,12 +154,6 @@ def is_buy_signal_row(row, index_code):
         index_code,
         pct_below_high=row_field(row, "pct_below_high"),
         pb_percentile=row_field(row, "pb_percentile"),
-        chain_high_exempt=chain_high_exempt_active(
-            {
-                "close": row_field(row, "close"),
-                "last_buy_chain_high": row_field(row, "last_buy_chain_high"),
-            }
-        ),
     )
 
 

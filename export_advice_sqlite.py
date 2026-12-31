@@ -148,19 +148,7 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
     name = condition.get("name") or ""
     sn = section.get("snapshot") or {}
     cfg_meta = None
-    try:
-        from indicator_registry import display_name as _display_name
-    except ImportError:
-        _display_name = lambda key: ""  # noqa: E731 - 依赖缺失时仅按 indicator_id 匹配
-    if condition.get("indicator_id") == "chain_high_exempt" or (
-        name and name == _display_name("chain_high_exempt")
-    ):
-        cfg_meta = {
-            "kind": "chain_high",
-            "threshold": None,
-            "high": _num(sn.get("last_buy_chain_high")),
-        }
-    if cfg_meta is None and (name.endswith("低点涨幅") or name.endswith("日低点")):
+    if name.endswith("低点涨幅") or name.endswith("日低点"):
         # 条件名「近N日低点涨幅」/ 旧「近N日低点」；快照字段可能缺失不得乱兜底。
         m = re.match(r"近(\d+)日低点(?:涨幅)?$", name)
         name_lb = int(m.group(1)) if m else None
@@ -236,44 +224,6 @@ def _recompute_meta(section: dict, condition: dict) -> dict | None:
     elif cfg_meta is None and (name.endswith("高点回撤") or name in ("近252日高点", "近1年高点回撤")):
         cfg_meta = {"kind": "trend_aux"}
     return cfg_meta
-
-
-def _ensure_chain_high_on_card(card: dict) -> None:
-    """所有指数在 panelIndicators 中保证有「上次连续买入最高点」开关（含未持仓占位）。"""
-    if not isinstance(card, dict):
-        return
-    from indicator_registry import display_name, tip_for
-
-    name = display_name("chain_high_exempt")
-    panel = card.get("panelIndicators")
-    if not isinstance(panel, list):
-        panel = []
-        card["panelIndicators"] = panel
-    if any(
-        isinstance(p, dict)
-        and (p.get("id") == "chain_high_exempt" or p.get("name") == name)
-        for p in panel
-    ):
-        return
-    detail = "—（需<上次连续买入最高点；未在买入链）"
-    for cond in (card.get("conditions") or []) + (card.get("buyConditions") or []):
-        if not isinstance(cond, dict):
-            continue
-        if cond.get("name") == name or cond.get("indicator_id") == "chain_high_exempt":
-            detail = str(cond.get("detail") or detail)
-            break
-    panel.append({
-        "id": "chain_high_exempt",
-        "name": name,
-        "role": "toggle",
-        "kind": "chain_high",
-        "op": "<",
-        "threshold": None,
-        "unit": "点",
-        "hint": "低于上次连续买入最高点",
-        "detail": detail,
-        "tip": tip_for("chain_high_exempt") or "",
-    })
 
 
 def _decision_payload(section: dict) -> dict | None:
@@ -381,7 +331,6 @@ def build_inline_payload(sections=None) -> dict:
         if not isinstance(card, dict):
             continue
         card["panelIndicators"] = _panel_indicators_from_basis(card)
-        _ensure_chain_high_on_card(card)
         scfg = _resolve_sell_signal_cfg(str(code), cfg)
         if not card.get("sellConditions") and sections:
             for sec in sections:

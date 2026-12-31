@@ -192,17 +192,6 @@ _reg(
 )
 _reg(
     _Spec(
-        "chain_high_exempt",
-        "上次连续买入最高点",
-        "core",
-        (),
-        ("last_buy_chain_high",),
-        tip="所有指数通用：当前收盘低于本轮未清仓连续买入链中买入日的最高收盘时，豁免其它买门直接买入；"
-        "卖出清仓后链重置。",
-    )
-)
-_reg(
-    _Spec(
         "yr_range",
         "近{n}年价格区间",
         "core",

@@ -377,43 +377,32 @@ test('MA200点位开关：收盘高于当日MA200时不买，关闭开关则移�
   assert.deepEqual(off.added.map((p) => p[0]), ['2024-06-01']);
 });
 
-test('链高豁免优先于MA200点位门：收盘高于MA200时豁免日仍买，非豁免日禁买', () => {
+test('MA200点位门拦截收盘高于MA200的买点，停用后放行', () => {
   const maRow = metricRow('MA200点位', false, '收盘 110（MA200 100，需≤100点）', {
     k: 'compare', v: 110, t: 100, o: '≤', u: '点', c: 110,
   });
   maRow.indicator_id = 'ma200_point';
   maRow.hard_gate = true;
   const peRow = metricRow('PE分位(日频)', true, '20%（需≤80%）', { k: 'compare', v: 20, t: 80, o: '≤', u: '%' });
-  const chainRow = metricRow('上次连续买入最高点', true, '收盘 110（需<上次连续买入最高点 120）', {
-    k: 'chain_high', v: 110, t: 120,
-  });
-  const mk = (high, buy) => ({
+  const mk = (buy) => ({
     dates: ['2024-06-01'],
     closes: [110],
     ma200: [100],
     buys: [buy],
     sells: [false],
     indicators: [{ name: 'MA200点位', role: 'toggle', kind: 'ma200_point', hint: '收盘≤当日MA200', op: '≤', unit: '点' }],
-    cond_by_date: { '2024-06-01': [peRow, maRow, chainRow] },
+    cond_by_date: { '2024-06-01': [peRow, maRow] },
     buy_meta_by_date: { '2024-06-01': { is_buy: buy, close: 110 } },
-    chain_high_by_date: { '2024-06-01': high },
   });
-  // 链高 120 > 收盘 110：豁免成立，MA200 点位门不得拦截基线买点
-  const exempt = mk(120, true);
-  assert.equal(E.baselineMismatch(exempt), 0);
-  assert.deepEqual(E.recomputeBuys(exempt, {}).buys, [true]);
-  // 链高 100 < 收盘 110：非豁免日仍受 MA200 点位门约束
-  const blocked = mk(100, false);
+  const blocked = mk(false);
   assert.equal(E.baselineMismatch(blocked), 0);
+  assert.equal(E.baselineMismatch(mk(true)), 1);
   assert.deepEqual(E.recomputeBuys(blocked, { 'MA200点位': { enabled: false } }).buys, [true]);
 });
 
-test('阈值覆盖移除建仓买入后，动态重放的链高豁免同步失效', () => {
+test('阈值覆盖移除建仓买入后，后续 PE 不达标日不买入', () => {
   const peRow = (v, passed) => metricRow('绝对PE(日频)', passed, v + '倍（需≤25倍）', {
     k: 'compare', v, t: 25, o: '≤', u: '倍',
-  });
-  const chainRow = metricRow('上次连续买入最高点', true, '收盘 90（需<上次连续买入最高点 100）', {
-    k: 'chain_high', v: 90, t: 100,
   });
   const dates = ['2024-06-01', '2024-06-02', '2024-06-03'];
   const s = {
@@ -422,23 +411,19 @@ test('阈值覆盖移除建仓买入后，动态重放的链高豁免同步失�
     buys: [true, true, true],
     sells: [false, false, false],
     cond_by_date: {
-      '2024-06-01': [peRow(20, true), chainRow],
-      '2024-06-02': [peRow(30, false), chainRow],
-      '2024-06-03': [peRow(30, false), chainRow],
+      '2024-06-01': [peRow(20, true)],
+      '2024-06-02': [peRow(30, false)],
+      '2024-06-03': [peRow(30, false)],
     },
     buy_meta_by_date: {
       '2024-06-01': { is_buy: true, close: 100 },
       '2024-06-02': { is_buy: true, close: 90 },
       '2024-06-03': { is_buy: true, close: 88 },
     },
-    chain_high_by_date: {
-      '2024-06-01': 100, '2024-06-02': 100, '2024-06-03': 100,
-    },
   };
   const strict = { '绝对PE(日频)': { enabled: true, threshold: 19 } };
   assert.equal(E.baselineMismatch(s), 0);
   assert.deepEqual(E.recomputeBuys(s, strict).buys, [false, false, false]);
-  // 区间筛选也必须从全序列首日重放买入链，不能继承基线静态链高
   assert.deepEqual(E.recomputeBuys(s, strict, '2024-06-02').buys, [false, false]);
   assert.deepEqual(E.recomputeBuys(s, {}, '2024-06-02').buys, [true, true]);
 });

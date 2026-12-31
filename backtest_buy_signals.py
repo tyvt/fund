@@ -535,7 +535,6 @@ def _count_buy_days(
 
 def cn_broad_row_snapshot(row, index_code):
     """宽基 panel 行 → evaluate_cn_broad_buy snapshot（图表/回测共用）。"""
-    from price_position import LAST_BUY_CHAIN_HIGH_FIELD
     from sell_trailing import row_field
 
     return {
@@ -554,7 +553,6 @@ def cn_broad_row_snapshot(row, index_code):
         "year_range_position": row_field(row, "year_range_position"),
         "ma_trend": row_field(row, "ma_trend"),
         "close": row_field(row, "close"),
-        LAST_BUY_CHAIN_HIGH_FIELD: row_field(row, LAST_BUY_CHAIN_HIGH_FIELD),
     }
 
 
@@ -611,7 +609,6 @@ def _daily_criteria_snapshot(row, code, kind):
         "weekly_pb_pct": _f("weekly_pb_pct"),
         "pct_above_low": _f("pct_above_low"),
         "pct_above_low_since_buy": _f("pct_above_low_since_buy"),
-        "last_buy_chain_high": _f("last_buy_chain_high"),
         "pct_below_high": _f("pct_below_high"),
         "year_range_position": _f("year_range_position"),
         "ma_trend": _f("ma_trend") if "ma_trend" in row else None,
@@ -733,13 +730,8 @@ def _gate_row_python(row):
     skip = {
         "回撤加码", "转弱判定规则", "路径A·20日收益", "路径B·收盘vs MA20",
         "路径B·60日回撤", "趋势转弱", "PE高位连续确认", "买入上限",
-        "上次连续买入最高点",
     }
     if not isinstance(row, dict) or row.get("aux"):
-        return False
-    if row.get("indicator_id") == "chain_high_exempt" or (
-        isinstance(row.get("metric"), dict) and row["metric"].get("k") == "chain_high"
-    ):
         return False
     name = str(row.get("name") or "")
     detail = str(row.get("detail") or "")
@@ -790,8 +782,6 @@ def _evaluate_day_buy_python(rows, buy_meta=None, *, close=None, ma_trend=None):
     from price_position import ma200_point_ok
 
     ma_eff = _ma_trend_for_baseline(rows, ma_trend)
-    if buy_meta is not None and buy_meta.get("chain_high_exempt"):
-        return True
     if _has_ma200_point_rows(rows):
         if not ma200_point_ok(close, ma_eff):
             return False
@@ -849,18 +839,11 @@ def daily_conditions_by_code(
             ev = _daily_eval_result(kind, code, row, snap)
             if ev is None:
                 continue
-            from price_position import make_chain_high_exempt_criterion
-
             criteria = list(ev.get("criteria") or [])
-            high_row = make_chain_high_exempt_criterion(snap)
-            if high_row is not None:
-                criteria.append(high_row)
-            high_exempt = bool(high_row and high_row.get("passed"))
             buy_meta = {
                 "is_buy": bool(ev.get("is_buy")),
                 "score": int(ev.get("score") or 0),
                 "total": int(ev.get("total") or 0),
-                "chain_high_exempt": high_exempt,
                 "close": snap.get("close"),
             }
         except Exception:
@@ -1762,10 +1745,6 @@ def build_daily_table_range(
     if "pct_above_low_since_buy" in sample.columns:
         out["pct_above_low_since_buy"] = pd.to_numeric(
             sample["pct_above_low_since_buy"], errors="coerce"
-        ).to_numpy()
-    if "last_buy_chain_high" in sample.columns:
-        out["last_buy_chain_high"] = pd.to_numeric(
-            sample["last_buy_chain_high"], errors="coerce"
         ).to_numpy()
     return out
 

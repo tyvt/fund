@@ -193,31 +193,31 @@ def test_vectorized_mask_equals_scalar_without_chain_high():
     assert mask == scalar == [True, False, True, True]
 
 
-def test_chain_high_exempt_still_active():
+def test_chain_high_no_longer_exempts_buy_gates():
     snap = {
         **_cn_broad_fail_snapshot(0.25),
         "close": 90.0,
         "last_buy_chain_high": 100.0,
         "ma_trend": 95.0,
     }
-    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is True
+    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is False
     cyb = {
         **_cyb_pass_gates_ma_up(pct_above_low=0.25),
         "close": 2000.0,
         "last_buy_chain_high": 2100.0,
-        "ma_trend": 2050.0,
+        "ma_trend": 1500.0,
     }
-    assert evaluate_cyb_signal(cyb)["is_buy"] is True
+    assert evaluate_cyb_signal(cyb)["is_buy"] is False
 
 
-def test_chain_high_exempt_overrides_ma200_point():
+def test_chain_high_does_not_override_ma200_point():
     snap = {
         **_cn_broad_fail_snapshot(0.25),
         "close": 4770.0,
         "last_buy_chain_high": 4773.0,
         "ma_trend": 4621.0,
     }
-    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is True
+    assert evaluate_cn_broad_buy(snap, buy_only=True)["is_buy"] is False
 
 
 def test_dividend_and_us_no_longer_short_circuit_on_near_low():

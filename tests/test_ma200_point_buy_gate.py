@@ -61,16 +61,15 @@ def test_ma200_point_ok_edge():
     assert ma200_point_ok(4500.0, None) is False
 
 
-def test_chart_baseline_chain_high_exempt_overrides_ma200_point():
+def test_chart_baseline_ma200_point_gate():
     rows = [
         {"name": "MA200点位", "indicator_id": "ma200_point", "passed": False,
          "metric": {"k": "compare", "v": 110.0, "t": 100.0}},
-        {"name": "上次连续买入最高点", "passed": True,
-         "metric": {"k": "chain_high", "v": 90.0, "t": 120.0}},
     ]
-    # 收盘 110 > MA200 100：链高豁免优先，非豁免日仍受 MA200 点位门约束
-    assert _evaluate_day_buy_python(rows, {"chain_high_exempt": True, "is_buy": True}, close=110.0) is True
-    assert _evaluate_day_buy_python(rows, {"chain_high_exempt": False, "is_buy": False}, close=110.0) is False
+    # 收盘 110 > MA200 100：无豁免，仍受 MA200 点位门约束
+    assert _evaluate_day_buy_python(rows, {"is_buy": True}, close=110.0) is False
+    passed = [{**rows[0], "passed": True, "metric": {"k": "compare", "v": 90.0, "t": 100.0}}]
+    assert _evaluate_day_buy_python(passed, {"is_buy": True}, close=90.0) is True
 
 
 def test_ma200_point_mask_vector():
@@ -155,3 +154,30 @@ def test_block_summary():
     assert "高于" in ma200_point_block_summary(5000.0, 4000.0)
     assert "数据不足" in ma200_point_block_summary(None, 4000.0)
     assert ma200_point_block_summary(4000.0, 5000.0) == ""
+
+
+def test_cyb_chart_buy_fn_respects_ma_trend():
+    """图表回测 buy_fn 必须带 ma_trend，否则与逐日判据及 JS 基线产生买点偏差。"""
+    from backtest_trade_signals import _cyb_signals
+
+    row = pd.Series({
+        "pe": 40.0,
+        "pb": 4.0,
+        "pe_percentile": 10.0,
+        "pb_percentile": 10.0,
+        "market_pe_percentile": 20.0,
+        "weekly_pe_pct": 10.0,
+        "weekly_pb_pct": 5.0,
+        "pct_above_low": 0.01,
+        "pct_above_low_since_buy": 0.01,
+        "pct_below_high": 0.25,
+        "year_range_position": 0.25,
+        "below_ma": True,
+        "ma_trend": 1500.0,
+        "close": 2000.0,
+        "recent_signal_buy_avg": np.nan,
+        "peak_since_last_buy": np.nan,
+        "days_since_last_buy": np.nan,
+    })
+    assert _cyb_signals(row)[0] is False
+    assert _cyb_signals({**row, "ma_trend": 2050.0})[0] is True

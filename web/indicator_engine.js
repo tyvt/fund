@@ -21,7 +21,6 @@
 
   var GATE_HINT = /需≤|需≥|买入需≤|收盘≤此价|需<|需>/;
   var SELL_HINT = /触发：|本卖点走|已满足路径/;
-  var CHAIN_HIGH_NAME = '上次连续买入最高点';
   var MA200_POINT_NAME = 'MA200点位';
 
   function isMa200PointRow(row) {
@@ -63,21 +62,8 @@
     var name = String(row.name || '');
     var detail = String(row.detail || '');
     if (SKIP_NAMES[name]) return false;
-    if (name === CHAIN_HIGH_NAME || row.indicator_id === 'chain_high_exempt') return false;
     if (SELL_HINT.test(detail)) return false;
     return GATE_HINT.test(detail);
-  }
-
-  function isChainHighExemptRow(row) {
-    if (!row) return false;
-    return row.name === CHAIN_HIGH_NAME
-      || row.indicator_id === 'chain_high_exempt'
-      || !!(row.metric && row.metric.k === 'chain_high');
-  }
-
-  function chainHighEnabled(ov) {
-    var o = ov && ov[CHAIN_HIGH_NAME];
-    return !(o && o.enabled === false);
   }
 
   function isHardGateRow(row) {
@@ -96,14 +82,12 @@
     return false;
   }
 
-  /** 与 Python 硬门 AND 同口径；链高豁免优先，MA200点位按当日 close vs ma200 动态判定。 */
-  function evaluateDayBuy(rows, ov, buyMeta, chainHighVal, closeVal, ma200Val, applyMa200Point) {
+  /** 与 Python 硬门 AND 同口径；MA200点位按当日 close vs ma200 动态判定。 */
+  function evaluateDayBuy(rows, ov, buyMeta, closeVal, ma200Val, applyMa200Point) {
     rows = rows || [];
     ov = ov || {};
     var close = closeVal != null ? num(closeVal) : (buyMeta && buyMeta.close != null ? num(buyMeta.close) : null);
-    var high = chainHighVal != null ? num(chainHighVal) : null;
     var ma200 = ma200Val != null ? num(ma200Val) : null;
-    if (chainHighEnabled(ov) && close != null && high != null && close < high - 1e-9) return true;
     if (applyMa200Point && ma200PointGateEnabled(ov) && !ma200PointPassed(close, ma200, rows, ov[MA200_POINT_NAME])) {
       return false;
     }
@@ -114,7 +98,6 @@
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       if (!r || r.aux) continue;
-      if (isChainHighExemptRow(r)) continue;
       if (isMa200PointRow(r)) continue;
       if (isHardGateRow(r) || isGateRow(r)) gates.push(r);
     }
@@ -223,7 +206,7 @@
       var rows = cbd[dates[di]] || [];
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
-        if (!r || isChainHighExemptRow(r)) continue;
+        if (!r) continue;
         if (isMa200PointRow(r)) {
           if (!defs[MA200_POINT_NAME]) {
             defs[MA200_POINT_NAME] = {
@@ -784,13 +767,9 @@
     if (!series || !Array.isArray(series.dates)) return out;
     var cbd = series.cond_by_date || {};
     var metaByDate = series.buy_meta_by_date || {};
-    var chainHighBy = series.chain_high_by_date || {};
     var ov = overrides || {};
     var dates = series.dates, closes = series.closes, baseBuys = series.buys, sells = series.sells;
     var ma200s = series.ma200 || [];
-    var chainHighActive = false;
-    var chainHighVal = null;
-    var hasOverrides = overridesActive(ov);
     var applyMa200Point = !!collectIndicatorDefs(series)[MA200_POINT_NAME];
 
     for (var i = 0; i < dates.length; i++) {
@@ -798,25 +777,9 @@
       var inRange = (!start || d >= start) && (!end || d <= end);
       var isSell = !!(sells && sells[i]);
       var base = !!(baseBuys && baseBuys[i]);
-      if (isSell) {
-        chainHighActive = false;
-        chainHighVal = null;
-      }
       var close = closes ? num(closes[i]) : null;
-      // 有阈值覆盖时买入链状态必须从全序列首日按当前阈值重放，
-      // 不能沿用基线静态 chain_high_by_date（否则已移除的建仓买入会残留旧链高）。
-      var chainHighNow = hasOverrides ? (chainHighActive ? chainHighVal : null)
-        : (chainHighBy[d] != null ? num(chainHighBy[d]) : null);
       var ma200 = ma200s[i] != null ? num(ma200s[i]) : null;
-      var now = !isSell && evaluateDayBuy(cbd[d], ov, metaByDate[d], chainHighNow, close, ma200, applyMa200Point);
-      if (hasOverrides && now && close != null) {
-        if (!chainHighActive) {
-          chainHighActive = true;
-          chainHighVal = close;
-        } else {
-          chainHighVal = Math.max(chainHighVal, close);
-        }
-      }
+      var now = !isSell && evaluateDayBuy(cbd[d], ov, metaByDate[d], close, ma200, applyMa200Point);
       if (!inRange) continue;
       out.dates.push(d);
       out.closes.push(closes ? closes[i] : null);
@@ -834,7 +797,6 @@
     if (!series || !Array.isArray(series.dates)) return 0;
     var cbd = series.cond_by_date || {};
     var metaByDate = series.buy_meta_by_date || {};
-    var chainHighBy = series.chain_high_by_date || {};
     var dates = series.dates, baseBuys = series.buys, sells = series.sells;
     var ma200s = series.ma200 || [];
     var closes = series.closes || [];
@@ -845,10 +807,9 @@
       if (start && d < start) continue;
       if (end && d > end) continue;
       if (sells && sells[i]) continue; // 卖出日 cond_json 为卖出判据，不参与买门
-      var ch = chainHighBy[d] != null ? num(chainHighBy[d]) : null;
       var close = closes[i] != null ? num(closes[i]) : null;
       var ma200 = ma200s[i] != null ? num(ma200s[i]) : null;
-      var now = evaluateDayBuy(cbd[d], {}, metaByDate[d], ch, close, ma200, applyMa200Point);
+      var now = evaluateDayBuy(cbd[d], {}, metaByDate[d], close, ma200, applyMa200Point);
       if (now !== !!(baseBuys && baseBuys[i])) bad++;
     }
     return bad;
@@ -923,8 +884,6 @@
     isGateRow: isGateRow,
     isMa200PointRow: isMa200PointRow,
     ma200PointPassed: ma200PointPassed,
-    isChainHighExemptRow: isChainHighExemptRow,
-    chainHighEnabled: chainHighEnabled,
     gatePassed: gatePassed,
     evalMetric: evalMetric,
     impliedHigh: impliedHigh,
