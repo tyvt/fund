@@ -189,7 +189,7 @@ python sync_data_cache.py --force
 
 ### GitHub Actions 每日自动更新并发布 Pages
 
-[daily-update-pages.yml](.github/workflows/daily-update-pages.yml) 每个自然日在北京时间 06:00（cron `0 22 * * *`，UTC）以及手动 `workflow_dispatch` 时运行：在全新 Ubuntu runner 上 `python sync_market_duckdb.py` 同步行情、`python backtest.py --mode trade` 重生成回测页，再把 `output/backtest/trade_inception_present.html` 与同名 `_advice.json` 组装为 `_site/index.html`、`_site/index_advice.json` 并用官方 `actions/upload-pages-artifact` / `actions/deploy-pages` 发布。
+[daily-update-pages.yml](.github/workflows/daily-update-pages.yml) 每个自然日在北京时间 06:00（cron `0 22 * * *`，UTC）以及手动 `workflow_dispatch` 时运行：在全新 Ubuntu runner 上按 `requirements.txt` 安装依赖、`python sync_market_duckdb.py` 同步行情、`python backtest.py --mode trade` 重生成回测页，再把 `output/backtest/trade_inception_present.html` 与同名 `_advice.json` 组装为 `_site/index.html`、`_site/index_advice.json` 并用官方 `actions/upload-pages-artifact` / `actions/deploy-pages` 发布。
 
 - 启用：仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**（不是在分支里放 HTML）。
 - 首次/手动验证：**Actions → Daily update and deploy GitHub Pages → Run workflow**。
